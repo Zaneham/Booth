@@ -9,6 +9,7 @@
 #include "bir_mem2reg.h"
 #include "bir_cfold.h"
 #include "bir_dce.h"
+#include "bir_mma.h"
 #include "amdgpu.h"
 #include "sched.h"
 #include "verify.h"
@@ -132,6 +133,20 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         if (b != NULL && (b->feats & BE_F_NOCALL)) {
             int irc = bir_inline_device(bir, (b->feats & BE_F_REACH) != 0);
             if (irc != BC_OK) { (void)bir_pchk(bir, "device inlining"); return irc; }
+        }
+    }
+
+    /* A tile dot from the Triton frontend arrives as BIR_MMA. Targets
+     * with tensor cores keep it; everyone else gets the identical
+     * arithmetic expanded to scalar BIR so the CPU/RV64 oracle can run
+     * and check the kernel locally. Do this before the optimisers so
+     * constant indices fold away. */
+    {
+        const be_desc_t *b = be_active();
+        if (b != NULL && (b->feats & BE_F_MMA) == 0) {
+            if (bir_expand_mma(bir) != 0) return BC_ERR_VERIFY;
+            rc = bir_pchk(bir, "matrix expansion");
+            if (rc != BC_OK) return rc;
         }
     }
 

@@ -62,6 +62,9 @@ typedef enum {
 #define BE_F_NOCALL     (1u << 14)
 #define BE_F_BYTES      (1u << 15)  /* materialises byte-initialised globals */
 #define BE_F_REACH      (1u << 16)
+/* Warp-collective mma.sync (BIR_MMA) emitted natively. Backends without
+ * this bit get the scalar expansion in bir_expand_mma(). */
+#define BE_F_MMA        (1u << 17)
 
 /* ---- Options storage ----
  * Each backend gets one fixed slot for whatever its flags set. Sized at

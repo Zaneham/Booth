@@ -52,8 +52,10 @@ Booth takes seven inputs. They all meet at BIR and go down the same pipeline.
 
 What each still owes:
 
-- **Triton** — rank-2 tiles refuse on GPU targets with E099. `tl.load` masks are
-  not honoured on the CPU backend.
+- **Triton** — rank-2 tiles now reach the matrix path at 16x16x16 (and
+  16x16x8): NVIDIA emits `mma.sync`, other targets scalar-expand the op.
+  Other shapes still unroll to scalar FMAs. MFMA from Triton is not wired
+  up yet. `tl.load` masks are not honoured on the CPU backend.
 - **OCaml** — no `while` and no early exit, no `f64`, no warp shuffles, and no
   atomic min or max until the IR question above is settled.
 - **Fortran** — This is more LFortran work than on Booth as Fortran already has GPU support through `do concurrent`. I'm working on the LFortran compiler at the moment to shore up some support around legacy f77 Fortran and also send a patch upstream so I can get Fortran compiling to GPUs properly rather than the limited subset. 

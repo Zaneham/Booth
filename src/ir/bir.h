@@ -172,7 +172,11 @@ typedef enum {
     /* Matrix */
     BIR_MFMA,                   /* subop = variant ID, ops: [0]=A, [1]=B, [2]=C(accum) */
     BIR_MMA,                    /* warp-collective D += A*B over a 16x16x16 f16 tile.
-                                 * ops: [0]=A [1]=lda [2]=B [3]=ldb [4]=D [5]=ldd */
+                                 * ops: [0]=A [1]=lda [2]=B [3]=ldb [4]=D [5]=ldd
+                                 * subop: low bits pick the PTX shape (0..3);
+                                 * bit 0x80 marks A/B staged as f32 instead of
+                                 * f16 (the Triton path) -- NVIDIA converts at
+                                 * fragment load, scalar backends expand it. */
     BIR_MFRG,                   /* MFMA over per-lane fragments in memory.
                                  * subop = variant, ops: [0]=A [1]=B [2]=C/D */
     BIR_WLD,
