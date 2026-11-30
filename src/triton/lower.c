@@ -144,8 +144,10 @@ static void l_types_init(tn_lower_t *L)
     L->t_void    = bir_type_void(M);
     L->t_i32     = bir_type_int(M, 32);
     L->t_f32     = bir_type_float(M, 32);
+    L->t_f16     = bir_type_float(M, 16);
     L->t_ptr_i32 = bir_type_ptr(M, L->t_i32, BIR_AS_GLOBAL);
     L->t_ptr_f32 = bir_type_ptr(M, L->t_f32, BIR_AS_GLOBAL);
+    L->t_ptr_f16 = bir_type_ptr(M, L->t_f16, BIR_AS_GLOBAL);
 }
 
 /* ---- Literal parsing ----
@@ -1009,6 +1011,55 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             /* float vs int dot follows the loaded operand element type */
             int isf = (l_type_kind(L, l_val_type(L, A->elem[0]))==BIR_TYPE_FLOAT);
             uint32_t mty=isf?L->t_f32:L->t_i32;
+
+            /* Tile shapes the tensor cores actually have: 16x16 output,
+             * K=16 or 8. The tile path has already materialised the
+             * operands as f32 scalars, so stage them into row-major f16
+             * buffers and hand A/lda/B/ldb/D/ldd to BIR_MMA. NVIDIA
+             * lowers that to mma.sync; targets without tensor cores get
+             * the scalar expansion pass later in the pipeline. */
+            if (isf && Md==16 && Nd==16 && (Kd==16 || Kd==8)) {
+                /* Bit 0x80 says the A/B tiles are staged as f32 rather than
+                 * f16: the scalar backends have no real f16 arithmetic, and
+                 * NVIDIA converts to half while loading the fragments. */
+                uint32_t subop = ((Kd==16) ? 0u : 2u) | 0x80u;
+                uint32_t aept=bir_type_ptr(L->bir,L->t_f32,0);
+                uint32_t dept =bir_type_ptr(L->bir,L->t_f32,0);
+                uint32_t aarr=bir_type_array(L->bir,L->t_f32,(uint32_t)(Md*Kd));
+                uint32_t barr=bir_type_array(L->bir,L->t_f32,(uint32_t)(Kd*Nd));
+                uint32_t darr=bir_type_array(L->bir,L->t_f32,(uint32_t)(Md*Nd));
+                uint32_t abase=l_emit(L,BIR_ALLOCA,bir_type_ptr(L->bir,aarr,0),0);
+                uint32_t bbase=l_emit(L,BIR_ALLOCA,bir_type_ptr(L->bir,barr,0),0);
+                uint32_t dbase=l_emit(L,BIR_ALLOCA,bir_type_ptr(L->bir,darr,0),0);
+                uint32_t zero=BIR_MAKE_CONST(bir_const_float(L->bir,L->t_f32,0.0));
+                uint32_t mm,gep,st;
+                int i;
+
+                for (i=0;i<Md*Kd;i++){
+                    gep=l_emit(L,BIR_GEP,aept,0); l_op(L,gep,abase); l_op(L,gep,l_const_i32(L,i));
+                    st=l_emit(L,BIR_STORE,L->t_void,0); l_op(L,st,A->elem[i]); l_op(L,st,gep);
+                }
+                for (i=0;i<Kd*Nd;i++){
+                    gep=l_emit(L,BIR_GEP,aept,0); l_op(L,gep,bbase); l_op(L,gep,l_const_i32(L,i));
+                    st=l_emit(L,BIR_STORE,L->t_void,0); l_op(L,st,B->elem[i]); l_op(L,st,gep);
+                }
+                for (i=0;i<Md*Nd;i++){
+                    gep=l_emit(L,BIR_GEP,dept,0); l_op(L,gep,dbase); l_op(L,gep,l_const_i32(L,i));
+                    st=l_emit(L,BIR_STORE,L->t_void,0); l_op(L,st,zero); l_op(L,st,gep);
+                }
+                mm=l_emit(L,BIR_MMA,L->t_void,(int)subop);
+                l_op(L,mm,abase); l_op(L,mm,l_const_i32(L,Kd));
+                l_op(L,mm,bbase); l_op(L,mm,l_const_i32(L,Nd));
+                l_op(L,mm,dbase); l_op(L,mm,l_const_i32(L,Nd));
+
+                t->mem=1;
+                for (i=0;i<Md*Nd;i++){
+                    gep=l_emit(L,BIR_GEP,dept,0); l_op(L,gep,dbase); l_op(L,gep,l_const_i32(L,i));
+                    t->elem[i]=gep;
+                }
+                *out=ti; return 0;
+            }
+
             for (int m=0;m<Md;m++) for (int nn=0;nn<Nd;nn++){
                 uint32_t acc=BIR_VAL_NONE;
                 for (int k=0;k<Kd;k++){

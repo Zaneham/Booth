@@ -38,7 +38,10 @@
 #define XCC_BE 0x06
 #define XCC_A  0x07
 
-#define CPU_CODE_MAX  (256 * 1024)
+/* A scalar-expanded 16x16x16 matrix op is a few thousand FMAs, so the
+ * old 256 KiB ceiling refused kernels the backend can otherwise run.
+ * The module is calloc'd, so a larger buffer costs heap only when used. */
+#define CPU_CODE_MAX  (4 * 1024 * 1024)
 #define CPU_FIX_MAX   8192
 #define CPU_ALLOCA_MAX 4096
 #define CPU_RELOC_MAX  4096

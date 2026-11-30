@@ -32,7 +32,10 @@
 #define V_FT2   2
 #define V_FA0  10     /* float arg registers fa0..fa7 */
 
-#define RV_CODE_MAX   (256 * 1024)
+/* Scalar-expanded matrix ops are several thousand FMAs; the old 256 KiB
+ * ceiling refused them. The module is calloc'd, so the larger buffer is
+ * only paid for by kernels that need it. */
+#define RV_CODE_MAX   (4 * 1024 * 1024)
 #define RV_FIX_MAX    8192
 #define RV_ALLOCA_MAX 4096
 #define RV_RELOC_MAX  4096
