@@ -502,3 +502,45 @@ static void tri28(void)
     PASS();
 }
 TH_REG("tri", 28, "loop blocks are named", tri28)
+
+/* ---- Tensor-core path ---- */
+
+static void tri29(void)
+{
+    /* A 16x16x16 tile becomes a real warp-collective BIR_MMA. stdout is
+     * capped well below the IR dump, so check the emitted PTX itself. */
+    int rc = th_run(BC_BIN " --triton --nvidia-ptx tests/tri_matmul_mma.py "
+                    "-o build/tri_mma.ptx && "
+                    "grep -q 'mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32' "
+                    "build/tri_mma.ptx", obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E138") == NULL);
+    PASS();
+}
+TH_REG("tri", 29, "tile dot emits mma.sync", tri29)
+
+static void tri30(void)
+{
+    /* The same op scalar-expands for CPU: it must compile rather than
+     * refuse, and the numeric check lives in tests/diff/diff_mma.c. */
+    int rc = th_run(BC_BIN " --triton --cpu tests/tri_matmul_mma.py "
+                    "-o build/tri_mma.o", obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E541") == NULL);
+    CHECK(th_exist("build/tri_mma.o") != 0);
+    PASS();
+}
+TH_REG("tri", 30, "tile dot expands on CPU", tri30)
+
+static void tri31(void)
+{
+    /* The narrower contraction picks the second PTX mma shape. */
+    int rc = th_run(BC_BIN " --triton --nvidia-ptx tests/tri_matmul_mma_k8.py "
+                    "-o build/tri_mma_k8.ptx && "
+                    "grep -q 'mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32' "
+                    "build/tri_mma_k8.ptx", obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E138") == NULL);
+    PASS();
+}
+TH_REG("tri", 31, "tile dot emits m16n8k8", tri31)

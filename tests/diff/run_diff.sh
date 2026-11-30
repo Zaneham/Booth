@@ -60,6 +60,7 @@ cpu_vs_rv64() {
 }
 
 cpu_vs_host "tests/tri_vadd.py" "diff_vadd.c"
+cpu_vs_host "tests/tri_matmul_mma.py" "diff_mma.c"
 cpu_vs_rv64 "tests/tri_vadd.py" "diff_vadd_rv.c" "diff_xbackend.c"
 
 if [ "$fail" = "0" ]; then echo "all differential tests OK"; else echo "differential tests had failures"; fi
