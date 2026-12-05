@@ -1,6 +1,15 @@
 Booth — Changelog
 =================
 
+## Unreleased
+
+### Frontend
+
+- #180: `tl.full` now lowers in Triton's tile path, so a kernel that starts
+  its accumulator from `tl.full((M, N), value, dtype=...)` builds instead of
+  stopping at E095
+  (GengYunTien, 2026-12-05)
+
 ## Booth 0.6.1
 
 ### Backends

@@ -502,3 +502,21 @@ static void tri28(void)
     PASS();
 }
 TH_REG("tri", 28, "loop blocks are named", tri28)
+
+
+/* tl.full in the tile path used to stop at E095 while tl.zeros lowered fine.
+ * The fill value has to reach the stores: a version that quietly wrote 0
+ * would still lower, so look for the value itself, in both element types. */
+
+static void tri29(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_full_f32.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "store f32 1.5") != NULL);
+
+    rc = tt_run("--triton --ir tests/tri_full_i32.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "store i32 7") != NULL);
+    PASS();
+}
+TH_REG("tri", 29, "tl.full fills a tile", tri29)
