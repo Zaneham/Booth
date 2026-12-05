@@ -961,9 +961,10 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             for (int i=0;i<rows;i++) t->elem[i]=l_const_i32(L,i);
             *out=ti; return 0;
         }
-        if (id==TN_TLI_ZEROS || id==TN_TLI_ZEROS_LIKE){
+        if (id==TN_TLI_ZEROS || id==TN_TLI_ZEROS_LIKE || id==TN_TLI_FULL){
             /* Accumulators are scratch-backed so they survive a K-loop:
-             * alloca the buffer, store the element addresses, init to 0. */
+             * alloca the buffer, store the element addresses, init to 0
+             * (or to the fill value for tl.full). */
             int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
             t->rank=2; t->d0=rows; t->d1=cols; t->mem=1;
             int isf=l_tile_is_float(L,node);
@@ -973,6 +974,22 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             uint32_t base=l_emit(L,BIR_ALLOCA,apt,0);
             uint32_t z = isf ? BIR_MAKE_CONST(bir_const_float(L->bir,L->t_f32,0.0))
                              : l_const_i32(L,0);
+
+            if (id==TN_TLI_FULL){
+                /* the shape tuple is the 1st positional arg, the fill value the 2nd */
+                uint32_t vn=0; int npos=0;
+                for (uint32_t i=1;i<nk;i++){
+                    uint32_t k=l_kid(L,node,i);
+                    if (L->parser->nodes[k].kind==TN_NK_KEYWORD) continue;
+                    if (++npos==2){ vn=k; break; }
+                }
+                if (!vn){ l_err(L,95,l_tok(L,node),"tl.full needs a positional fill value"); return -1; }
+                uint32_t v=l_expr(L,vn);
+                if (v==BIR_VAL_NONE) return -1;
+                z=l_cast(L,v,et);
+                if (z==BIR_VAL_NONE){ l_err(L,95,l_tok(L,node),"tl.full fill value does not match the tile dtype"); return -1; }
+            }
+
             for (int i=0;i<rows*cols;i++){
                 uint32_t gep=l_emit(L,BIR_GEP,ept,0); l_op(L,gep,base); l_op(L,gep,l_const_i32(L,i));
                 uint32_t st=l_emit(L,BIR_STORE,L->t_void,0); l_op(L,st,z); l_op(L,st,gep);
