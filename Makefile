@@ -231,7 +231,7 @@ endif
 install: $(TARGET)
 	install -d $(BINDIR) $(SHAREDIR)/lang $(CMAKEDIR)
 	install -m 755 $(TARGET)$(EXE) $(BINDIR)/$(TARGET)$(EXE)
-	install -m 644 lang/en.txt lang/mi.txt $(SHAREDIR)/lang/
+	install -m 644 lang/*.txt $(SHAREDIR)/lang/
 	sed -e 's/@BOOTH_VERSION@/$(VERSION)/g' -e 's/@BOOTH_VERSION_MAJOR@/$(VER_MAJOR)/g' \
 	    -e 's/@BOOTH_VERSION_MINOR@/$(VER_MINOR)/g' \
 	    cmake/BoothConfig.cmake.in > $(CMAKEDIR)/BoothConfig.cmake
