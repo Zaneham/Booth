@@ -2,6 +2,7 @@
  * Making sure the compiler fails gracefully, not dramatically. */
 
 #include "tharns.h"
+#include "bc_err.h"
 
 static char obuf[TH_BUFSZ];
 
@@ -157,3 +158,13 @@ static void err08(void)
     PASS();
 }
 TH_REG("err", 8, "every backend numbers its refusal", err08)
+
+static void err09(void)
+{
+    CHEQ(bc_eload("lang/zh-CN.txt"), 0);
+    int translated = strstr(bc_efmt(BC_E1062), "字符串表") != NULL;
+    CHEQ(bc_eload("lang/en.txt"), 0);
+    CHECK(translated);
+    PASS();
+}
+TH_REG("err", 9, "catalogues load four-digit error IDs", err09)
