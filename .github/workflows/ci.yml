@@ -16,6 +16,28 @@ jobs:
       - name: Test
         run: make test
 
+  ocaml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5"
+      - name: Build kcomp
+        run: |
+          opam install -y dune
+          cd src/ocaml && opam exec -- dune build
+      - name: Build
+        run: make kath trunner
+      - name: OCaml frontend
+        shell: bash
+        run: |
+          ./trunner -v --fam ocm | tee ocm.out
+          if grep -qE ' (SKIP|FAIL)$' ocm.out; then
+            echo "the OCaml frontend tests skipped or failed with kcomp built"
+            exit 1
+          fi
+
   # Reports only, no threshold. We don't know the baseline yet, and a gate set
   # from a guess just gets ignored. Add --fail-under-line once the number settles.
   coverage:
