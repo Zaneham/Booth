@@ -26,7 +26,7 @@ jobs:
           base=https://raw.githubusercontent.com/tenstorrent/tt-metal/main/tt_metal/llrt
           curl -fsSL -O "$base/tt_elffile.cpp"
           curl -fsSL -O "$base/tt_elffile.hpp"
-          g++ -std=c++20 -DELF_STANDALONE -o tt_elfload tt_elffile.cpp
+          g++ -std=c++20 -DELF_STANDALONE -include unistd.h -o tt_elfload tt_elffile.cpp
 
       # The point of the job. Our ELF writer was built by reading the loader
       # source; this checks the loader itself agrees, rather than trusting that
