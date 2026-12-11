@@ -4,6 +4,11 @@
 #include "tharns.h"
 #include "booth/bc_abend.h"
 #include "bc_err.h"
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 /* ---- Storage ---- */
 
@@ -238,7 +243,7 @@ static int case_cmp(const void *a, const void *b)
 
 /* ---- Display ---- */
 
-static void print_result(const tcase_t *tc, const char *tag)
+static void fmt_res(const tcase_t *tc, const char *tag, char *b, size_t n)
 {
     int dlen = (int)strlen(tc->tdesc);
     int dots = TH_DESCW - dlen;
@@ -246,38 +251,146 @@ static void print_result(const tcase_t *tc, const char *tag)
      * point of ELDERBERRY over in tordr.c. th_check has already refused
      * anything longer. */
     if (dots < 0) dots = 0;
-    printf("  %-*s %s ", TH_NAMEW, tc->tname, tc->tdesc);
-    for (int i = 0; i < dots; i++) putchar('.');
-    printf(" %s\n", tag);
+    char pad[TH_DESCW + 1];
+    memset(pad, '.', (size_t)dots);
+    pad[dots] = '\0';
+    snprintf(b, n, "  %-*s %s %s %s\n", TH_NAMEW, tc->tname, tc->tdesc,
+             pad, tag);
 }
 
-static void run_test(tcase_t *tc)
+static void print_result(const tcase_t *tc, const char *tag)
+{
+    char line[TH_NAMEW + TH_DESCW + 32];
+    fmt_res(tc, tag, line, sizeof line);
+    fputs(line, stdout);
+}
+
+/* ---- Capture ---- */
+
+#define GBUF_SZ (1 << 16)
+
+static int  verb;
+static char gbuf[GBUF_SZ];
+static int  glen;
+static int  gcut;
+static FILE *capf;
+static int  capfd = -1;
+static int  cerfd = -1;
+
+static void gadd(const char *s, size_t n)
+{
+    if (glen + (int)n >= GBUF_SZ) { gcut = 1; n = (size_t)(GBUF_SZ - 1 - glen); }
+    memcpy(gbuf + glen, s, n);
+    glen += (int)n;
+    gbuf[glen] = '\0';
+}
+
+static void cap_on(void)
+{
+    fflush(stdout);
+    fflush(stderr);
+    capf = fopen("build/trunner.cap", "w+");
+    if (!capf) return;
+    capfd = dup(1);
+    cerfd = dup(2);
+    if (capfd < 0 || cerfd < 0 || dup2(fileno(capf), 1) < 0
+        || dup2(fileno(capf), 2) < 0) {
+        if (capfd >= 0) { dup2(capfd, 1); close(capfd); }
+        if (cerfd >= 0) { dup2(cerfd, 2); close(cerfd); }
+        capfd = -1;
+        cerfd = -1;
+        fclose(capf);
+        capf = NULL;
+    }
+}
+
+static void cap_off(int keep)
+{
+    if (!capf) return;
+    fflush(stdout);
+    fflush(stderr);
+    dup2(capfd, 1);
+    dup2(cerfd, 2);
+    close(capfd);
+    close(cerfd);
+    capfd = -1;
+    cerfd = -1;
+    if (keep) {
+        char chunk[4096];
+        size_t n;
+        rewind(capf);
+        while ((n = fread(chunk, 1, sizeof chunk, capf)) > 0)
+            gadd(chunk, n);
+    }
+    fclose(capf);
+    capf = NULL;
+}
+
+static int run_test(tcase_t *tc)
 {
     int was_pass = npass;
     int was_fail = nfail;
     int was_skip = nskip;
+    const char *tag;
 
+    if (!verb) cap_on();
     tc->func();
 
     if (nfail > was_fail)
-        print_result(tc, "FAIL");
+        tag = "FAIL";
     else if (nskip > was_skip)
-        print_result(tc, "SKIP");
-    else if (npass > was_pass)
-        print_result(tc, "PASS");
+        tag = "SKIP";
     else {
         /* Test forgot to call PASS(). Benefit of the doubt,
          * like a lenient customs officer. */
-        npass++;
-        print_result(tc, "PASS");
+        if (npass == was_pass) npass++;
+        tag = "PASS";
     }
+
+    if (verb) {
+        print_result(tc, tag);
+        return tag[0];
+    }
+
+    cap_off(tag[0] == 'F');
+    if (tag[0] == 'F') {
+        char line[TH_NAMEW + TH_DESCW + 32];
+        fmt_res(tc, tag, line, sizeof line);
+        gadd(line, strlen(line));
+    }
+    return tag[0];
+}
+
+static void grpln(const char *fam, int nf, int ns)
+{
+    char head[64], tail[48];
+    snprintf(head, sizeof head, "[%s] %s", fam, fam_order[fam_idx(fam)].what);
+    if (nf && ns)
+        snprintf(tail, sizeof tail, "%d failed, %d skipped", nf, ns);
+    else if (nf)
+        snprintf(tail, sizeof tail, "%d failed", nf);
+    else if (ns)
+        snprintf(tail, sizeof tail, "%d skipped", ns);
+    else
+        snprintf(tail, sizeof tail, "ok");
+
+    int dots = TH_NAMEW + TH_DESCW + 2 - (int)strlen(head);
+    if (dots < 3) dots = 3;
+    printf("%s ", head);
+    for (int i = 0; i < dots; i++) putchar('.');
+    printf(" %s\n", tail);
+    if (glen) fputs(gbuf, stdout);
+    if (gcut) printf("  (output cut at %d bytes)\n", GBUF_SZ);
+    glen = 0;
+    gcut = 0;
+    gbuf[0] = '\0';
 }
 
 /* ---- Main ---- */
 
 static void usage(void)
 {
-    printf("usage: trunner [--all] [--fam FAM] [--test NAME] [--list] "
+    printf("usage: trunner [--all] [-v] [--fam FAM] [--test NAME] [--list] "
            "[--families]\n");
 }
 
@@ -301,6 +414,8 @@ int main(int argc, char *argv[])
             list_mode = 1;
         else if (strcmp(argv[i], "--families") == 0)
             fam_mode = 1;
+        else if (strcmp(argv[i], "-v") == 0)
+            verb = 1;
         else if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
@@ -348,23 +463,49 @@ int main(int argc, char *argv[])
     printf("Booth Test Suite\n");
     printf("====================\n");
 
+    if (filter_test) verb = 1;
+
     const char *last_fam = NULL;
+    int gf = 0, gs = 0;
+    int ngrp = 0, gpass = 0, gfail = 0, gskip = 0;
     for (int i = 0; i < th_cnt; i++) {
         tcase_t *t = &th_list[i];
         if (filter_fam && strcmp(t->tfam, filter_fam) != 0) continue;
         if (filter_test && strcmp(filter_test, t->tname) != 0) continue;
 
         if (!last_fam || strcmp(t->tfam, last_fam) != 0) {
-            printf("[%s] %s\n", t->tfam, fam_order[fam_idx(t->tfam)].what);
+            if (last_fam) {
+                if (!verb) grpln(last_fam, gf, gs);
+                ngrp++;
+                if (gf) gfail++; else if (gs) gskip++; else gpass++;
+            }
+            if (verb)
+                printf("[%s] %s\n", t->tfam, fam_order[fam_idx(t->tfam)].what);
             last_fam = t->tfam;
+            gf = 0;
+            gs = 0;
         }
-        run_test(t);
+        int r = run_test(t);
+        if (r == 'F') gf++;
+        else if (r == 'S') gs++;
+    }
+    if (last_fam) {
+        if (!verb) grpln(last_fam, gf, gs);
+        ngrp++;
+        if (gf) gfail++; else if (gs) gskip++; else gpass++;
     }
 
-    int total = npass + nfail + nskip;
     printf("====================\n");
-    printf("%d tests: %d passed, %d failed, %d skipped\n",
-           total, npass, nfail, nskip);
+    if (verb) {
+        int total = npass + nfail + nskip;
+        printf("%d tests: %d passed, %d failed, %d skipped\n",
+               total, npass, nfail, nskip);
+    } else {
+        printf("%d group%s: %d passed", ngrp, ngrp == 1 ? "" : "s", gpass);
+        if (gfail) printf(", %d failed", gfail);
+        if (gskip) printf(", %d skipped", gskip);
+        printf("\n");
+    }
 
     return nfail > 0 ? 1 : 0;
 }
