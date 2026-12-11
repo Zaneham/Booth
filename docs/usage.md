@@ -105,8 +105,11 @@ bash tests/diff/run_diff.sh
 # Run semantic analysis
 ./kath --sema kernel.cu
 
-# Error messages in te reo Maori (or any language with a translation file)
+# Error messages in te reo Maori
 ./kath --lang lang/mi.txt --amdgpu-bin kernel.cu -o kernel.hsaco
+
+# Error messages in Simplified Chinese
+./kath --lang lang/zh-CN.txt --amdgpu-bin kernel.cu -o kernel.hsaco
 ```
 
 ## Several files at once

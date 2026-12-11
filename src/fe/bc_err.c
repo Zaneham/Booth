@@ -350,7 +350,8 @@ const char *ab_afmt(uint16_t code)
 }
 
 /* ---- Translation file loader ----
- * Format: "ENNN=message text" per line. # comments. Blank lines ignored.
+ * Format: "ENNN=message text" or "ENNNN=message text" per line.
+ * # comments and blank lines are ignored.
  * Bounded: max XLAT_MAX_LN lines, XLAT_BUF_SZ total bytes. */
 
 int bc_eload(const char *path)
@@ -407,12 +408,12 @@ int bc_eload(const char *path)
             continue;
         }
 
-        /* Parse ENNN=text */
+        /* Four digits accommodate IDs above E999. */
         if (line[0] != 'E') continue;
         int eid = 0;
         int i = 1;
         int ndig = 0;
-        while (i < 4 && isdigit((unsigned char)line[i])) {
+        while (i < 5 && isdigit((unsigned char)line[i])) {
             eid = eid * 10 + (line[i] - '0');
             i++;
             ndig++;

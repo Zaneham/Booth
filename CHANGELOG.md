@@ -5,6 +5,9 @@ Booth — Changelog
 
 ### Frontend
 
+- `--lang lang/zh-CN.txt` gives diagnostics in Simplified Chinese
+  (Vivianlee77, 2026-12-07)
+
 - #180: `tl.full` now lowers in Triton's tile path, so a kernel that starts
   its accumulator from `tl.full((M, N), value, dtype=...)` builds instead of
   stopping at E095

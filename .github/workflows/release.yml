@@ -85,7 +85,7 @@ jobs:
           echo "BOOTH_DIR=$DIR" >> "$GITHUB_ENV"
           mkdir -p "$DIR/lang"
           cp kath${{ matrix.exe }} "$DIR/"
-          cp lang/en.txt lang/mi.txt "$DIR/lang/"
+          cp lang/*.txt "$DIR/lang/"
           cp LICENSE README.md "$DIR/"
           ls -R "$DIR"
 

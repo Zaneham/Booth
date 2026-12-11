@@ -304,7 +304,7 @@ typedef enum {
 const char *bc_efmt(bc_eid_t eid);
 
 /* Load external translation file. Returns 0 on success. No-op if path NULL.
- * Parses both ENNN= (compiler errors) and ANNN= (ABEND messages, hex IDs). */
+ * Parses ENNN=/ENNNN= (compiler errors) and ANNN= (ABEND, hex IDs). */
 int bc_eload(const char *path);
 
 /* ---- ABEND Messages ----
