@@ -2470,9 +2470,32 @@ static uint16_t mma_frag(uint8_t rf, int n)
     return b;
 }
 
+/* Load one matrix element as a half. The Triton path stages f32 tiles
+ * (bit 0x80 on the BIR_MMA subop) because the scalar backends have no
+ * real f16 arithmetic; convert on the way into the fragment instead. */
+static nv_opnd_t mma_half(nv_opnd_t a, int f32in)
+{
+    nv_opnd_t h, f, g, u;
+
+    if (!f32in) {
+        h = mop_reg(NV_RF_U16, new_vreg(NV_RF_U16));
+        em1u(NV_LD_GLB_U16, h, a);
+        return h;
+    }
+    f = mop_reg(NV_RF_F32, new_vreg(NV_RF_F32));
+    em1u(NV_LD_GLB_F32, f, a);
+    g = mop_reg(NV_RF_F16, new_vreg(NV_RF_F16));
+    em1u(NV_CVT_F16_F32, g, f);
+    u = mop_reg(NV_RF_U16, new_vreg(NV_RF_U16));
+    em1u(NV_MOV_B16, u, g);
+    return u;
+}
+
 static void is_mma(const bir_inst_t *I)
 {
-    const nv_mmash_t *sh = &nv_mmash[I->subop % NV_MMA_NSHAPE];
+    uint32_t sub = (uint32_t)I->subop & 0x7Fu;
+    int f32in = ((uint32_t)I->subop & 0x80u) != 0u;
+    const nv_mmash_t *sh = &nv_mmash[sub % NV_MMA_NSHAPE];
     nv_opnd_t ap = mat_const(I->operands[0], NV_RF_U64);
     nv_opnd_t la = mat_const(I->operands[1], NV_RF_U32);
     nv_opnd_t bp = mat_const(I->operands[2], NV_RF_U64);
@@ -2498,9 +2521,8 @@ static void is_mma(const bir_inst_t *I)
             uint8_t e = (uint8_t)(i + j);
             nv_opnd_t row = mma_off(gid, ((e & 2) != 0) ? 8 : 0);
             nv_opnd_t col = mma_off(t2, (e & 1) + ((e >= 4) ? 8 : 0));
-            nv_opnd_t a = mma_adr(ap, la, row, col, 2);
-            h[j] = mop_reg(NV_RF_U16, new_vreg(NV_RF_U16));
-            em1u(NV_LD_GLB_U16, h[j], a);
+            nv_opnd_t a = mma_adr(ap, la, row, col, f32in ? 4 : 2);
+            h[j] = mma_half(a, f32in);
         }
         nv_opnd_t pk[3] = { mop_reg(NV_RF_B32, (uint16_t)(abase + i / 2)),
                             h[0], h[1] };
@@ -2515,9 +2537,8 @@ static void is_mma(const bir_inst_t *I)
                 uint8_t e = (uint8_t)(i + j);
                 nv_opnd_t row = mma_off(t2, (e & 1) + ((e >= 2) ? 8 : 0));
                 nv_opnd_t col = mma_off(gid, nb);
-                nv_opnd_t a = mma_adr(bp, lb, row, col, 2);
-                h[j] = mop_reg(NV_RF_U16, new_vreg(NV_RF_U16));
-                em1u(NV_LD_GLB_U16, h[j], a);
+                nv_opnd_t a = mma_adr(bp, lb, row, col, f32in ? 4 : 2);
+                h[j] = mma_half(a, f32in);
             }
             nv_opnd_t pk[3] = { mop_reg(NV_RF_B32, (uint16_t)(bbase + i / 2)),
                                 h[0], h[1] };
@@ -2538,7 +2559,7 @@ static void is_mma(const bir_inst_t *I)
                             mop_reg(NV_RF_B32, abase),
                             mop_reg(NV_RF_B32, bbase),
                             mop_reg(NV_RF_F32, cbase) };
-        emit(NV_MMA, 1, 3, mo, (uint16_t)(I->subop % NV_MMA_NSHAPE));
+        emit(NV_MMA, 1, 3, mo, (uint16_t)(sub % NV_MMA_NSHAPE));
         for (int i = 0; i < 4; i++) {
             nv_opnd_t st[2] = { da[i],
                                 mop_reg(NV_RF_F32, (uint16_t)(dbase + i)) };

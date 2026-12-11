@@ -509,8 +509,10 @@ typedef struct {
      * same type entry repeatedly. */
     uint32_t        t_i32;
     uint32_t        t_f32;
+    uint32_t        t_f16;          /* matrix input halves */
     uint32_t        t_ptr_i32;
     uint32_t        t_ptr_f32;
+    uint32_t        t_ptr_f16;
     uint32_t        t_void;
 
     bc_error_t      errors[BC_MAX_ERRORS];

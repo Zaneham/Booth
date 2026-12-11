@@ -1,6 +1,17 @@
 Booth — Changelog
 =================
 
+## Unreleased
+
+### Frontends / Backends
+
+- Triton `tl.dot` reaches the matrix path for 16x16x16 and 16x16x8 tiles:
+  the tile lowering stages row-major operands into BIR_MMA, NVIDIA emits
+  `mma.sync` (converting the staged f32 operands to half on load), and
+  targets without tensor cores scalar-expand the op into ordinary BIR FMAs
+  so the same kernel compiles and validates on CPU and RV64. Added a
+  numeric differential test for the expanded path.
+
 ## Booth 0.6.1
 
 ### Backends

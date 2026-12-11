@@ -1,5 +1,13 @@
 /* cpu_exec.c -- run a --cpu object in-process, no linker, no GPU */
 
+/* MAP_ANONYMOUS and RTLD_DEFAULT are glibc extensions. The build uses
+ * -std=c99 -pedantic, which hides them unless a feature macro is set. */
+#ifndef _WIN32
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+#endif
+
 #include "exec.h"
 #include <stdio.h>
 #include <stdlib.h>
