@@ -1,6 +1,13 @@
 Booth — Changelog
 =================
 
+## Unreleased
+
+### Frontend
+
+- `--lang lang/zh-CN.txt` gives diagnostics in Simplified Chinese
+  (Vivianlee77, 2026-12-07)
+
 ## Booth 0.6.1
 
 ### Backends
