@@ -206,6 +206,9 @@ static double l_parse_float(const char *s, uint32_t len)
 
 static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx);
 
+static int l_tile_is_float(tn_lower_t *L, uint32_t node);
+static uint32_t l_const_i32(tn_lower_t *L, int v);
+
 /* Refuse to lower expressions whose inferred shape is rank-2 or higher.
  * The shape annotation comes from sema; matrix-instruction codegen
  * (MFMA on AMD, mma.sync on NVIDIA) does not yet exist, so lowering a
@@ -645,6 +648,31 @@ static uint32_t l_tanh(tn_lower_t *L, uint32_t call_idx)
     return r;
 }
 
+/* The fill value of tl.full(shape, value, ...): the 2nd positional arg,
+ * evaluated once and converted to the element type et. */
+
+static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[call]);
+    uint32_t vn = 0; int npos = 0;
+    for (uint32_t i = 1; i < nk; i++) {
+        uint32_t k = l_kid(L, call, i);
+        if (L->parser->nodes[k].kind == TN_NK_KEYWORD) continue;
+        if (++npos == 2) { vn = k; break; }
+    }
+    if (!vn) {
+        l_err(L, 95, l_tok(L, call), "tl.full needs a positional fill value");
+        return BIR_VAL_NONE;
+    }
+    uint32_t v = l_expr(L, vn);
+    if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t z = l_cast(L, v, et);
+    if (z == BIR_VAL_NONE)
+        l_err(L, 95, l_tok(L, call),
+              "tl.full fill value does not match the tile dtype");
+    return z;
+}
+
 /* Lower a Call where the callee is an Attr that sema resolved to a
  * tl.* intrinsic. Scalar math lands here; rank-2 tile calls take the
  * materialised tile path below. */
@@ -846,6 +874,17 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     case TN_TLI_MAXIMUM: return l_math2(L, call_idx, BIR_FMAX);
     case TN_TLI_MINIMUM: return l_math2(L, call_idx, BIR_FMIN);
     case TN_TLI_FDIV:    return l_math2(L, call_idx, BIR_FDIV);
+    case TN_TLI_ZEROS:
+    case TN_TLI_ZEROS_LIKE:
+    case TN_TLI_FULL: {
+        /* One thread is one lane, so a 1D zeros, zeros_like or full is
+         * just its fill value: no buffer, no per-element stores. */
+        int isf = l_tile_is_float(L, call_idx);
+        uint32_t et = isf ? L->t_f32 : L->t_i32;
+        if (intrinsic_id == TN_TLI_FULL) return l_fill_val(L, call_idx, et);
+        return isf ? BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, 0.0))
+                   : l_const_i32(L, 0);
+    }
 
     default: {
         /* Everything else is not yet lowered. The diagnostic includes
@@ -976,18 +1015,8 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
                              : l_const_i32(L,0);
 
             if (id==TN_TLI_FULL){
-                /* the shape tuple is the 1st positional arg, the fill value the 2nd */
-                uint32_t vn=0; int npos=0;
-                for (uint32_t i=1;i<nk;i++){
-                    uint32_t k=l_kid(L,node,i);
-                    if (L->parser->nodes[k].kind==TN_NK_KEYWORD) continue;
-                    if (++npos==2){ vn=k; break; }
-                }
-                if (!vn){ l_err(L,95,l_tok(L,node),"tl.full needs a positional fill value"); return -1; }
-                uint32_t v=l_expr(L,vn);
-                if (v==BIR_VAL_NONE) return -1;
-                z=l_cast(L,v,et);
-                if (z==BIR_VAL_NONE){ l_err(L,95,l_tok(L,node),"tl.full fill value does not match the tile dtype"); return -1; }
+                z=l_fill_val(L,node,et);
+                if (z==BIR_VAL_NONE) return -1;
             }
 
             for (int i=0;i<rows*cols;i++){
