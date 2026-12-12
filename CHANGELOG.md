@@ -5,6 +5,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #184: `tl.zeros`, `tl.zeros_like` and `tl.full` lower in the 1D path, where
+  one thread is one lane, so a kernel that starts from one of them builds
+  instead of stopping at E134
+  (GengYunTien, 2026-12-12)
+
 - `--lang lang/zh-CN.txt` gives diagnostics in Simplified Chinese
   (Vivianlee77, 2026-12-07)
 

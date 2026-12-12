@@ -520,3 +520,19 @@ static void tri29(void)
     PASS();
 }
 TH_REG("tri", 29, "tl.full fills a tile", tri29)
+
+/* A 1D zeros, zeros_like or full has no tile to fill: one thread is one lane,
+ * so each is just its value. Both element types, and the fill value itself,
+ * so a version that quietly wrote 0 for full would not pass. */
+
+static void tri30(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_fill_1d.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "store f32 0") != NULL);
+    CHECK(strstr(obuf, "store i32 0") != NULL);
+    CHECK(strstr(obuf, "store f32 1.5") != NULL);
+    CHECK(strstr(obuf, "store i32 7") != NULL);
+    PASS();
+}
+TH_REG("tri", 30, "1D zeros and full are their value", tri30)
