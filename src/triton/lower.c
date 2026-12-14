@@ -673,6 +673,32 @@ static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
     return z;
 }
 
+/* tl.zeros and tl.full take the shape as a tuple and the dtype as dtype=;
+ * sema reads nothing else, so any other spelling would lower as an int32
+ * without a word. Refuse it instead. */
+static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[call]);
+    uint32_t want = (id == TN_TLI_FULL) ? 2u : 1u;
+    uint32_t npos = 0;
+    for (uint32_t i = 1; i < nk; i++) {
+        uint32_t k = l_kid(L, call, i);
+        if (L->parser->nodes[k].kind == TN_NK_KEYWORD) continue;
+        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE) {
+            l_err(L, 95, l_tok(L, call),
+                  "tl.zeros/tl.full shape must be a tuple");
+            return -1;
+        }
+        npos++;
+    }
+    if (npos > want) {
+        l_err(L, 95, l_tok(L, call),
+              "tl.zeros/tl.full dtype must be passed as dtype=");
+        return -1;
+    }
+    return 0;
+}
+
 /* Lower a Call where the callee is an Attr that sema resolved to a
  * tl.* intrinsic. Scalar math lands here; rank-2 tile calls take the
  * materialised tile path below. */
@@ -879,6 +905,9 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     case TN_TLI_FULL: {
         /* One thread is one lane, so a 1D zeros, zeros_like or full is
          * just its fill value: no buffer, no per-element stores. */
+        if (intrinsic_id != TN_TLI_ZEROS_LIKE &&
+            l_fill_args(L, call_idx, intrinsic_id))
+            return BIR_VAL_NONE;
         int isf = l_tile_is_float(L, call_idx);
         uint32_t et = isf ? L->t_f32 : L->t_i32;
         if (intrinsic_id == TN_TLI_FULL) return l_fill_val(L, call_idx, et);
@@ -1004,7 +1033,8 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             /* Accumulators are scratch-backed so they survive a K-loop:
              * alloca the buffer, store the element addresses, init to 0
              * (or to the fill value for tl.full). */
-            int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
+            if (id!=TN_TLI_ZEROS_LIKE && l_fill_args(L,node,id)) return -1;
+             int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
             t->rank=2; t->d0=rows; t->d1=cols; t->mem=1;
             int isf=l_tile_is_float(L,node);
             uint32_t et=isf?L->t_f32:L->t_i32, ept=isf?L->t_ptr_f32:L->t_ptr_i32;

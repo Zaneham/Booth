@@ -536,3 +536,27 @@ static void tri30(void)
     PASS();
 }
 TH_REG("tri", 30, "1D zeros and full are their value", tri30)
+
+
+/* sema only reads a dtype given as dtype= and a shape given as a tuple, so a
+ * positional dtype or a list shape used to lower quietly as an int32 or a lone
+ * scalar. They have to be refused. */
+
+static void tri31(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_fill_pos_dtype.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E095") != NULL);
+    CHECK(strstr(obuf, "dtype must be passed as dtype=") != NULL);
+
+    rc = tt_run("--triton --ir tests/tri_zeros_list_shape.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E095") != NULL);
+    CHECK(strstr(obuf, "shape must be a tuple") != NULL);
+
+    rc = tt_run("--triton --ir tests/tri_full_tile_pos_dtype.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "dtype must be passed as dtype=") != NULL);
+    PASS();
+}
+TH_REG("tri", 31, "zeros and full refuse a bad dtype or shape", tri31)
