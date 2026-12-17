@@ -24,6 +24,7 @@
  * f32. Use-site type inference comes later. */
 
 #include "triton.h"
+#include "backend.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -1269,6 +1270,12 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     else if (nargs == 2){ start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_const_i32(L,1); }
     else { start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_expr(L,l_kid(L,iter,3)); }
     if (start==BIR_VAL_NONE||stop==BIR_VAL_NONE||step==BIR_VAL_NONE) return;
+    const be_desc_t *be = be_active();
+    if (be != NULL && strcmp(be->name, "tensix") == 0) {
+        l_err(L, 541, l_tok(L, node_idx),
+              "the Tensix SFPU path cannot express a for loop");
+        return;
+    }
 
     /* Counter is a real phi (no alloca), so mem2reg cannot fold it; the
      * backend's phi edge-copies carry start in on the preheader edge and
@@ -1295,6 +1302,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     uint32_t brh = l_emit(L, BIR_BR, L->t_void, 0); l_op(L,brh,head);       /* back-edge */
 
     uint32_t exitb = l_new_block(L, "for.exit"); l_op(L, brc, exitb);                   /* [2]=false */
+    l_op(L, brc, exitb);
     L->cur_block = exitb;
 }
 
