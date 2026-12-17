@@ -5,6 +5,11 @@ Booth — Changelog
 
 ### Frontend
 
+- A Triton `for` loop no longer segfaults the compiler. The loop's branch
+  now carries its merge block, so loops reach PTX, SASS and AMD, and
+  `--tensix` stops at E541 because the SFPU path cannot express a loop
+  (Zane Hambly, 2026-12-17)
+
 - #184: `tl.zeros`, `tl.zeros_like` and `tl.full` lower in the 1D path, where
   one thread is one lane, so a kernel that starts from one of them builds
   instead of stopping at E134

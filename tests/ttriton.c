@@ -560,3 +560,79 @@ static void tri31(void)
     PASS();
 }
 TH_REG("tri", 31, "zeros and full refuse a bad dtype or shape", tri31)
+
+static int tt_seq(const char *path, const char *const *pat, int n)
+{
+    static char fbuf[65536];
+    const char *p = fbuf;
+    size_t len;
+    int i;
+    FILE *fp = fopen(path, "rb");
+
+    if (!fp) return 0;
+    len = fread(fbuf, 1, sizeof(fbuf) - 1, fp);
+    fclose(fp);
+    fbuf[len] = '\0';
+    for (i = 0; i < n; i++) {
+        p = strstr(p, pat[i]);
+        if (!p) return i;
+        p += strlen(pat[i]);
+    }
+    return n;
+}
+
+static void tri32(void)
+{
+    static const char *const ptx[] = {
+        "bra $L0_1;", "$L0_1:", "setp.lt.s32 ", "bra $L0_2;", "bra $L0_3;",
+        "$L0_2:", "bra $L0_1;", "$L0_3:", "exit;"
+    };
+    static const char *const sass[] = {
+        "NV_SETP_LT_S32", "NV_BRA_PRED", "383ffff  NV_BRA", "NV_EXIT"
+    };
+    int rc = tt_run("--triton --ir tests/tri_matmul_k.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "for.body, for.exit merge for.exit") != NULL);
+
+    rc = tt_run("--triton --nvidia-ptx tests/tri_matmul_k.py "
+                "-o tri_loop.ptx");
+    CHEQ(rc, 0);
+    CHEQ(tt_seq("tri_loop.ptx", ptx, 9), 9);
+
+    rc = tt_run("--triton --nvidia-sass tests/tri_matmul_k.py "
+                "-o build/tri_loop.sass");
+    CHEQ(rc, 0);
+    CHEQ(tt_seq("build/tri_loop.sass", sass, 4), 4);
+    PASS();
+}
+TH_REG("tri", 32, "loop reaches PTX and SASS", tri32)
+
+static void tri33(void)
+{
+    static const char *const amd[] = {
+        ".LBB1:", "s_cmp_lt_i32 ", "s_cbranch_scc1 .LBB2", "s_branch .LBB3",
+        ".LBB2:", "s_branch .LBB1", ".LBB3:", "s_endpgm"
+    };
+    int rc = tt_run("--triton --amdgpu tests/tri_matmul_k.py "
+                    "-o build/tri_loop.s");
+    CHEQ(rc, 0);
+    CHEQ(tt_seq("build/tri_loop.s", amd, 8), 8);
+
+    rc = tt_run("--triton --amdgpu-bin tests/tri_matmul_k.py "
+                "-o tri_loop.hsaco");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "1 kernels") != NULL);
+    PASS();
+}
+TH_REG("tri", 33, "loop reaches AMD", tri33)
+
+static void tri34(void)
+{
+    int rc = tt_run("--triton --tensix tests/tri_matmul_k.py "
+                    "-o build/tri_loop.cpp");
+    CHEQ(rc, 1);
+    CHECK(strstr(obuf, "E541") != NULL);
+    CHECK(strstr(obuf, "for loop") != NULL);
+    PASS();
+}
+TH_REG("tri", 34, "tensix refuses a loop", tri34)
