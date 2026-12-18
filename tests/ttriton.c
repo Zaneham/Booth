@@ -636,3 +636,23 @@ static void tri34(void)
     PASS();
 }
 TH_REG("tri", 34, "tensix refuses a loop", tri34)
+
+static void tri35(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_submod.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "exp2 ") != NULL);
+    CHECK(strstr(obuf, "E126") == NULL);
+    PASS();
+}
+TH_REG("tri", 35, "tl.math submodule resolves", tri35)
+
+static void tri36(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_submod_bad.py");
+    CHEQ(rc, 1);
+    CHECK(strstr(obuf, "E126") != NULL);
+    CHECK(strstr(obuf, "tl.math.load") != NULL);
+    PASS();
+}
+TH_REG("tri", 36, "tl.math refuses a name it lacks", tri36)

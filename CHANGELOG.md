@@ -5,6 +5,12 @@ Booth — Changelog
 
 ### Frontend
 
+- #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
+  same intrinsics as their short `tl.` spellings, so a kernel written against
+  the submodule builds instead of stopping at E126. A name `tl.math` does not
+  export is still refused. `tl.extra.libdevice` is not covered yet
+  (0xr3kt, 2026-12-19)
+
 - A Triton `for` loop no longer segfaults the compiler. The loop's branch
   now carries its merge block, so loops reach PTX, SASS and AMD, and
   `--tensix` stops at E541 because the SFPU path cannot express a loop

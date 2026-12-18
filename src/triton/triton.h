@@ -317,6 +317,7 @@ enum {
     TN_MOD_TRITON,          /* `import triton` */
     TN_MOD_TL,              /* `import triton.language as tl` */
     TN_MOD_MATH,            /* `import math` (rare in kernels) */
+    TN_MOD_TLMATH,          /* `tl.math`, reached through tl */
     TN_MOD_COUNT
 };
 
