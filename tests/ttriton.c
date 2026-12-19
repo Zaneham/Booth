@@ -665,3 +665,19 @@ static void tri36(void)
     PASS();
 }
 TH_REG("tri", 36, "tl.math refuses a name it lacks", tri36)
+
+static void tri39(void)
+{
+    /* x * offs, + offs, tl.maximum(y, offs), tl.abs(offs) and z < offs
+     * each convert their int operand: five sitofp before the float op,
+     * not a float op on the int's bits. */
+    int rc = tt_run("--triton --ir --no-cfold --no-dce tests/tri_mixed.py");
+    CHEQ(rc, 0);
+    int n = 0;
+    for (const char *p = obuf; (p = strstr(p, "sitofp i32")) != NULL; p++) n++;
+    CHEQ(n, 5);
+    CHECK(strstr(obuf, "E132") == NULL);
+    CHECK(strstr(obuf, "E134") == NULL);
+    PASS();
+}
+TH_REG("tri", 39, "int operands of float ops convert", tri39)

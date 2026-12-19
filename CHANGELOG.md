@@ -11,6 +11,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #190: In Triton, an int operand of a float operation is converted with
+  `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
+  ints used to run a float op on the int's bits
+  (kaanuunl)
+
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
   the submodule builds instead of stopping at E126. A name `tl.math` does not
