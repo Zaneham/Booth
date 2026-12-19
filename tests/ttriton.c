@@ -665,3 +665,31 @@ static void tri36(void)
     PASS();
 }
 TH_REG("tri", 36, "tl.math refuses a name it lacks", tri36)
+
+
+/* -x on a float was an integer subtract on its bits, so -2.5 came out as
+ * 1.75, and ~ on a mask flipped all 32 bits, so a 0 and a 1 were both true
+ * in tl.where. A float wants fsub, and a mask, even one built from & or
+ * another ~, wants bit 0 flipped. ~ on a plain int still flips them all. */
+
+static int tt_cnt(const char *s, const char *pat)
+{
+    int n = 0;
+    for (const char *p = strstr(s, pat); p && n < 64; p = strstr(p + 1, pat))
+        n++;
+    return n;
+}
+
+static void tri37(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_unop.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "fsub f32 0, ") != NULL);
+    CHECK(strstr(obuf, "sub i32 0, ") == NULL);
+    CHEQ(tt_cnt(obuf, "xor i32 %12, 1\n"), 1);
+    CHEQ(tt_cnt(obuf, "xor i32 %15, 1\n"), 1);
+    CHEQ(tt_cnt(obuf, "xor i32 %21, 1\n"), 1);
+    CHEQ(tt_cnt(obuf, ", -1\n"), 1);
+    PASS();
+}
+TH_REG("tri", 37, "-x on a float and ~ on a mask", tri37)
