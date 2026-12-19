@@ -72,22 +72,6 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"device_assert",   TN_TLI_DEVICE_ASSERT, 0},
     {"device_print",    TN_TLI_DEVICE_PRINT,  0},
 
-    /* tl.math.<name>. Only what Triton's math module really exports,
-     * so tl.math.load stays an error rather than quietly working. */
-    {"math.exp",        TN_TLI_EXP,           0},
-    {"math.exp2",       TN_TLI_EXP2,          0},
-    {"math.log",        TN_TLI_LOG,           0},
-    {"math.log2",       TN_TLI_LOG2,          0},
-    {"math.sin",        TN_TLI_SIN,           0},
-    {"math.cos",        TN_TLI_COS,           0},
-    {"math.sqrt",       TN_TLI_SQRT,          0},
-    {"math.rsqrt",      TN_TLI_RSQRT,         0},
-    {"math.abs",        TN_TLI_ABS,           0},
-    {"math.floor",      TN_TLI_FLOOR,         0},
-    {"math.ceil",       TN_TLI_CEIL,          0},
-    {"math.erf",        TN_TLI_ERF,           0},
-    {"math.fdiv",       TN_TLI_FDIV,          0},
-
     /* The constexpr marker is technically a type but listed here
      * because it shows up wherever a parameter annotation would. */
     {"constexpr",       TN_TLI_CONSTEXPR,     1},
@@ -134,8 +118,7 @@ static void tn_intrinsic_names_init(void)
     built = 1;
     for (int i = 0; tn_intrinsics[i].name != NULL; i++) {
         int id = tn_intrinsics[i].id;
-        /* First spelling wins, so the dump says exp and not math.exp. */
-        if (id > 0 && id < TN_TLI_COUNT && !tn_intrinsic_names[id])
+        if (id > 0 && id < TN_TLI_COUNT)
             tn_intrinsic_names[id] = tn_intrinsics[i].name;
     }
 }
@@ -394,11 +377,26 @@ static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
     }
 }
 
+static const int tn_tlmath_ids[] = {
+    TN_TLI_EXP, TN_TLI_EXP2, TN_TLI_LOG, TN_TLI_LOG2, TN_TLI_SIN,
+    TN_TLI_COS, TN_TLI_SQRT, TN_TLI_RSQRT, TN_TLI_ABS, TN_TLI_FLOOR,
+    TN_TLI_CEIL, TN_TLI_ERF, TN_TLI_FDIV
+};
+
+static int tn_tlmath_has(int id)
+{
+    int n = (int)(sizeof(tn_tlmath_ids) / sizeof(tn_tlmath_ids[0]));
+    for (int i = 0; i < n; i++)
+        if (tn_tlmath_ids[i] == id) return 1;
+    return 0;
+}
+
 /* For an Attr node, decide if it is a tl.* (or math.*) intrinsic
- * reference and annotate accordingly. The check is: kids[0] is a
- * Name that resolved to a TL or MATH module symbol, and the
- * attribute name (token n->tok_off + n->flags) is in the
- * intrinsic table. */
+ * reference and annotate accordingly. The check is: kids[0] resolved
+ * to a module symbol, either a Name bound to TL or MATH or the Attr
+ * tl.math, and the attribute name (token n->tok_off + n->flags) is
+ * in the intrinsic table. tl.math itself is annotated as a module,
+ * and takes only the names Triton's math module exports. */
 
 static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
 {
@@ -418,31 +416,16 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
     const tn_tok_t *t = &P->lex->tokens[attr_tok];
     if (t->kind != TN_TOK_IDENT) return;
 
-    /* tl.math names a namespace, not a function. Mark it as a module
-     * so the Attr one level up has a base it can resolve against. */
     if (mod_id == TN_MOD_TL && t->len == 4 &&
         memcmp(P->lex->src + t->off, "math", 4) == 0) {
         s_annotate(S, node_idx, TN_SYM_MODULE, TN_MOD_TLMATH);
         return;
     }
 
-    /* Names under tl.math sit in the table as "math.<name>". A name
-     * too long for the buffer is in no table, so it stays unknown. */
-    char qn[64];
-    const char *nm = P->lex->src + t->off;
-    uint32_t nmlen = t->len;
-    if (mod_id == TN_MOD_TLMATH) {
-        nmlen = 0;
-        if (t->len + 5 < sizeof(qn)) {
-            memcpy(qn, "math.", 5);
-            memcpy(qn + 5, P->lex->src + t->off, t->len);
-            nmlen = t->len + 5;
-        }
-        nm = qn;
-    }
-
     int is_type = 0;
-    int id = tn_intrinsic_lookup(nm, nmlen, &is_type);
+    int id = tn_intrinsic_lookup(P->lex->src + t->off,
+                                 t->len, &is_type);
+    if (mod_id == TN_MOD_TLMATH && !tn_tlmath_has(id)) id = TN_TLI_NONE;
     if (id == TN_TLI_NONE) {
         char nb[64];
         uint32_t nl = t->len < 60 ? t->len : 60;
