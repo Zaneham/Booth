@@ -377,11 +377,26 @@ static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
     }
 }
 
+static const int tn_tlmath_ids[] = {
+    TN_TLI_EXP, TN_TLI_EXP2, TN_TLI_LOG, TN_TLI_LOG2, TN_TLI_SIN,
+    TN_TLI_COS, TN_TLI_SQRT, TN_TLI_RSQRT, TN_TLI_ABS, TN_TLI_FLOOR,
+    TN_TLI_CEIL, TN_TLI_ERF, TN_TLI_FDIV
+};
+
+static int tn_tlmath_has(int id)
+{
+    int n = (int)(sizeof(tn_tlmath_ids) / sizeof(tn_tlmath_ids[0]));
+    for (int i = 0; i < n; i++)
+        if (tn_tlmath_ids[i] == id) return 1;
+    return 0;
+}
+
 /* For an Attr node, decide if it is a tl.* (or math.*) intrinsic
- * reference and annotate accordingly. The check is: kids[0] is a
- * Name that resolved to a TL or MATH module symbol, and the
- * attribute name (token n->tok_off + n->flags) is in the
- * intrinsic table. */
+ * reference and annotate accordingly. The check is: kids[0] resolved
+ * to a module symbol, either a Name bound to TL or MATH or the Attr
+ * tl.math, and the attribute name (token n->tok_off + n->flags) is
+ * in the intrinsic table. tl.math itself is annotated as a module,
+ * and takes only the names Triton's math module exports. */
 
 static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
 {
@@ -393,16 +408,24 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
     if (base == 0 || base >= P->num_nodes) return;
     if (S->node_sym_kind[base] != TN_SYM_MODULE) return;
     int mod_id = (int)S->node_sym_aux[base];
-    if (mod_id != TN_MOD_TL && mod_id != TN_MOD_MATH) return;
+    if (mod_id != TN_MOD_TL && mod_id != TN_MOD_MATH &&
+        mod_id != TN_MOD_TLMATH) return;
 
     uint32_t attr_tok = n->tok_off + n->flags;
     if (attr_tok >= P->lex->num_tokens) return;
     const tn_tok_t *t = &P->lex->tokens[attr_tok];
     if (t->kind != TN_TOK_IDENT) return;
 
+    if (mod_id == TN_MOD_TL && t->len == 4 &&
+        memcmp(P->lex->src + t->off, "math", 4) == 0) {
+        s_annotate(S, node_idx, TN_SYM_MODULE, TN_MOD_TLMATH);
+        return;
+    }
+
     int is_type = 0;
     int id = tn_intrinsic_lookup(P->lex->src + t->off,
                                  t->len, &is_type);
+    if (mod_id == TN_MOD_TLMATH && !tn_tlmath_has(id)) id = TN_TLI_NONE;
     if (id == TN_TLI_NONE) {
         char nb[64];
         uint32_t nl = t->len < 60 ? t->len : 60;
@@ -411,7 +434,8 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
         char msg[128];
         snprintf(msg, sizeof(msg),
                  "unknown intrinsic: %s.%s",
-                 mod_id == TN_MOD_TL ? "tl" : "math", nb);
+                 mod_id == TN_MOD_TL ? "tl" :
+                 mod_id == TN_MOD_TLMATH ? "tl.math" : "math", nb);
         s_err(S, 126, t, msg);
         s_annotate(S, node_idx, TN_SYM_UNBOUND, 0);
         return;
@@ -1424,7 +1448,7 @@ static void s_dump_node(const tn_sema_t *S, uint32_t idx,
                     tn_intrinsic_name((int)S->node_sym_aux[idx]));
         } else if (kind == TN_SYM_MODULE) {
             static const char *mod_names[TN_MOD_COUNT] = {
-                "none", "triton", "tl", "math"
+                "none", "triton", "tl", "math", "tl.math"
             };
             uint32_t m = S->node_sym_aux[idx];
             fprintf(out, " -> module(%s)",

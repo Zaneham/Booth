@@ -636,3 +636,32 @@ static void tri34(void)
     PASS();
 }
 TH_REG("tri", 34, "tensix refuses a loop", tri34)
+
+static void tri35(void)
+{
+    static const char *const nm[] = {
+        "exp", "exp2", "log", "log2", "sin", "cos", "sqrt", "rsqrt",
+        "abs", "floor", "ceil", "erf", "fdiv"
+    };
+    int rc = tt_run("--triton --sema tests/tri_submod.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E126") == NULL);
+    for (int i = 0; i < 13; i++) {
+        char want[48];
+        snprintf(want, sizeof(want), "Attr .%s -> intrinsic(%s)",
+                 nm[i], nm[i]);
+        CHECK(strstr(obuf, want) != NULL);
+    }
+    PASS();
+}
+TH_REG("tri", 35, "tl.math submodule resolves", tri35)
+
+static void tri36(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_submod_bad.py");
+    CHEQ(rc, 1);
+    CHECK(strstr(obuf, "E126") != NULL);
+    CHECK(strstr(obuf, "tl.math.load") != NULL);
+    PASS();
+}
+TH_REG("tri", 36, "tl.math refuses a name it lacks", tri36)
