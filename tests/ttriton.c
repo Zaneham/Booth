@@ -693,3 +693,15 @@ static void tri37(void)
     PASS();
 }
 TH_REG("tri", 37, "-x on a float and ~ on a mask", tri37)
+
+/* ~ on a bare 0 or 1 is a plain bitwise not, not a mask flip. */
+
+static void tri38(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_unop_lit.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "store i32 4294967295, ") != NULL);
+    CHECK(strstr(obuf, "store i32 4294967294, ") != NULL);
+    PASS();
+}
+TH_REG("tri", 38, "~ on a 0 or 1 literal flips every bit", tri38)

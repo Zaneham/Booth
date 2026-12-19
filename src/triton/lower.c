@@ -481,17 +481,11 @@ static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
     return inst;
 }
 
-/* A Triton mask is a compare result, 0 or 1 in an i32, or a bitwise
- * mix of those and the constants 0 and 1. ~ on one is a logical not,
- * so it has to flip bit 0 only; flipping all 32 leaves both 0 and 1
- * non-zero and therefore both true. Walked with a small fixed stack
- * so ~(a & b) and ~~m are seen through; anything bigger than the
- * stack is treated as a plain integer, which is the old behaviour. */
-
 static int l_is_mask(const tn_lower_t *L, uint32_t v)
 {
     uint32_t stk[8];
     uint32_t sp = 0;
+    int cmp = 0;
     stk[sp++] = v;
     KA_GUARD(g, 16);
     while (sp > 0 && g--) {
@@ -508,14 +502,17 @@ static int l_is_mask(const tn_lower_t *L, uint32_t v)
         uint32_t ii = BIR_VAL_INDEX(x);
         if (ii >= L->bir->num_insts) return 0;
         const bir_inst_t *I = &L->bir->insts[ii];
-        if (I->op == BIR_ICMP || I->op == BIR_FCMP) continue;
+        if (I->op == BIR_ICMP || I->op == BIR_FCMP) {
+            cmp = 1;
+            continue;
+        }
         if (I->op != BIR_AND && I->op != BIR_OR && I->op != BIR_XOR)
             return 0;
         if (I->num_operands != 2 || sp + 2 > 8) return 0;
         stk[sp++] = I->operands[0];
         stk[sp++] = I->operands[1];
     }
-    return sp == 0;
+    return sp == 0 && cmp;
 }
 
 static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
@@ -528,9 +525,7 @@ static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
     case TN_UOP_POS:
         return operand;
     case TN_UOP_NEG: {
-        /* Lower -x as 0 - x; BIR does not have a dedicated negate.
-         * A float wants FSUB, or -2.5 comes out as integer maths on
-         * its bit pattern. */
+        /* Lower -x as 0 - x; BIR does not have a dedicated negate. */
         uint32_t ty = l_val_type(L, operand);
         if (l_type_kind(L, ty) == BIR_TYPE_FLOAT) {
             uint32_t fz = BIR_MAKE_CONST(bir_const_float(L->bir, ty, 0.0));
@@ -546,7 +541,7 @@ static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
         return inst;
     }
     case TN_UOP_INV: {
-        /* ~x as x XOR -1, or x XOR 1 on a mask (see l_is_mask). */
+        /* ~x as x XOR -1, or x XOR 1 on a mask. */
         int64_t bits = l_is_mask(L, operand) ? 1 : -1;
         uint32_t mone = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, bits));
         uint32_t inst = l_emit(L, BIR_XOR, L->t_i32, 0);
