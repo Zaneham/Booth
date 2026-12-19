@@ -3,6 +3,12 @@ Booth — Changelog
 
 ## Unreleased
 
+### Driver
+
+- #195: `-O0`, `-O1` and `-O2` pick the optimisation passes, and `kath bench`
+  times a kernel at each one
+  (Zane Hambly, 2026-12-19)
+
 ### Frontend
 
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
