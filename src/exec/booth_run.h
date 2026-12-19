@@ -11,4 +11,15 @@ int  brun_addarg(const char *spec);
 int  brun_launch(const char *artefact, const char *kernel,
                  const char *target, const rt_dim_t *dim);
 
+#define BRUN_ARMS 6
+
+typedef struct {
+    const char *name;
+    const char *art;
+    const char *kern;
+} brun_arm_t;
+
+int  brun_bench(const brun_arm_t *arms, uint32_t narm, const char *target,
+                const rt_dim_t *dim, uint32_t rnds, uint32_t runs);
+
 #endif /* BOOTH_RUN_H */

@@ -221,6 +221,8 @@ static int cvt_ml(const char *file, char *out, size_t n)
 
 /* ---- compile through kath_compile ---- */
 
+static const char *g_opt;
+
 static int compile3(const char *ffe, const char *bflag, const char *file,
                     const char *out, kath_out_t *ko)
 {
@@ -228,6 +230,7 @@ static int compile3(const char *ffe, const char *bflag, const char *file,
     av[n++] = (char *)"kath";
     if (ffe)   av[n++] = (char *)ffe;
     if (bflag) av[n++] = (char *)bflag;
+    if (g_opt) av[n++] = (char *)g_opt;
     av[n++] = (char *)file;
     av[n++] = (char *)"-o";
     av[n++] = (char *)out;
@@ -325,6 +328,116 @@ static int verb_run(int argc, char **argv)
     }
     int rc = brun_launch(art, kernel, use_target, &dim);
     if (tmp[0]) remove(tmp);
+    return rc;
+}
+
+static const char *const LEVELS[] = { "-O0", "-O1", "-O2" };
+#define NLEVEL 3
+
+typedef struct {
+    const char *file, *kernel, *target, *ref, *refk;
+    const char *specs[32];
+    int nspec;
+    uint32_t rnds, runs;
+    rt_dim_t dim;
+} bopt_t;
+
+static int bench_args(int argc, char **argv, bopt_t *o)
+{
+    for (int i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
+        if (streq(a, "--cpu"))              o->target = "cpu";
+        else if (streq(a, "--nvidia-ptx"))  o->target = "nvptx";
+        else if (is_spec(a))                { if (o->nspec < 32) o->specs[o->nspec++] = a; }
+        else if (a[0] != '-') {
+            if (o->file == NULL) o->file = a; else if (o->kernel == NULL) o->kernel = a;
+        }
+        else if (v == NULL)                 return 0;
+        else if (streq(a, "--target"))      { o->target = v; i++; }
+        else if (streq(a, "--ref"))         { o->ref = v; i++; }
+        else if (streq(a, "--ref-kernel"))  { o->refk = v; i++; }
+        else if (streq(a, "--rounds"))      { o->rnds = (uint32_t)strtoul(v, NULL, 0); i++; }
+        else if (streq(a, "--runs"))        { o->runs = (uint32_t)strtoul(v, NULL, 0); i++; }
+        else if (streq(a, "--shmem"))       { o->dim.shmem = (uint32_t)strtoul(v, NULL, 0); i++; }
+        else if (streq(a, "--grid"))        { if (!brun_dims(v, o->dim.grid)) return 0; i++; }
+        else if (streq(a, "--block"))       { if (!brun_dims(v, o->dim.block)) return 0; i++; }
+        else return 0;
+    }
+    return o->file != NULL && is_source(o->file);
+}
+
+static int bench_build(bopt_t *o, char art[][PATHN], brun_arm_t *arms,
+                       kath_out_t *ko)
+{
+    const char *bflag = t_flag(o->target);
+    if (bflag == NULL) {
+        fprintf(stderr, "kath bench: no run target '%s'\n", o->target);
+        return -1;
+    }
+    int n = 0;
+    for (; n < NLEVEL; n++) {
+        tmppath(art[n], PATHN, "bench", t_ext(o->target));
+        g_opt = LEVELS[n];
+        int rc = build_source(o->file, bflag, art[n], ko);
+        g_opt = NULL;
+        if (rc != 0) {
+            fprintf(stderr, "kath bench: build failed at %s\n", LEVELS[n]);
+            return -1 - n;
+        }
+        if (o->kernel == NULL && ko->have) o->kernel = ko->kernel;
+        arms[n].name = LEVELS[n];
+        arms[n].art = art[n];
+    }
+    return n;
+}
+
+static int verb_bench(int argc, char **argv)
+{
+    static char art[NLEVEL][PATHN];
+    brun_arm_t arms[BRUN_ARMS];
+    kath_out_t ko; memset(&ko, 0, sizeof ko);
+    bopt_t o; memset(&o, 0, sizeof o);
+    o.rnds = 5u; o.runs = 20u;
+    o.dim.grid[0] = o.dim.grid[1] = o.dim.grid[2] = 1u;
+    o.dim.block[0] = o.dim.block[1] = o.dim.block[2] = 1u;
+
+    if (!bench_args(argc, argv, &o)) {
+        fprintf(stderr, "usage: kath bench <source> [kernel] [--cpu|--nvidia-ptx] "
+                        "[--grid G] [--block B]\n"
+                        "       [--rounds R] [--runs N] [--ref artefact] "
+                        "[--ref-kernel name] in:.. out:..:N ...\n");
+        return 2;
+    }
+    if (o.target == NULL) o.target = pick_target();
+
+    int n = bench_build(&o, art, arms, &ko);
+    int made = n < 0 ? -1 - n : n;
+    int rc = 1;
+    if (n > 0 && o.kernel == NULL)
+        fprintf(stderr, "kath bench: no __global__ kernel in %s\n", o.file);
+    if (n > 0 && o.kernel != NULL) {
+        for (int i = 0; i < n; i++) arms[i].kern = o.kernel;
+        if (o.ref != NULL) {
+            arms[n].name = "ref";
+            arms[n].art = o.ref;
+            arms[n].kern = o.refk ? o.refk : o.kernel;
+            n++;
+        }
+        brun_reset();
+        rc = 0;
+        for (int i = 0; rc == 0 && i < o.nspec; i++)
+            if (!brun_addarg(o.specs[i])) {
+                fprintf(stderr, "kath bench: bad argument '%s'\n", o.specs[i]);
+                rc = 2;
+            }
+        if (rc == 0) {
+            printf("kath bench: %s on %s, %u rounds of %u\n",
+                   o.kernel, o.target, (unsigned)o.rnds, (unsigned)o.runs);
+            rc = brun_bench(arms, (uint32_t)n, o.target, &o.dim, o.rnds, o.runs);
+        }
+    }
+    for (int i = 0; i < made && i < NLEVEL; i++) remove(art[i]);
     return rc;
 }
 
@@ -696,7 +809,7 @@ static int verb_cuda(int argc, char **argv)
 int booth_is_verb(const char *s)
 {
     return streq(s, "run") || streq(s, "build") || streq(s, "doctor")
-        || streq(s, "cuda");
+        || streq(s, "cuda") || streq(s, "bench");
 }
 
 int booth_verb(int argc, char *argv[])
@@ -705,5 +818,6 @@ int booth_verb(int argc, char *argv[])
     if (streq(argv[1], "build"))  return verb_build(argc, argv);
     if (streq(argv[1], "doctor")) return verb_doctor();
     if (streq(argv[1], "cuda"))   return verb_cuda(argc, argv);
+    if (streq(argv[1], "bench"))  return verb_bench(argc, argv);
     return 2;
 }

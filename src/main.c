@@ -404,6 +404,35 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
+#define NPASS 5
+
+static const char *const PASSN[NPASS] = {
+    "sroa", "mem2reg", "cfold", "dce", "sched"
+};
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2 };
+
+static int popt(const char *a, int8_t *want)
+{
+    const char *n;
+    int8_t on = 1;
+    if (strncmp(a, "--no-", 5) == 0)      { n = a + 5; on = 0; }
+    else if (strncmp(a, "-fno-", 5) == 0) { n = a + 5; on = 0; }
+    else if (strncmp(a, "-f", 2) == 0)    { n = a + 2; }
+    else return 0;
+    for (int i = 0; i < NPASS; i++)
+        if (strcmp(n, PASSN[i]) == 0) { want[i] = on; return 1; }
+    return 0;
+}
+
+static int olev(const char *a, int *lvl)
+{
+    if (a[0] != '-' || a[1] != 'O') return 0;
+    if (a[2] == '\0') { *lvl = 1; return 1; }
+    if (a[2] < '0' || a[2] > '2' || a[3] != '\0') return -1;
+    *lvl = a[2] - '0';
+    return 1;
+}
+
 static void usage(const char *prog)
 {
     fprintf(stderr,
@@ -421,11 +450,12 @@ static void usage(const char *prog)
         "  --rv-elf      Native RV32IM emission for the Tensix baby cores.\n"
         "                Writes an ELF that tt-metal can load. Integer kernels\n"
         "                only for now; soft-float runtime not yet linked.\n"
-        "  --no-mem2reg  Skip mem2reg optimization pass\n"
-        "  --no-cfold    Skip constant folding\n"
-        "  --no-sroa     Skip scalar replacement of aggregates\n"
-        "  --no-dce      Skip dead code elimination\n"
-        "  --no-sched    Skip instruction scheduling\n"
+        "  -O0           No optimisation passes\n"
+        "  -O1           sroa, mem2reg, cfold and dce\n"
+        "  -O2           -O1 and instruction scheduling (default)\n"
+        "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
+        "  -fno-<pass>   mem2reg, cfold, dce, sched. Or turn it off.\n"
+        "                --no-<pass> still works.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -507,6 +537,9 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_dce = 0;
     int no_sroa = 0;
     int no_sched = 0;
+    int olvl = 2;
+    int orc = 0;
+    int8_t want[NPASS] = { -1, -1, -1, -1, -1 };
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -578,17 +611,14 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         } else if (strncmp(argv[i], "-D", 2) == 0 && argv[i][2]) {
             if (num_defines < 128)
                 defines[num_defines++] = argv[i] + 2;
-        } else if (strcmp(argv[i], "--no-mem2reg") == 0)
-            no_mem2reg = 1;
-        else if (strcmp(argv[i], "--no-cfold") == 0)
-            no_cfold = 1;
-        else if (strcmp(argv[i], "--no-dce") == 0)
-            no_dce = 1;
-        else if (strcmp(argv[i], "--no-sroa") == 0)
-            no_sroa = 1;
-        else if (strcmp(argv[i], "--no-sched") == 0)
-            no_sched = 1;
-        else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+        } else if (popt(argv[i], want)) {
+            continue;
+        } else if ((orc = olev(argv[i], &olvl)) != 0) {
+            if (orc < 0) {
+                fprintf(stderr, "unknown level: %s (-O0, -O1 or -O2)\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
@@ -618,6 +648,14 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             usage(argv[0]);
             return 1;
         }
+    }
+
+    {
+        int8_t on[NPASS];
+        for (int p = 0; p < NPASS; p++)
+            on[p] = (int8_t)(want[p] >= 0 ? want[p] : olvl >= PASSLV[p]);
+        no_sroa = !on[0]; no_mem2reg = !on[1]; no_cfold = !on[2];
+        no_dce = !on[3]; no_sched = !on[4];
     }
 
     if (nfile == 0) {
