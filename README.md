@@ -72,6 +72,8 @@ compiler if you want that frontend. Neither is needed to build Booth:
 
 The binary is `kath` (after Kathleen but if she picked Australia or New Zealand instead of Canada), not `booth`: there's already a `booth` in the Linux HA stack, so you'll likely end up with both on your PATH. The full command reference, every backend and flag, lives in [docs/usage.md](docs/usage.md).
 
+[Latimer](https://github.com/Zaneham/Latimer) is the sister project of this compiler. It can emulate a GPU if you don't have one.
+
 ## Documentation
 
 - **[Usage](docs/usage.md)** — every backend, every flag, and the runtime launcher

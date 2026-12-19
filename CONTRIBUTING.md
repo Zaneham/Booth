@@ -124,6 +124,8 @@ make test
 python tests/emu/run_emu.py
 ```
 
+If you don't have a GPU, [Latimer](https://github.com/Zaneham/Latimer) can emulate one. I use it to test.
+
 ### Test naming
 
 Tests are named for their family and their position in it, `rvi01`, `tdf39`,
