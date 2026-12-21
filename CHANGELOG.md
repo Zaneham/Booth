@@ -39,6 +39,15 @@ Booth — Changelog
   export is still refused. `tl.extra.libdevice` is not covered yet
   (0xr3kt, 2026-12-19)
 
+- #188: In Triton, a rank-1 `[N]` tile combined with an `[M, N]` tile now
+  lines up with the trailing axis and runs across the rows, as Triton does.
+  Before, it ran down the columns, so any kernel that relied on that reading
+  computes different values now. `tl.store` broadcasts an `[M, 1]` value
+  across an `[M, N]` address, and a value that does not broadcast to the
+  address shape is refused with E138. `tl.dot` refuses mismatched inner
+  dimensions with E138 too
+  (jay23606, 2026-12-20)
+
 - A Triton `for` loop no longer segfaults the compiler. The loop's branch
   now carries its merge block, so loops reach PTX, SASS and AMD, and
   `--tensix` stops at E541 because the SFPU path cannot express a loop

@@ -1051,11 +1051,13 @@ static int l_tile_is_float(tn_lower_t *L, uint32_t node){
 static int l_tile_elems(const tn_tile_t *t){
     return (t->rank>=2) ? t->d0*t->d1 : t->d0;
 }
-/* element (r,c) with size-1 axes broadcasting */
+/* element (r,c) with size-1 axes broadcasting. A rank-1 tile is a row
+ * vector: it lines up with the trailing (column) axis, so [N] + [M,N]
+ * runs across the rows, not down the columns. */
 static uint32_t l_tile_get(const tn_tile_t *t, int r, int c){
-    int cols = (t->rank>=2) ? t->d1 : 1;
-    int rr = (t->d0==1) ? 0 : r;
-    int cc = (cols==1)  ? 0 : c;
+    int cols = (t->rank>=2) ? t->d1 : t->d0;
+    int rr = (t->rank>=2 && t->d0!=1) ? r : 0;
+    int cc = (cols==1) ? 0 : c;
     int idx = rr*cols + cc;
     if (idx<0 || idx>=TN_TILE_MAX) return BIR_VAL_NONE;
     return t->elem[idx];
@@ -1179,6 +1181,11 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             if (l_tile(L,l_kid(L,node,1),&ai)) return -1;
             if (l_tile(L,l_kid(L,node,2),&bi)) return -1;
             tn_tile_t *A=&L->tile_pool[ai], *B=&L->tile_pool[bi];
+            /* [M,K] @ [K,N]: the inner dims must agree, or B's element
+             * reads run past its end. */
+            if (A->d1!=B->d0){
+                l_err(L,138,l_tok(L,node),"tl.dot inner dimensions do not match");
+                return -1; }
             int Md=A->d0, Kd=A->d1, Nd=B->d1;
             int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
             t->rank=2; t->d0=Md; t->d1=Nd;
@@ -1207,6 +1214,29 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
     }
 }
 
+/* Shape of a lowered tile, in the terms the broadcast check uses. Taken
+ * from the tile itself: the sema shape of a pointer expression is not the
+ * tile's [M,N] shape. */
+static tn_shape_t l_tile_shape(const tn_tile_t *t){
+    tn_shape_t sh = {0};
+    sh.rank = (uint8_t)t->rank;
+    sh.dims[0] = t->d0;
+    if (t->rank >= 2) sh.dims[1] = t->d1;
+    return sh;
+}
+
+/* Can shape v broadcast to shape a? Trailing axes line up, a size-1 axis
+ * expands, and an unknown (-1) dim is given the benefit of the doubt. */
+static int l_bcast_to(tn_shape_t v, tn_shape_t a){
+    if (v.rank > a.rank) return 0;
+    for (int i=0;i<v.rank;i++){
+        int vd=v.dims[v.rank-1-i], ad=a.dims[a.rank-1-i];
+        if (vd==1 || vd==-1 || ad==-1 || vd==ad) continue;
+        return 0;
+    }
+    return 1;
+}
+
 /* tl.store(addr_tile, value_tile): one BIR_STORE per element. */
 static void l_store_tile(tn_lower_t *L, uint32_t call_node){
     uint32_t nk=l_nkids(&L->parser->nodes[call_node]);
@@ -1216,9 +1246,19 @@ static void l_store_tile(tn_lower_t *L, uint32_t call_node){
         if (pos==0) addr=k; else if (pos==1) val=k; pos++; }
     int ai,vi; if(l_tile(L,addr,&ai)) return; if(l_tile(L,val,&vi)) return;
     tn_tile_t *A=&L->tile_pool[ai], *V=&L->tile_pool[vi];
-    int ne=l_tile_elems(A);
+    /* The value broadcasts to the address shape (trailing axes, size-1
+     * expands). Anything else, like [M,1] into [M] or [M,N] into [N],
+     * has no element-wise meaning, so refuse it. */
+    tn_shape_t ash=l_tile_shape(A), vsh=l_tile_shape(V);
+    if (!l_bcast_to(vsh, ash)){
+        l_err(L,138,l_tok(L,call_node),"tl.store value does not broadcast to the address shape");
+        return; }
+    int ar=(ash.rank>=2)?ash.dims[0]:1, ac=(ash.rank>=2)?ash.dims[1]:ash.dims[0];
+    int ne=ar*ac;
     for (int i=0;i<ne;i++){
-        uint32_t vval=V->elem[i];
+        uint32_t vval=l_tile_get(V, i/ac, i%ac);
+        if (vval==BIR_VAL_NONE){
+            l_err(L,138,l_tok(L,call_node),"tl.store value element out of range"); return; }
         if (V->mem){ /* scratch accumulator: read the element first */
             uint32_t pty=l_val_type(L,vval);
             uint32_t dty=(l_type_kind(L,pty)==BIR_TYPE_PTR)?L->bir->types[pty].inner:L->t_f32;
