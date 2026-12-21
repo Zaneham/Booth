@@ -128,6 +128,7 @@ TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
           tests/tbackend.c \
           tests/tordr.c \
           tests/trpi.c \
+          tests/tiss.c \
           tests/tbir.c \
           tests/tocm.c \
           tests/tpack.c \

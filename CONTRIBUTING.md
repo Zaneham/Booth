@@ -124,7 +124,17 @@ make test
 python tests/emu/run_emu.py
 ```
 
-If you don't have a GPU, [Latimer](https://github.com/Zaneham/Latimer) can emulate one. I use it to test.
+### You don't need a GPU
+
+[Latimer](https://github.com/Zaneham/Latimer) is Booth's sister project and it's there for exactly this. It takes what Booth emits for NVIDIA (PTX and SASS), AMD and Tensix and runs it on your CPU, so you can work on any backend from a laptop. There are prebuilt binaries on its releases page.
+
+```bash
+kath --nvidia-cubin kernel.cu -o kernel.cubin
+latimer run --host cpu kernel.cubin
+latimer run --host cpu --emu kernel.cubin
+```
+
+The first run translates the kernel and prints a digest of what it wrote. Build the same kernel as PTX or for AMD and the digests should match. `--emu` runs it under the card's own rules, and tells you about things like a missing wait that a translation would never notice. `latimer asm -p kernel.cubin` lists the SASS if you want to read what Booth emitted.
 
 ### Test naming
 
@@ -151,8 +161,11 @@ That check exists because 278 of the tests used to register under families the
 runner had never heard of, where `--list` could not see them and `--cat` could
 not reach them.
 
-Regression tests for bugs that actually shipped go in `tests/trpi.c` with the
-issue number leading the description, z390's `RPI1540` habit with our numbering.
+From 0.6.2 a test for a fix is named after the issue it fixes and goes in
+`tests/tiss.c`, so the fix for #212 is `iss212`. If there's no issue, or the
+issue already has a test, use your PR's number. Nobody has to look up the next
+free number any more, and two PRs can't pick the same one. Tests written before
+this keep their names.
 
 `.cu` fixtures may carry a sidecar `tests/NAME.opt` declaring modes they are
 known not to survive, one `xfail MODE reason` per line. `make repro` requires
