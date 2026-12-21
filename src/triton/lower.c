@@ -488,6 +488,40 @@ static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
     return inst;
 }
 
+static int l_is_mask(const tn_lower_t *L, uint32_t v)
+{
+    uint32_t stk[8];
+    uint32_t sp = 0;
+    int cmp = 0;
+    stk[sp++] = v;
+    KA_GUARD(g, 16);
+    while (sp > 0 && g--) {
+        uint32_t x = stk[--sp];
+        if (x == BIR_VAL_NONE) return 0;
+        if (BIR_VAL_IS_CONST(x)) {
+            uint32_t ci = BIR_VAL_INDEX(x);
+            if (ci >= L->bir->num_consts) return 0;
+            const bir_const_t *C = &L->bir->consts[ci];
+            if (l_type_kind(L, C->type) != BIR_TYPE_INT) return 0;
+            if (C->d.ival != 0 && C->d.ival != 1) return 0;
+            continue;
+        }
+        uint32_t ii = BIR_VAL_INDEX(x);
+        if (ii >= L->bir->num_insts) return 0;
+        const bir_inst_t *I = &L->bir->insts[ii];
+        if (I->op == BIR_ICMP || I->op == BIR_FCMP) {
+            cmp = 1;
+            continue;
+        }
+        if (I->op != BIR_AND && I->op != BIR_OR && I->op != BIR_XOR)
+            return 0;
+        if (I->num_operands != 2 || sp + 2 > 8) return 0;
+        stk[sp++] = I->operands[0];
+        stk[sp++] = I->operands[1];
+    }
+    return sp == 0 && cmp;
+}
+
 static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
@@ -499,6 +533,14 @@ static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
         return operand;
     case TN_UOP_NEG: {
         /* Lower -x as 0 - x; BIR does not have a dedicated negate. */
+        uint32_t ty = l_val_type(L, operand);
+        if (l_type_kind(L, ty) == BIR_TYPE_FLOAT) {
+            uint32_t fz = BIR_MAKE_CONST(bir_const_float(L->bir, ty, 0.0));
+            uint32_t inst = l_emit(L, BIR_FSUB, ty, 0);
+            l_op(L, inst, fz);
+            l_op(L, inst, operand);
+            return inst;
+        }
         uint32_t zero = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, 0));
         uint32_t inst = l_emit(L, BIR_SUB, L->t_i32, 0);
         l_op(L, inst, zero);
@@ -506,8 +548,9 @@ static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
         return inst;
     }
     case TN_UOP_INV: {
-        /* ~x as x XOR -1. */
-        uint32_t mone = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, -1));
+        /* ~x as x XOR -1, or x XOR 1 on a mask. */
+        int64_t bits = l_is_mask(L, operand) ? 1 : -1;
+        uint32_t mone = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, bits));
         uint32_t inst = l_emit(L, BIR_XOR, L->t_i32, 0);
         l_op(L, inst, operand);
         l_op(L, inst, mone);

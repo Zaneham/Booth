@@ -16,6 +16,13 @@ Booth — Changelog
   ints used to run a float op on the int's bits
   (kaanuunl, 2026-12-19)
 
+- #203: In Triton, `-x` on a float lowers to `fsub` instead of an integer
+  subtract on its bits, so `-2.5` is `-2.5` again, and `~mask` flips the
+  mask rather than all 32 bits, so `tl.where(~mask, ...)` picks the other
+  side instead of treating both 0 and 1 as true. `~` on a plain int is
+  unchanged
+  (lumpenop, 2026-12-19)
+
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
   the submodule builds instead of stopping at E126. A name `tl.math` does not
