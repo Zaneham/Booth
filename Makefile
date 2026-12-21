@@ -159,7 +159,7 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
           $(OBJDIR)/src/metal/emit.o $(OBJDIR)/src/intel/emit.o
 
 rules:
-	@sh tests/rules.sh
+	@sh tests/rules.sh ratchet
 
 test: $(TARGET) trunner
 	@sh tests/rules.sh

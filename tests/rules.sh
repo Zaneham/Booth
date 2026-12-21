@@ -21,8 +21,8 @@ count() {
     esac
 }
 
-echo "[rules] ratchet, from $TBL"
-while read -r name limit label; do
+[ "$1" = ratchet ] && echo "[rules] ratchet, from $TBL"
+[ "$1" = ratchet ] && while read -r name limit label; do
     [ -z "$name" ] && continue
     case "$name" in \#*) continue ;; esac
     now=$(count "$name" | tr -d ' ')
