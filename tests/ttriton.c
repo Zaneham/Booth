@@ -708,9 +708,9 @@ TH_REG("tri", 38, "~ on a 0 or 1 literal flips every bit", tri38)
 
 static void tri39(void)
 {
-    /* x * offs, + offs, tl.maximum(y, offs), tl.abs(offs) and z < offs
-     * each convert their int operand: five sitofp before the float op,
-     * not a float op on the int's bits. */
+    /* x * offs, + offs and tl.maximum(y, offs) each convert their int
+     * operand, and so does the + after tl.abs, which stays an int now:
+     * five sitofp before the float op, not a float op on the int's bits. */
     int rc = tt_run("--triton --ir --no-cfold --no-dce tests/tri_mixed.py");
     CHEQ(rc, 0);
     int n = 0;
@@ -721,3 +721,23 @@ static void tri39(void)
     PASS();
 }
 TH_REG("tri", 39, "int operands of float ops convert", tri39)
+
+static void tri40(void)
+{
+    /* tl.maximum, tl.minimum and tl.abs on ints used to come back as
+     * floats: the int was converted, the float op ran, and the result
+     * was never converted back. They keep the int type now, lowered to
+     * the compare and select a C compiler would spell them with. */
+    int rc = tt_run("--triton --ir --no-cfold --no-dce tests/tri_intmath.py");
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "sitofp") == NULL);
+    CHECK(strstr(obuf, "fmax") == NULL);
+    CHECK(strstr(obuf, "fmin") == NULL);
+    CHECK(strstr(obuf, "fabs") == NULL);
+    CHEQ(tt_cnt(obuf, "select i32 "), 3);
+    CHEQ(tt_cnt(obuf, "icmp sgt i32 "), 2);
+    CHEQ(tt_cnt(obuf, "icmp slt i32 "), 1);
+    CHECK(strstr(obuf, "sub i32 0, ") != NULL);
+    PASS();
+}
+TH_REG("tri", 40, "int max, min and abs stay int", tri40)
