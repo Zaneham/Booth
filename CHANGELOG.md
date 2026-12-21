@@ -11,6 +11,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #190: In Triton, an int operand of a float operation is converted with
+  `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
+  ints used to run a float op on the int's bits
+  (kaanuunl, 2026-12-19)
+
 - #203: In Triton, `-x` on a float lowers to `fsub` instead of an integer
   subtract on its bits, so `-2.5` is `-2.5` again, and `~mask` flips the
   mask rather than all 32 bits, so `tl.where(~mask, ...)` picks the other

@@ -406,6 +406,10 @@ static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
     if (lk == BIR_TYPE_FLOAT || rk == BIR_TYPE_FLOAT) {
         int op = l_bop_float(bop);
         if (op < 0) return BIR_VAL_NONE;
+        /* x * n with an int n: convert it, or the float op reads its bits */
+        lhs = l_cast(L, lhs, L->t_f32);
+        rhs = l_cast(L, rhs, L->t_f32);
+        if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
         uint32_t inst = l_emit(L, op, L->t_f32, 0);
         l_op(L, inst, lhs); l_op(L, inst, rhs);
         return inst;
@@ -457,6 +461,9 @@ static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
                   "comparison predicate not yet lowered for floats");
             return BIR_VAL_NONE;
         }
+        lhs = l_cast(L, lhs, L->t_f32);  /* x < n with an int n */
+        rhs = l_cast(L, rhs, L->t_f32);
+        if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
         uint32_t inst = l_emit(L, BIR_FCMP, L->t_i32, pred);
         l_op(L, inst, lhs);
         l_op(L, inst, rhs);
@@ -585,7 +592,10 @@ static uint32_t l_math1(tn_lower_t *L, uint32_t call_idx, int op)
     if (an == 0) return BIR_VAL_NONE;
     uint32_t v = l_expr(L, an);
     if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
-    uint32_t r = l_emit(L, op, l_math_type(L, v), 0);
+    uint32_t ty = l_math_type(L, v);
+    v = l_cast(L, v, ty);               /* an int argument is converted */
+    if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t r = l_emit(L, op, ty, 0);
     l_op(L, r, v);
     return r;
 }
@@ -598,7 +608,11 @@ static uint32_t l_math2(tn_lower_t *L, uint32_t call_idx, int op)
     uint32_t a0 = l_expr(L, a0n);
     uint32_t a1 = l_expr(L, a1n);
     if (a0 == BIR_VAL_NONE || a1 == BIR_VAL_NONE) return BIR_VAL_NONE;
-    uint32_t r = l_emit(L, op, l_math_type(L, a0), 0);
+    uint32_t ty = l_math_type(L, a0);
+    a0 = l_cast(L, a0, ty);             /* int arguments are converted */
+    a1 = l_cast(L, a1, ty);
+    if (a0 == BIR_VAL_NONE || a1 == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t r = l_emit(L, op, ty, 0);
     l_op(L, r, a0);
     l_op(L, r, a1);
     return r;
