@@ -328,9 +328,10 @@ enum {
 typedef enum {
     TN_TLI_NONE = 0,
 
-    /* Thread model */
+    /* Thread model and loop iterables */
     TN_TLI_PROGRAM_ID,
     TN_TLI_NUM_PROGRAMS,
+    TN_TLI_RANGE,
 
     /* Memory */
     TN_TLI_LOAD,

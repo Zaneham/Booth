@@ -8,7 +8,7 @@
  *   - Module skeleton: each @triton.jit FuncDef becomes a __global__
  *     function with one BIR_PARAM per parameter and a BIR_RET.
  *   - Statements: Assign, ExprStmt, Return, AugAssign, and
- *     `for k in range(...)` as a counted loop.
+ *     `for k in range(...)` or `tl.range(...)` as a counted loop.
  *   - Scalar expressions: int/float literals, params and locals, BinOp
  *     arithmetic, unary negation, comparisons, and the scalar
  *     intrinsics (program_id, num_programs, arange, cdiv).
@@ -1425,15 +1425,15 @@ static void l_block(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
-/* Lower `for k in range(start, stop, step)` as a counted loop.
+/* Lower `for k in range(start, stop, step)` or `tl.range(...)` as a
+ * counted loop. step= is a bound; num_stages= and the rest are hints.
  *
  * The counter is a phi built by hand, not an alloca. Stashing k in an
  * alloca and letting mem2reg lift it to a phi (as the CUDA loops do)
  * fails here: mem2reg decides the counter never changes, folds it to its
  * start value, and the loop runs forever. Emitting the phi directly
- * avoids that, and the backends already copy a phi's value in along each
- * edge. Bodies are straight-line only, which is all the matmul K-loop
- * needs. */
+ * avoids that, and the backends copy a phi's value in along each edge.
+ * Bodies are straight-line only; all the matmul K-loop needs. */
 static void l_for(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[node_idx]);
@@ -1442,11 +1442,29 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     uint32_t body = l_kid(L, node_idx, 2);
     const tn_node_t *it = &L->parser->nodes[iter];
     if (it->kind != TN_NK_CALL){ l_err(L,99,l_tok(L,iter),"for iterable must be range()"); return; }
-    int nargs = (int)l_nkids(it) - 1;   /* kid 0 is the 'range' callee */
+    int nargs = 0;                     /* kid 0 is the 'range' callee */
+    int has_kstep = 0;
+    uint32_t kstep = BIR_VAL_NONE;
+    for (uint32_t i = 1; i < l_nkids(it); i++) {
+        uint32_t kid = l_kid(L, iter, i);
+        if (L->parser->nodes[kid].kind == TN_NK_KEYWORD) {
+            const tn_node_t *kn = &L->parser->nodes[kid];
+            const tn_tok_t *kt = (kn->tok_off < L->parser->lex->num_tokens)
+                                 ? &L->parser->lex->tokens[kn->tok_off] : NULL;
+            if (kt && kt->len == 4 && l_nkids(kn) > 0 &&
+                memcmp(L->parser->lex->src + kt->off, "step", 4) == 0) {
+                has_kstep = 1;
+                kstep = l_expr(L, l_kid(L, kid, 0));
+            }
+            continue;
+        }
+        nargs++;
+    }
     uint32_t start, stop, step;
     if (nargs <= 1){ start=l_const_i32(L,0); stop=(nargs==1)?l_expr(L,l_kid(L,iter,1)):l_const_i32(L,0); step=l_const_i32(L,1); }
     else if (nargs == 2){ start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_const_i32(L,1); }
     else { start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_expr(L,l_kid(L,iter,3)); }
+    if (nargs < 3 && has_kstep) step = kstep;
     if (start==BIR_VAL_NONE||stop==BIR_VAL_NONE||step==BIR_VAL_NONE) return;
     const be_desc_t *be = be_active();
     if (be != NULL && strcmp(be->name, "tensix") == 0) {

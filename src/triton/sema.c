@@ -36,6 +36,7 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"make_block_ptr",  TN_TLI_MAKE_BLOCK_PTR,0},
     {"advance",         TN_TLI_ADVANCE,       0},
     {"arange",          TN_TLI_ARANGE,        0},
+    {"range",           TN_TLI_RANGE,         0},
     {"zeros",           TN_TLI_ZEROS,         0},
     {"zeros_like",      TN_TLI_ZEROS_LIKE,    0},
     {"full",            TN_TLI_FULL,          0},
