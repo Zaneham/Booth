@@ -9,6 +9,14 @@ Booth — Changelog
   times a kernel at each one
   (Zane Hambly, 2026-12-19)
 
+- #196: A common subexpression pass (`-fcse`, on from `-O1`) points the
+  readers of a pure instruction at an identical one that dominates it.
+  On x86-64 it is preceded by jump threading through `&&`/`||` blocks, so
+  mandel's loop body reuses the `x*x` and `y*y` its test already worked
+  out: 665 us to 631 us, and nbody 25.6 ms to 23.6 ms. Reuse far from
+  its source is skipped outside loops, so no x86 fixture spills more
+  (0xr3kt, 2026-12-22)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend

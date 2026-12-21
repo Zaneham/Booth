@@ -62,7 +62,7 @@ static int x86_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
 const be_desc_t be_x86 = {
     .name    = "cpu-x86-64",
     .triple  = "x86_64-unknown-none",
-    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64,
+    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64 | BE_F_ANYCFG,
     .opts_size = sizeof(cpu_opts_t),
     .flags   = x86_flags,
     .parse   = x86_parse,

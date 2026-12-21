@@ -1030,6 +1030,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
                           "inline asm, which Booth binds for PTX only");
             X->n_errs++; break;
         case BIR_TRAP: eb(X,0x0F);eb(X,0x0B); break;
+        case BIR_UNREACHABLE: eb(X,0x0F);eb(X,0x0B); break;
         case BIR_FNREF:
             (void)be_fail(BC_E541,"cpu-x86-64",
                           "taking the address of a device function");
