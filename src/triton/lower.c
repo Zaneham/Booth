@@ -1113,10 +1113,18 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
         if (l_tile_operand(L, l_kid(L,node,1), &ra)) return -1;
         int ti=l_tile_alloc(L); if(ti<0) return -1;
         tn_tile_t *t=&L->tile_pool[ti], *A=&L->tile_pool[la], *B=&L->tile_pool[ra];
-        t->rank=2; t->d0=rows; t->d1=cols;
         int bop=(int)n->flags;
-        for (int r=0;r<rows;r++) for (int c=0;c<cols;c++)
-            t->elem[r*cols+c]=l_emit_binop(L, bop, l_tile_get(A,r,c), l_tile_get(B,r,c));
+        if (sh.rank>=2){
+            t->rank=2; t->d0=rows; t->d1=cols;
+            for (int r=0;r<rows;r++) for (int c=0;c<cols;c++)
+                t->elem[r*cols+c]=l_emit_binop(L, bop, l_tile_get(A,r,c), l_tile_get(B,r,c));
+        } else {
+            /* rank-1 result: a row vector of rows elements, the same
+             * layout as arange, so element c is the trailing-axis c. */
+            t->rank=1; t->d0=rows; t->d1=1;
+            for (int c=0;c<rows;c++)
+                t->elem[c]=l_emit_binop(L, bop, l_tile_get(A,0,c), l_tile_get(B,0,c));
+        }
         *out=ti; return 0;
     }
     case TN_NK_CALL: {

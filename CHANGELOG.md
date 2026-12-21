@@ -45,7 +45,8 @@ Booth — Changelog
   computes different values now. `tl.store` broadcasts an `[M, 1]` value
   across an `[M, N]` address, and a value that does not broadcast to the
   address shape is refused with E138. `tl.dot` refuses mismatched inner
-  dimensions with E138 too
+  dimensions with E138 too. Arithmetic on a rank-1 tile, such as `offs + 1`,
+  keeps each element; it used to read element 0 for every position
   (jay23606, 2026-12-20)
 
 - A Triton `for` loop no longer segfaults the compiler. The loop's branch
