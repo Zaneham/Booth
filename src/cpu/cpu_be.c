@@ -28,7 +28,7 @@ static int x86_on(const void *o) { return ((const cpu_opts_t *)o)->on; }
 static int x86_isel(const struct bir_module *M, const be_cfg_t *cfg,
                     const void *o, void **out_mmod)
 {
-    (void)cfg; (void)o;
+    (void)o;
     const bir_module_t *bir = (const bir_module_t *)M;
     if (bir->num_funcs == 0u) {
         fprintf(stderr, "error: no functions\n");
@@ -37,6 +37,7 @@ static int x86_isel(const struct bir_module *M, const be_cfg_t *cfg,
     cpu_mod_t *cm = calloc(1, sizeof(*cm));
     if (cm == NULL) return BE_ENOMEM;
     cpu_init(cm, bir);
+    cm->ra = !cfg->no_ra;
     if (cpu_emit(cm) != 0) { free(cm); return BE_EISEL; }
     /* A refused op leaves a hole, so don't write the object */
     if (cm->n_errs != 0) { free(cm); return BE_EISEL; }

@@ -116,7 +116,7 @@ to read first.
 - `src/amdgpu/amd_be.c` is the full pipeline with scheduling, register
   allocation and two verify passes.
 - `src/tensix/tensix_be.c` emits several files from one path stem.
-- `src/cpu/cpu_be.c` is the scalar, stack-everything shape.
+- `src/cpu/cpu_be.c` is the scalar shape, emitting straight from BIR.
 - `src/intel/intel_be.c` is what a backend looks like while it is still
   being built.
 

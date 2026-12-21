@@ -1,8 +1,8 @@
 /* cpu.h -- x86-64 CPU backend for Booth.
  *
  * Turns a kernel into a host-runnable x86-64 function, so you can hack
- * on Triton and CUDA kernels on a laptop with no GPU in it. Codegen is
- * stack-everything, no register allocator: correct first, fast later.
+ * on Triton and CUDA kernels on a laptop with no GPU in it. Values live
+ * in registers where cpu_ra.c finds room, and on the stack otherwise.
  * How one call ends up running a whole block of threads is cpu_emit.c's
  * story to tell. */
 
@@ -44,6 +44,51 @@
 #define CPU_RELOC_MAX  4096
 #define CPU_EXTSYM_MAX 64
 #define CPU_EXTSYM_LEN 24
+#define CPU_HST_MAX    4096
+#define CPU_PMV_MAX    512
+
+/* ---- Register allocation ---- */
+
+#define RA_INT   0
+#define RA_FLT   1
+#define RA_NFILE 2
+
+#define RA_HREG  0x80u
+#define RA_HOIST 0x40u
+#define RA_HXMM  0x10u
+
+/* One register file as a target describes it. reg[] is in the order they
+ * should be handed out, and bit r of csav says the callee keeps register r. */
+typedef struct {
+    uint8_t  n;
+    uint8_t  reg[16];
+    uint32_t csav;
+} ra_file_t;
+
+typedef struct {
+    ra_file_t      f[RA_NFILE];
+    const uint8_t *call;
+} ra_tgt_t;
+
+typedef struct {
+    uint8_t  tid, ntid;
+    uint32_t used[RA_NFILE];
+    uint32_t nhst, nreg, nspl;
+} ra_res_t;
+
+int cpu_ra(const bir_module_t *M, const bir_func_t *F, const ra_tgt_t *T,
+           uint8_t *home, uint32_t *hst, uint32_t hcap, ra_res_t *res);
+
+#define PK_SLOT 0
+#define PK_GPR  1
+#define PK_XMM  2
+#define PK_CON  3
+
+typedef struct {
+    uint8_t  dk, sk, done;
+    int32_t  d;
+    uint32_t s;
+} cpu_pmv_t;
 
 typedef struct {
     const bir_module_t *M;
@@ -80,6 +125,12 @@ typedef struct {
     uint32_t  func_off[BIR_MAX_FUNCS];
     struct { uint32_t off; uint32_t func; } callfix[CPU_FIX_MAX];
     int       n_callfix;
+
+    uint8_t   home[BIR_MAX_INSTS];
+    uint32_t  hst[CPU_HST_MAX];
+    cpu_pmv_t pm[CPU_PMV_MAX];
+    uint32_t  npm;
+    int       ra;
 
     int       n_errs;
     int       capr;
