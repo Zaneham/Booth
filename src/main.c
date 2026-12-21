@@ -10,6 +10,7 @@
 #include "bir_cfold.h"
 #include "bir_dce.h"
 #include "bir_wide.h"
+#include "bir_cse.h"
 #include "amdgpu.h"
 #include "sched.h"
 #include "verify.h"
@@ -148,6 +149,12 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
         if (!cfg->no_dce)   bir_dce(bir);
+    }
+    if (!cfg->no_cse) {
+        if (be_active() != NULL && (be_active()->feats & BE_F_ANYCFG) != 0)
+            bir_jthr(bir);
+        bir_cse(bir);
+        if (!cfg->no_dce) bir_dce(bir);
     }
 
     /* Inlining and mem2reg both grow the arenas, so ask again. */
@@ -412,12 +419,12 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 7
+#define NPASS 8
 
 static const char *const PASSN[NPASS] = {
-    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide"
+    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -459,10 +466,10 @@ static void usage(const char *prog)
         "                Writes an ELF that tt-metal can load. Integer kernels\n"
         "                only for now; soft-float runtime not yet linked.\n"
         "  -O0           No optimisation passes\n"
-        "  -O1           sroa, mem2reg, cfold, dce, regalloc\n"
-        "  -O2           -O1 and instruction scheduling (default)\n"
+        "  -O1           sroa, mem2reg, cfold, cse, dce, regalloc\n"
+        "  -O2           -O1 and scheduling (default)\n"
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
-        "  -fno-<pass>   mem2reg, cfold, dce, sched, regalloc. Or off.\n"
+        "  -fno-<pass>   mem2reg, cfold, cse, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
@@ -547,9 +554,10 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_sched = 0;
     int no_ra = 0;
     int wide = -1;
+    int no_cse = 0;
     int olvl = 2;
     int orc = 0;
-    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1 };
+    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -667,6 +675,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         no_sroa = !on[0]; no_mem2reg = !on[1]; no_cfold = !on[2];
         no_dce = !on[3]; no_sched = !on[4]; no_ra = !on[5];
         wide = want[6];
+        no_cse = !on[7];
     }
 
     if (nfile == 0) {
@@ -736,6 +745,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_mem2reg = no_mem2reg;
         cfg.no_cfold   = no_cfold;
         cfg.no_dce     = no_dce;
+        cfg.no_cse     = no_cse;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
@@ -828,6 +838,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_mem2reg = no_mem2reg;
                         cfg.no_cfold   = no_cfold;
                         cfg.no_dce     = no_dce;
+                        cfg.no_cse     = no_cse;
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
@@ -903,6 +914,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_mem2reg = no_mem2reg;
         cfg.no_cfold   = no_cfold;
         cfg.no_dce     = no_dce;
+        cfg.no_cse     = no_cse;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
