@@ -82,6 +82,11 @@ Booth — Changelog
   real if/else support is #193
   (SubQ, 2026-12-21)
 
+- #227: In Triton, `//` rounds down and `%` follows the divisor's sign for
+  integer literals, folded `tl.constexpr` values and their integer expressions.
+  Runtime scalars and tile elements still truncate
+  (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
+
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
   (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are

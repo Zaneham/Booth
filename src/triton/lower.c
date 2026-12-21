@@ -294,6 +294,7 @@ static uint32_t l_lit(tn_lower_t *L, uint32_t node_idx)
     case TN_LIT_INT: {
         int v;
         if (!l_ilit(L, node_idx, &v)) return BIR_VAL_NONE;
+        L->pyint[node_idx] = 1;
         return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, v));
     }
     case TN_LIT_FLOAT: {
@@ -326,6 +327,7 @@ static uint32_t l_name(tn_lower_t *L, uint32_t node_idx)
          * literal during the header (no BIR_PARAM emitted), so the
          * constant is handed back directly. */
         if (aux < 32 && L->param_remap[aux] == 0xFF) {
+            L->pyint[node_idx] = 1;
             return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32,
                                                 L->param_const[aux]));
         }
@@ -339,6 +341,7 @@ static uint32_t l_name(tn_lower_t *L, uint32_t node_idx)
          * declaring node's index. */
         if (aux < TN_MAX_NODES) {
             uint32_t v = L->node_val[aux];
+            L->pyint[node_idx] = L->pyint[aux];
             if (v != BIR_VAL_NONE) return v;
         }
         l_err(L, 130, l_tok(L, node_idx),
@@ -500,15 +503,41 @@ static void l_bop_err(tn_lower_t *L, uint32_t node, uint32_t a, uint32_t b)
               : "binop not yet lowered");
 }
 
-static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
+/* Both x op y and x op= y can be Python integer expressions. Rank alone
+ * can't tell them apart from a kernel argument or a program id. Tile
+ * elements go straight to l_emit_binop, even when unrolled to constants. */
+static uint32_t l_binop(tn_lower_t *L, uint32_t node, int bop)
 {
-    const tn_node_t *n = &L->parser->nodes[node_idx];
-    uint32_t lhs = l_expr(L, l_kid(L, node_idx, 0));
-    uint32_t rhs = l_expr(L, l_kid(L, node_idx, 1));
-    uint32_t r = l_emit_binop(L, (int)n->flags, lhs, rhs);
-    if (r == BIR_VAL_NONE && lhs != BIR_VAL_NONE && rhs != BIR_VAL_NONE)
-        l_bop_err(L, node_idx, lhs, rhs);
-    return r;
+    if (l_nkids(&L->parser->nodes[node]) < 2) return BIR_VAL_NONE;
+    uint32_t lhs = l_kid(L, node, 0), rhs = l_kid(L, node, 1);
+    uint32_t a = l_expr(L, lhs);
+    uint32_t b = l_expr(L, rhs);
+    if (a == BIR_VAL_NONE || b == BIR_VAL_NONE) return BIR_VAL_NONE;
+
+    uint32_t val = l_emit_binop(L, bop, a, b);
+    if (val == BIR_VAL_NONE) {
+        l_bop_err(L, node, a, b);
+        return BIR_VAL_NONE;
+    }
+    L->pyint[node] = L->pyint[lhs] && L->pyint[rhs] && bop != TN_BOP_DIV;
+    if (!L->pyint[node] || (bop != TN_BOP_FDIV && bop != TN_BOP_MOD))
+        return val;
+
+    /* Python rounds down if the nonzero remainder and divisor differ in sign. */
+    uint32_t rem = bop == TN_BOP_MOD ? val : l_emit_binop(L, TN_BOP_MOD, a, b);
+    uint32_t zero = l_const_i32(L, 0);
+    uint32_t sign = l_emit_binop(L, TN_BOP_XOR, rem, b);
+    uint32_t neg = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT);
+    l_op(L, neg, sign); l_op(L, neg, zero);
+    uint32_t nz = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_NE);
+    l_op(L, nz, rem); l_op(L, nz, zero);
+    uint32_t adj = l_emit_binop(L, TN_BOP_AND, neg, nz);
+    if (bop == TN_BOP_FDIV)
+        return l_emit_binop(L, TN_BOP_SUB, val, adj);
+
+    uint32_t add = l_emit(L, BIR_SELECT, L->t_i32, 0);
+    l_op(L, add, adj); l_op(L, add, b); l_op(L, add, zero);
+    return l_emit_binop(L, TN_BOP_ADD, rem, add);
 }
 
 /* Comparison nodes lower to BIR_ICMP or BIR_FCMP with the predicate
@@ -604,10 +633,14 @@ static int l_is_mask(const tn_lower_t *L, uint32_t v)
 static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
-    if (l_is_imin(L, node_idx))
+    if (l_is_imin(L, node_idx)) {
+        L->pyint[node_idx] = 1;
         return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, INT32_MIN));
-    uint32_t operand = l_expr(L, l_kid(L, node_idx, 0));
+    }
+    uint32_t kid = l_kid(L, node_idx, 0);
+    uint32_t operand = l_expr(L, kid);
     if (operand == BIR_VAL_NONE) return BIR_VAL_NONE;
+    L->pyint[node_idx] = L->pyint[kid];
 
     switch (n->flags) {
     case TN_UOP_POS:
@@ -1407,7 +1440,7 @@ static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx)
     switch (n->kind) {
     case TN_NK_LITERAL:  return l_lit(L, node_idx);
     case TN_NK_NAME:     return l_name(L, node_idx);
-    case TN_NK_BINOP:    return l_binop(L, node_idx);
+    case TN_NK_BINOP:    return l_binop(L, node_idx, (int)n->flags);
     case TN_NK_UNOP:     return l_unop(L, node_idx);
     case TN_NK_CALL:     return l_call(L, node_idx);
     case TN_NK_COMPARE:  return l_compare(L, node_idx);
@@ -1434,7 +1467,8 @@ static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx)
 
 static void l_stmt(tn_lower_t *L, uint32_t node_idx);
 
-static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl, uint32_t v)
+static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl,
+                    uint32_t v, uint8_t pyint)
 {
     if (decl >= TN_MAX_NODES) return;
     if (L->node_val[decl] != BIR_VAL_NONE && L->vald[decl] < L->loopd) {
@@ -1443,6 +1477,7 @@ static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl, uint32_t v)
         return;
     }
     L->node_val[decl] = v;
+    L->pyint[decl] = pyint;
     L->vald[decl] = (uint8_t)L->loopd;
 }
 
@@ -1457,16 +1492,17 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
         return;
     }
     uint32_t v = l_expr(L, value_node);
+    if (v == BIR_VAL_NONE) return;
     uint32_t tgt = l_kid(L, node_idx, 0);
-    if (v != BIR_VAL_NONE && tgt &&
-        L->parser->nodes[tgt].kind == TN_NK_NAME) {
+    if (tgt && L->parser->nodes[tgt].kind == TN_NK_NAME) {
         int k = L->sema->node_sym_kind[tgt];
         if (k == TN_SYM_LOCAL || k == TN_SYM_LOOPVAR) {
-            l_rebnd(L, tgt, L->sema->node_sym_aux[tgt], v);
+            l_rebnd(L, tgt, L->sema->node_sym_aux[tgt], v, L->pyint[value_node]);
             return;
         }
     }
     L->node_val[node_idx] = v;
+    L->pyint[node_idx] = L->pyint[value_node];
 }
 
 static void l_return(tn_lower_t *L, uint32_t node_idx)
@@ -1655,10 +1691,6 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
             }
         }
 
-        uint32_t old_val = l_expr(L, target_idx);
-        uint32_t rhs_val = l_expr(L, rhs_idx);
-        if (old_val == BIR_VAL_NONE || rhs_val == BIR_VAL_NONE) break;
-
         /* Map TN_AUG_* onto TN_BOP_* to reuse l_emit_binop. */
         int bop = -1;
         switch (n->flags) {
@@ -1680,17 +1712,15 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         }
         if (bop < 0) break;
 
-        uint32_t inst = l_emit_binop(L, bop, old_val, rhs_val);
-        if (inst == BIR_VAL_NONE) {
-            l_bop_err(L, node_idx, old_val, rhs_val);
-            break;
-        }
+        uint32_t inst = l_binop(L, node_idx, bop);
+        if (inst == BIR_VAL_NONE) break;
 
         int kind = L->sema->node_sym_kind[target_idx];
         if (kind == TN_SYM_LOCAL || kind == TN_SYM_LOOPVAR)
-            l_rebnd(L, target_idx, L->sema->node_sym_aux[target_idx], inst);
+            l_rebnd(L, target_idx, L->sema->node_sym_aux[target_idx],
+                    inst, L->pyint[node_idx]);
         else if (kind == TN_SYM_PARAM)
-            l_rebnd(L, target_idx, node_idx, inst);
+            l_rebnd(L, target_idx, node_idx, inst, L->pyint[node_idx]);
         break;
     }
     case TN_NK_FOR:
