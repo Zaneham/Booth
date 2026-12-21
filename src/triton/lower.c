@@ -828,6 +828,17 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     uint32_t nk = l_nkids(&L->parser->nodes[call_idx]);
     /* kids[0] is the callee (the Attr). Positional args start at index
      * 1. Keyword args appear as TN_NK_KEYWORD nodes. */
+    if ((intrinsic_id == TN_TLI_MINIMUM || intrinsic_id == TN_TLI_MAXIMUM) && nk != 3) {
+        char msg[80];
+        (void)snprintf(msg, sizeof msg, "%s takes two arguments",
+                       tn_intrinsic_name(intrinsic_id));
+        l_err(L, 134, l_tok(L, call_idx), msg);
+        return BIR_VAL_NONE;
+    }
+    if (intrinsic_id == TN_TLI_ABS && nk != 2) {
+        l_err(L, 134, l_tok(L, call_idx), "abs takes one argument");
+        return BIR_VAL_NONE;
+    }
     switch (intrinsic_id) {
     case TN_TLI_PROGRAM_ID: {
         /* tl.program_id(axis=N) -> BIR_BLOCK_ID with subop=N. The axis
@@ -1046,11 +1057,22 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
 
     default: {
         /* Everything else is not yet lowered. The diagnostic includes
-         * the intrinsic name so the missing one is clear. */
+         * the intrinsic name so the missing one is clear. An id the
+         * table does not name is a Python builtin the lowerer has no
+         * intrinsic for (len, and range outside a for), and "tl.?"
+         * names nothing, so report the builtin's own spelling there. */
+        const char *nm = tn_intrinsic_name(intrinsic_id);
+        char bname[64];
+        int builtin = strcmp(nm, "?") == 0;
+        if (builtin &&
+            tn_tok_text(L->parser->lex, l_tok(L, l_kid(L, call_idx, 0)),
+                        bname, (int)sizeof(bname)) > 0)
+            nm = bname;
         char msg[128];
         snprintf(msg, sizeof(msg),
-                 "intrinsic tl.%s not yet lowered in sitting one",
-                 tn_intrinsic_name(intrinsic_id));
+                 builtin ? "builtin '%s' not yet lowered"
+                         : "intrinsic tl.%s not yet lowered in sitting one",
+                 nm);
         l_err(L, 134, l_tok(L, call_idx), msg);
         return BIR_VAL_NONE;
     }

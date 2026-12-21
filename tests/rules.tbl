@@ -5,5 +5,5 @@ goto     66     goto, setjmp or longjmp
 alloc    104    allocation calls
 fnptr    25     function pointers
 long     147    functions over 60 lines
-comment  6606   comment lines
-snprintf 85     snprintf calls whose return is discarded
+comment  6612   comment lines
+snprintf 86     snprintf calls whose return is discarded
