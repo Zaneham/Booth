@@ -14,6 +14,10 @@ Booth — Changelog
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
+- #237: the NVIDIA SASS backend no longer emits a `bra` whose target is the
+  instruction after it
+  (mozzarellabio, 2026-12-21)
+
 ### Frontend
 
 - #205: In Triton, `tl.maximum`, `tl.minimum` and `tl.abs` keep an int an
