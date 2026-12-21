@@ -1,9 +1,9 @@
-/* cpu_emit.c -- BIR to x86-64, the stack-everything way.
+/* cpu_emit.c -- BIR to x86-64.
  *
- * No register allocator, and that's deliberate. Every value gets its
- * own slot on the stack; every op loads its operands into RAX/RCX, does
- * the work, writes the answer back. Not fast. Correct, though, and
- * correct is the only thing worth being first at. Speed can wait.
+ * Every op loads its operands into RAX/RCX, does the work and writes the
+ * answer back to the value's home. cpu_ra.c picks the homes, a register
+ * where it can and a slot on the stack where it can't. With the
+ * allocator off every value gets a slot.
  *
  * Calling convention is plain SysV: the kernel's params ride in
  * RDI/RSI/RDX/RCX/R8/R9, and the seventh onward spill to the caller's
@@ -45,6 +45,25 @@ static void ld_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x8B);mo
 static void st_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x89);modrm(X,2,r,X_RBP);ei32(X,o); }
 static void mov_imm(cpu_mod_t *X,int r,int64_t v){ rexw(X,0,r);eb(X,0xC7);modrm(X,3,0,r);ei32(X,(int32_t)v); }
 static int32_t slot(cpu_mod_t *X,uint32_t i){ return X->slots[i]; }
+
+/* ---- Moves between homes ---- */
+
+/* Encodings from the Intel SDM volume 2 instruction pages: MOV r/m64,r64 is
+ * REX.W + 89 /r, MOVAPS xmm1,xmm2 is NP 0F 28 /r, MOVD/MOVQ xmm,r/m is
+ * 66 [REX.W] 0F 6E /r and the way back is 0F 7E /r with the xmm still in
+ * ModRM:reg, MOVSS and MOVSD are F3 and F2 over 0F 10 /r to load and
+ * 0F 11 /r to store. A REX goes after the mandatory prefix, section 2.2.1:
+ * "the mandatory prefix must come before the REX so the REX prefix can
+ * immediately precede the opcode or the escape byte". */
+static void rexo(cpu_mod_t *X,int r,int rm){ uint8_t x=0x40; if(r>=8)x|=4; if(rm>=8)x|=1; if(x!=0x40) eb(X,x); }
+static void mv_rr(cpu_mod_t *X,int d,int s){ if(d==s) return; rexw(X,s,d);eb(X,0x89);modrm(X,3,s,d); }
+static void mv_r32(cpu_mod_t *X,int d,int s){ rexo(X,s,d);eb(X,0x89);modrm(X,3,s,d); }
+static void mv_xx(cpu_mod_t *X,int d,int s){ if(d==s) return; rexo(X,d,s);eb(X,0x0F);eb(X,0x28);modrm(X,3,d,s); }
+static void mv_xr(cpu_mod_t *X,int x,int r,int w){ eb(X,0x66); if(w) rexw(X,x,r); else rexo(X,x,r); eb(X,0x0F);eb(X,0x6E);modrm(X,3,x,r); }
+static void mv_rx(cpu_mod_t *X,int r,int x,int w){ eb(X,0x66); if(w) rexw(X,x,r); else rexo(X,x,r); eb(X,0x0F);eb(X,0x7E);modrm(X,3,x,r); }
+static void ld_xs(cpu_mod_t *X,int n,int32_t o,int is64){
+    eb(X,is64?0xF2:0xF3);rexo(X,n,X_RBP);eb(X,0x0F);eb(X,0x10);modrm(X,2,n,X_RBP);ei32(X,o);
+}
 
 /* ---- 32-bit operand forms ---- */
 
@@ -113,7 +132,12 @@ static void load_val(cpu_mod_t *X,int reg,uint32_t v){
             mov_imm(X,reg,c<X->M->num_consts?X->M->consts[c].d.ival:0);
         }
     }
-    else ld_slot(X,reg,slot(X,BIR_VAL_INDEX(v)));
+    else {
+        uint32_t i=BIR_VAL_INDEX(v); uint8_t h=X->home[i];
+        if (!(h&RA_HREG)) ld_slot(X,reg,slot(X,i));
+        else if (h&RA_HXMM) mv_rx(X,reg,h&15,1);
+        else mv_rr(X,reg,h&15);
+    }
 }
 
 static int type_size(const cpu_mod_t *X,uint32_t ty){
@@ -184,7 +208,29 @@ static int param_int_w(const cpu_mod_t *X,const bir_func_t *F,uint16_t p){
 }
 /* store an incoming XMM arg straight into its frame slot (movss/movsd). */
 static void st_xmm_slot(cpu_mod_t *X,int n,int32_t o,int is64){
-    eb(X,is64?0xF2:0xF3);eb(X,0x0F);eb(X,0x11);modrm(X,2,n,X_RBP);ei32(X,o);
+    eb(X,is64?0xF2:0xF3);rexo(X,n,X_RBP);eb(X,0x0F);eb(X,0x11);modrm(X,2,n,X_RBP);ei32(X,o);
+}
+
+/* Write a result to wherever the allocator put it. Three flavours for the
+ * three ways the ops leave an answer lying about: a whole GPR, an xmm, or
+ * a float's bits sitting in the low half of a GPR. */
+static void st_val(cpu_mod_t *X,int r,uint32_t i){
+    uint8_t h=X->home[i];
+    if (!(h&RA_HREG)) st_slot(X,r,slot(X,i));
+    else if (h&RA_HXMM) mv_xr(X,h&15,r,1);
+    else mv_rr(X,h&15,r);
+}
+static void st_fval(cpu_mod_t *X,int n,uint32_t i,int is64){
+    uint8_t h=X->home[i];
+    if (!(h&RA_HREG)) st_xmm_slot(X,n,slot(X,i),is64);
+    else if (h&RA_HXMM) mv_xx(X,h&15,n);
+    else mv_rx(X,h&15,n,1);
+}
+static void st_fbit(cpu_mod_t *X,int r,uint32_t i){
+    uint8_t h=X->home[i];
+    if (!(h&RA_HREG)){ eb(X,0x89);modrm(X,2,r,X_RBP);ei32(X,slot(X,i)); }
+    else if (h&RA_HXMM) mv_xr(X,h&15,r,0);
+    else mv_r32(X,h&15,r);
 }
 
 /* Load a float operand into xmm `xn`. A constant gets its bits parked in eax
@@ -197,9 +243,12 @@ static void ld_fval(cpu_mod_t *X,int xn,uint32_t v){
         uint32_t c=BIR_VAL_INDEX(v); uint32_t bits=0;
         if (c<X->M->num_consts){ float fv=(float)X->M->consts[c].d.fval; memcpy(&bits,&fv,4); }
         mov_imm(X,X_RAX,(int32_t)bits);
-        eb(X,0x66);eb(X,0x0F);eb(X,0x6E);modrm(X,3,xn,X_RAX);          /* movd xn, eax */
+        mv_xr(X,xn,X_RAX,0);                                           /* movd xn, eax */
     } else {
-        eb(X,0xF3);eb(X,0x0F);eb(X,0x10);modrm(X,2,xn,X_RBP);ei32(X,slot(X,BIR_VAL_INDEX(v)));
+        uint32_t i=BIR_VAL_INDEX(v); uint8_t h=X->home[i];
+        if (!(h&RA_HREG)) ld_xs(X,xn,slot(X,i),0);
+        else if (h&RA_HXMM) mv_xx(X,xn,h&15);
+        else mv_xr(X,xn,h&15,1);
     }
 }
 
@@ -212,7 +261,10 @@ static void ld_fbits(cpu_mod_t *X,int r,uint32_t v){
         if (c<X->M->num_consts){ float fv=(float)X->M->consts[c].d.fval; memcpy(&bits,&fv,4); }
         eb(X,0xC7);modrm(X,3,0,r);ei32(X,(int32_t)bits);              /* mov r32, imm32 */
     } else {
-        eb(X,0x8B);modrm(X,2,r,X_RBP);ei32(X,slot(X,BIR_VAL_INDEX(v))); /* mov r32, [rbp+slot] */
+        uint32_t i=BIR_VAL_INDEX(v); uint8_t h=X->home[i];
+        if (!(h&RA_HREG)){ eb(X,0x8B);modrm(X,2,r,X_RBP);ei32(X,slot(X,i)); } /* mov r32, [rbp+slot] */
+        else if (h&RA_HXMM) mv_rx(X,r,h&15,0);
+        else mv_r32(X,r,h&15);
     }
 }
 
@@ -300,10 +352,10 @@ static void emit_call_ext(cpu_mod_t *X,const char *name){
 }
 
 /* A plain one-argument libm call: float operand in, float result out. */
-static void call_libm1(cpu_mod_t *X,const char *name,uint32_t op0,int32_t s){
+static void call_libm1(cpu_mod_t *X,const char *name,uint32_t op0,uint32_t ix){
     ld_fval(X,X_XMM0,op0);
     emit_call_ext(X,name);
-    st_xmm_slot(X,X_XMM0,s,0);
+    st_fval(X,X_XMM0,ix,0);
 }
 
 /* incoming value of a phi for a given predecessor block (abs index). */
@@ -317,21 +369,153 @@ static uint32_t phi_incoming(const cpu_mod_t *X,const bir_inst_t *P,uint32_t pre
     return BIR_VAL_NONE;
 }
 
-/* Lower phis on the edge pred->succ: copy each phi's incoming value into
- * its slot before the branch. Phis sit at the head of a block (mem2reg
- * step7), so stop at the first non-phi. Sequential RAX copies; a phi whose
- * source is another phi in the same block (swap idiom) would need a temp,
- * but loop/if merges never produce that. */
+/* ---- Parallel moves ---- */
+
+/* The phis of a block all happen at once, and so do the arguments of a
+ * call, and once homes are registers one move's target can be another's
+ * source. So the moves are gathered first and put in an order that reads
+ * every source before it is overwritten.
+ *
+ * Same scheme as Boissinot et al., Revisiting Out-of-SSA Translation for
+ * Correctness, Code Quality, and Efficiency, CGO 2009, section III-C: a
+ * move is ready when nothing still to do reads its target, and when none
+ * is ready what is left are circuits, each broken "with copy" into one
+ * spare location. This is the plain quadratic search, not their
+ * algorithm 1 with its loc and pred tables. */
+
+static void loc_of(cpu_mod_t *X,uint32_t ix,uint8_t *k,int32_t *d){
+    uint8_t h=X->home[ix];
+    if (h&RA_HREG){ *k=(h&RA_HXMM)?PK_XMM:PK_GPR; *d=h&15; }
+    else { *k=PK_SLOT; *d=slot(X,ix); }
+}
+
+static void pm_add(cpu_mod_t *X,uint8_t dk,int32_t d,uint32_t v){
+    if (X->npm>=CPU_PMV_MAX){ cpu_cap(X,"moves on one edge",(unsigned)CPU_PMV_MAX); return; }
+    cpu_pmv_t *m=&X->pm[X->npm++];
+    m->dk=dk; m->d=d; m->done=0;
+    if (BIR_VAL_IS_CONST(v)){ m->sk=PK_CON; m->s=v; }
+    else { int32_t o=0; loc_of(X,BIR_VAL_INDEX(v),&m->sk,&o); m->s=(uint32_t)o; m->done=(m->sk==dk && o==d); }
+}
+
+static void pm_mov(cpu_mod_t *X,int dk,int32_t d,int sk,uint32_t s){
+    int32_t o=(int32_t)s;
+    if (sk==PK_CON){
+        if (dk==PK_GPR) load_val(X,d,s);
+        else if (dk==PK_XMM) ld_fval(X,d,s);
+        else { load_val(X,X_RAX,s); st_slot(X,X_RAX,d); }
+    } else if (dk==PK_GPR){
+        if (sk==PK_GPR) mv_rr(X,d,o); else if (sk==PK_XMM) mv_rx(X,d,o,1); else ld_slot(X,d,o);
+    } else if (dk==PK_XMM){
+        if (sk==PK_GPR) mv_xr(X,d,o,1); else if (sk==PK_XMM) mv_xx(X,d,o); else ld_xs(X,d,o,1);
+    } else {
+        if (sk==PK_GPR) st_slot(X,o,d); else if (sk==PK_XMM) st_xmm_slot(X,o,d,1);
+        else { ld_slot(X,X_RAX,o); st_slot(X,X_RAX,d); }
+    }
+}
+
+/* tmp is a GPR nothing in the set reads or writes. Constants go last:
+ * they read no location so they cannot be in anybody's way, and loading
+ * one borrows rax. */
+static void pm_run(cpu_mod_t *X,int tmp){
+    uint32_t n=X->npm, left=0, g=2u*n+8u;
+    for (uint32_t i=0;i<n;i++) if(!X->pm[i].done && X->pm[i].sk!=PK_CON) left++;
+    while (left && g--){
+        int did=0;
+        for (uint32_t i=0;i<n;i++){
+            cpu_pmv_t *m=&X->pm[i]; int blk=0;
+            if (m->done || m->sk==PK_CON) continue;
+            for (uint32_t j=0;j<n && !blk;j++){
+                const cpu_pmv_t *q=&X->pm[j];
+                if (j==i || q->done || q->sk==PK_CON) continue;
+                if (q->sk==m->dk && (int32_t)q->s==m->d) blk=1;
+            }
+            if (blk) continue;
+            pm_mov(X,m->dk,m->d,m->sk,m->s); m->done=1; left--; did=1;
+        }
+        if (did || !left) continue;
+        for (uint32_t i=0;i<n;i++){
+            cpu_pmv_t *m=&X->pm[i];
+            if (m->done || m->sk==PK_CON) continue;
+            pm_mov(X,PK_GPR,tmp,m->dk,(uint32_t)m->d);
+            for (uint32_t j=0;j<n;j++){
+                cpu_pmv_t *q=&X->pm[j];
+                if (q->done || q->sk!=m->dk || (int32_t)q->s!=m->d) continue;
+                q->sk=PK_GPR; q->s=(uint32_t)tmp;
+            }
+            break;
+        }
+    }
+    for (uint32_t i=0;i<n;i++){
+        cpu_pmv_t *m=&X->pm[i];
+        if (!m->done && m->sk==PK_CON) pm_mov(X,m->dk,m->d,m->sk,m->s);
+    }
+    X->npm=0;
+}
+
+/* Lower phis on the edge pred->succ: move each phi's incoming value into
+ * its home before the branch. Phis sit at the head of a block (mem2reg
+ * step7), so stop at the first non-phi. The moves go out as one parallel
+ * set, so a phi whose source is another phi in the same block (the swap
+ * idiom) reads the old value, as it should. */
 static void emit_phi_copies(cpu_mod_t *X,uint32_t succ,uint32_t pred){
     if (succ>=X->M->num_blocks) return;
     const bir_block_t *B=&X->M->blocks[succ];
+    X->npm=0;
     for(uint32_t i=0;i<B->num_insts;i++){
         uint32_t ix=B->first_inst+i; const bir_inst_t *P=&X->M->insts[ix];
         if(P->op!=BIR_PHI) break;
         uint32_t v=phi_incoming(X,P,pred);
         if(v==BIR_VAL_NONE) continue;
-        load_val(X,X_RAX,v); st_slot(X,X_RAX,slot(X,ix));
+        uint8_t k=0; int32_t d=0; loc_of(X,ix,&k,&d);
+        pm_add(X,k,d,v);
     }
+    pm_run(X,X_RCX);
+}
+
+/* ---- What the allocator may hand out ---- */
+
+/* rax, rcx, rdx and xmm0 to xmm2 stay out of it. They are what every op
+ * below already computes in, so idiv, the shifts through cl, cmpxchg and
+ * the rest never find somebody's value sitting where they need to work.
+ *
+ * Callee-saved are rbx and r12 to r15, from the System V AMD64 psABI
+ * (version 1.0) section 3.2.1: "Registers %rbp, %rbx and %r12 through %r15
+ * belong to the calling function and the called function is required to
+ * preserve their values." Its figure 3.4 marks every xmm register as not
+ * preserved, so a float that has to outlive a call lives in the frame. */
+static const uint8_t x86_call[BIR_OP_COUNT] = {
+    [BIR_CALL]=1, [BIR_SIN]=1, [BIR_COS]=1, [BIR_EXP2]=1, [BIR_LOG2]=1
+};
+static const ra_tgt_t x86_tgt = {
+    .f = {
+        { .n=11, .reg={X_RSI,X_RDI,8,9,10,11,X_RBX,12,13,14,15},
+          .csav=(1u<<X_RBX)|(1u<<12)|(1u<<13)|(1u<<14)|(1u<<15) },
+        { .n=13, .reg={3,4,5,6,7,8,9,10,11,12,13,14,15}, .csav=0 }
+    },
+    .call = x86_call
+};
+
+/* A home that is a register or the frame offset given, for the two values
+ * the thread loop keeps for itself. */
+static void ld_hs(cpu_mod_t *X,int r,uint8_t h,int32_t o){ if(h&RA_HREG) mv_rr(X,r,h&15); else ld_slot(X,r,o); }
+static void st_hs(cpu_mod_t *X,int r,uint8_t h,int32_t o){ if(h&RA_HREG) mv_rr(X,h&15,r); else st_slot(X,r,o); }
+
+/* Where param p lives as a BIR value. The params need not sit next to each
+ * other, an alloca can land between two of them, so look each up by its
+ * index the way rv64_emit.c does. */
+static uint32_t par_ix(const cpu_mod_t *X,const bir_func_t *F,uint16_t p){
+    if (F->num_blocks==0) return BIR_VAL_NONE;
+    const bir_block_t *B=&X->M->blocks[F->first_block];
+    for (uint32_t i=0;i<B->num_insts;i++){
+        uint32_t ix=B->first_inst+i;
+        if (X->M->insts[ix].op==BIR_PARAM && X->M->insts[ix].subop==p) return ix;
+    }
+    return BIR_VAL_NONE;
+}
+
+static void x86_epi(cpu_mod_t *X,uint32_t used,const int32_t *cso){
+    for (int r=0;r<16;r++) if((used>>r)&1u) ld_slot(X,r,cso[r]);
+    rexw(X,X_RSP,X_RBP);eb(X,0x89);modrm(X,3,X_RBP,X_RSP);eb(X,0x5D);eb(X,0xC3);
 }
 
 /* RET sites that must branch to the thread loop's continue point rather
@@ -356,14 +540,25 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
      * inst; alloca/shared-alloc also reserve a backing region sized from
      * the pointee type. The body loop walks insts in this same order, so a
      * running counter pairs each alloca with its region offset. */
+    int is_kernel=(F->cuda_flags&CUDA_GLOBAL)!=0;
+    ra_res_t rr; memset(&rr,0,sizeof rr);
+    if (X->ra) (void)cpu_ra(X->M,F,&x86_tgt,X->home,X->hst,CPU_HST_MAX,&rr);
     int32_t off=0;
-    for (uint16_t p=0;p<F->num_params;p++){ off-=8; X->slots[p]=off; }
+    off-=8; int32_t junk_off=off;
+    off-=8; int32_t tid_off=off;
+    off-=8; int32_t ntid_off=off;
     int na=0;
     for (uint16_t b=0;b<F->num_blocks;b++){
         const bir_block_t*B=&X->M->blocks[F->first_block+b];
         for(uint32_t i=0;i<B->num_insts;i++){
-            uint32_t ix=B->first_inst+i; off-=8; X->slots[ix]=off;
+            uint32_t ix=B->first_inst+i;
             const bir_inst_t*I=&X->M->insts[ix];
+            /* A value with a register needs no slot. A param keeps one
+             * anyway, the prologue parks it there on the way in, and a
+             * kernel's thread_id and block_dim are the loop's own two. */
+            if (is_kernel && I->op==BIR_THREAD_ID) X->slots[ix]=tid_off;
+            else if (is_kernel && I->op==BIR_BLOCK_DIM) X->slots[ix]=ntid_off;
+            else if (!(X->home[ix]&RA_HREG) || I->op==BIR_PARAM){ off-=8; X->slots[ix]=off; }
             if ((I->op==BIR_ALLOCA||I->op==BIR_SHARED_ALLOC) && na>=CPU_ALLOCA_MAX)
                 cpu_cap(X,"stack allocations",(unsigned)CPU_ALLOCA_MAX);
             if ((I->op==BIR_ALLOCA||I->op==BIR_SHARED_ALLOC) && na<CPU_ALLOCA_MAX){
@@ -381,13 +576,21 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
      * thread_id, counting up to ntid (the hidden trailing arg). block_id
      * and grid_dim stay 0 and 1 because one call is one block for now.
      * tid and ntid get their own frame slots, tucked below the values. */
-    int is_kernel=(F->cuda_flags&CUDA_GLOBAL)!=0;
-    off-=8; int32_t tid_off=off;
-    off-=8; int32_t ntid_off=off;
+    uint32_t csu=rr.used[RA_INT]&x86_tgt.f[RA_INT].csav;
+    int32_t cso[16]; memset(cso,0,sizeof cso);
+    for (int r=0;r<16;r++) if((csu>>r)&1u){ off-=8; cso[r]=off; }
+    /* kath run calls libm through the Windows CRT when that is the host,
+     * and a Windows callee owns the four stack slots above its return
+     * address. Microsoft's x64 stack usage page: "these 4 stack locations
+     * are effectively owned by the called function ... Thus the caller may
+     * not save information in this region of stack across a function
+     * call." So the bottom four slots of the frame stay empty. */
+    off-=32;
     uint32_t retfix[CPU_RET_MAX]; int n_ret=0;
     eb(X,0x55); rexw(X,X_RBP,X_RSP);eb(X,0x89);modrm(X,3,X_RSP,X_RBP);
     int32_t frame=((-off+15)&~15)+8;
     rexw(X,0,X_RSP);eb(X,0x81);modrm(X,3,5,X_RSP);ei32(X,frame);
+    for (int r=0;r<16;r++) if((csu>>r)&1u) st_slot(X,r,cso[r]);
     /* Walk the args in order, splitting by SysV class: ints/pointers come
      * out of the GPRs, floats out of XMM, each on its own counter, and
      * anything past the registers spills to the caller's stack in arg
@@ -397,14 +600,15 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
         static const int areg[6]={X_RDI,X_RSI,X_RDX,X_RCX,8,9};
         int gi=0, xi=0; int32_t stk=16;
         uint16_t total=(uint16_t)(F->num_params + (is_kernel?1:0));
-        /* A param is a BIR_PARAM at the head of the entry block, so the body
+        /* A param is a BIR_PARAM in the entry block, so the body
          * reads it by its GLOBAL value index. Once a device helper sits ahead
          * of this function that index is not the local p, so store the incoming
-         * arg to the same slot the body will read, not to slots[p]. */
-        uint32_t pbase=(F->num_blocks>0)?X->M->blocks[F->first_block].first_inst:0;
+         * arg to the same slot the body will read, not to slots[p]. A param
+         * the passes deleted has no slot, and its arg goes to a spare one. */
         for (uint16_t p=0;p<total;p++){
             int isf=(p<F->num_params) && param_is_float(X,F,p);
-            int32_t dest=(p<F->num_params)?X->slots[pbase+p]:ntid_off;
+            uint32_t pix=(p<F->num_params)?par_ix(X,F,p):BIR_VAL_NONE;
+            int32_t dest=(p>=F->num_params)?ntid_off:(pix!=BIR_VAL_NONE)?X->slots[pix]:junk_off;
             if (isf){
                 if (xi<8) st_xmm_slot(X,xi++,dest,param_is_f64(X,F,p));
                 else { rexw(X,X_RAX,X_RBP);eb(X,0x8B);modrm(X,2,X_RAX,X_RBP);ei32(X,stk); st_slot(X,X_RAX,dest); stk+=8; }
@@ -424,31 +628,49 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             }
         }
     }
+    /* Every arg is in its slot now and the arg registers are free, so the
+     * params the allocator gave a register can be fetched in any order. */
+    {
+        for (uint16_t p=0;p<F->num_params;p++){
+            uint32_t pix=par_ix(X,F,p);
+            uint8_t h=(pix!=BIR_VAL_NONE)?X->home[pix]:0;
+            if (!(h&RA_HREG)) continue;
+            if (h&RA_HXMM) ld_xs(X,h&15,X->slots[pix],1);
+            else ld_slot(X,h&15,X->slots[pix]);
+        }
+        if (rr.ntid&RA_HREG) ld_slot(X,rr.ntid&15,ntid_off);
+    }
+    /* Two passes over the same switch. The first runs what the allocator
+     * hoisted, in the order it gave, ahead of the thread loop. The second
+     * is the body, stepping over those. */
     uint32_t loop_head=0,jge_fix=0;
-    if (is_kernel){
-        mov_imm(X,X_RAX,0); st_slot(X,X_RAX,tid_off);                 /* tid = 0 */
+    for (int ph=0;ph<2;ph++){
+    if (ph && is_kernel){
+        mov_imm(X,X_RAX,0); st_hs(X,X_RAX,rr.tid,tid_off);            /* tid = 0 */
         loop_head=X->codelen;
-        ld_slot(X,X_RAX,tid_off); rexw(X,X_RAX,X_RBP);eb(X,0x3B);modrm(X,2,X_RAX,X_RBP);ei32(X,ntid_off); /* cmp tid,[ntid] */
+        ld_hs(X,X_RAX,rr.tid,tid_off); ld_hs(X,X_RCX,rr.ntid,ntid_off);
+        rexw(X,X_RCX,X_RAX);eb(X,0x39);modrm(X,3,X_RCX,X_RAX);       /* cmp tid,ntid */
         eb(X,0x0F);eb(X,0x8D); jge_fix=X->codelen; ei32(X,0);        /* jge loop_end (patched) */
     }
-    for (uint16_t b=0;b<F->num_blocks;b++){
-        const bir_block_t*B=&X->M->blocks[F->first_block+b]; X->blk_off[F->first_block+b]=X->codelen;
-        for (uint32_t i=0;i<B->num_insts;i++){ uint32_t ix=B->first_inst+i; const bir_inst_t*I=&X->M->insts[ix]; int32_t s=slot(X,ix);
+    for (uint16_t b=0;b<(ph?F->num_blocks:(uint16_t)(rr.nhst!=0u));b++){
+        const bir_block_t*B=&X->M->blocks[F->first_block+b]; if(ph) X->blk_off[F->first_block+b]=X->codelen;
+        for (uint32_t i=0;i<(ph?B->num_insts:rr.nhst);i++){ uint32_t ix=ph?B->first_inst+i:X->hst[i]; const bir_inst_t*I=&X->M->insts[ix];
+        if (ph && (X->home[ix]&RA_HOIST)) continue;
         switch(I->op){
         case BIR_PARAM: break; /* materialized once in the prologue (ld_arg), outside the thread loop */
         case BIR_ALLOCA: case BIR_SHARED_ALLOC: /* value = pointer to the reserved frame region */
-            if (na_emit<CPU_ALLOCA_MAX){ rexw(X,X_RAX,X_RBP);eb(X,0x8D);modrm(X,2,X_RAX,X_RBP);ei32(X,X->alloca_off[na_emit++]); st_slot(X,X_RAX,s); }
+            if (na_emit<CPU_ALLOCA_MAX){ rexw(X,X_RAX,X_RBP);eb(X,0x8D);modrm(X,2,X_RAX,X_RBP);ei32(X,X->alloca_off[na_emit++]); st_val(X,X_RAX,ix); }
             else cpu_cap(X,"stack allocations",(unsigned)CPU_ALLOCA_MAX);
             break;
-        case BIR_THREAD_ID: if(is_kernel){ ld_slot(X,X_RAX,tid_off); } else mov_imm(X,X_RAX,0); st_slot(X,X_RAX,s); break;
-        case BIR_BLOCK_ID: mov_imm(X,X_RAX,0); st_slot(X,X_RAX,s); break;
-        case BIR_BLOCK_DIM: if(is_kernel){ ld_slot(X,X_RAX,ntid_off); } else mov_imm(X,X_RAX,1); st_slot(X,X_RAX,s); break;
-        case BIR_GRID_DIM: mov_imm(X,X_RAX,1); st_slot(X,X_RAX,s); break;
-        case BIR_ADD: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX);st_slot(X,X_RAX,s);break;
-        case BIR_SUB: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x29);modrm(X,3,X_RCX,X_RAX);st_slot(X,X_RAX,s);break;
-        case BIR_MUL: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0x0F);eb(X,0xAF);modrm(X,3,X_RAX,X_RCX);st_slot(X,X_RAX,s);break;
+        case BIR_THREAD_ID: if(!is_kernel){ mov_imm(X,X_RAX,0); st_val(X,X_RAX,ix); } break; /* in a kernel it is the loop counter itself */
+        case BIR_BLOCK_ID: mov_imm(X,X_RAX,0); st_val(X,X_RAX,ix); break;
+        case BIR_BLOCK_DIM: if(!is_kernel){ mov_imm(X,X_RAX,1); st_val(X,X_RAX,ix); } break; /* and this the loop bound */
+        case BIR_GRID_DIM: mov_imm(X,X_RAX,1); st_val(X,X_RAX,ix); break;
+        case BIR_ADD: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
+        case BIR_SUB: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x29);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
+        case BIR_MUL: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0x0F);eb(X,0xAF);modrm(X,3,X_RAX,X_RCX);st_val(X,X_RAX,ix);break;
         /* mul-hi: one-operand widening mul (48 F7 /4) puts high 64 in RDX */
-        case BIR_UMULHI: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0xF7);modrm(X,3,4,X_RCX);st_slot(X,X_RDX,s);break;
+        case BIR_UMULHI: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0xF7);modrm(X,3,4,X_RCX);st_val(X,X_RDX,ix);break;
 
         /* ---- Bit counting ---- */
         case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV: {
@@ -471,13 +693,13 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
                 e32_movi(X,X_RCX,31); e32_sub(X,X_RCX,X_RAX);
                 e32_movrr(X,X_RAX,X_RCX);
             }
-            st_slot(X,X_RAX,s); break;
+            st_val(X,X_RAX,ix); break;
         }
 
         /* ---- integer bitwise (width-agnostic, plain 64-bit) ---- */
-        case BIR_AND: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x21);modrm(X,3,X_RCX,X_RAX);st_slot(X,X_RAX,s);break;
-        case BIR_OR:  load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x09);modrm(X,3,X_RCX,X_RAX);st_slot(X,X_RAX,s);break;
-        case BIR_XOR: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x31);modrm(X,3,X_RCX,X_RAX);st_slot(X,X_RAX,s);break;
+        case BIR_AND: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x21);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
+        case BIR_OR:  load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x09);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
+        case BIR_XOR: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x31);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
 
         /* ---- shifts (count in cl). Narrow shifts run 32-bit and
          * sign-extend the answer back to canonical 64, so the high bits stop
@@ -487,7 +709,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             load_val(X,X_RAX,I->operands[0]); load_val(X,X_RCX,I->operands[1]);
             if (int_w(X,I->type)==64){ rexw(X,0,X_RAX);eb(X,0xD3);modrm(X,3,ext,X_RAX); }
             else { eb(X,0xD3);modrm(X,3,ext,X_RAX); rexw(X,X_RAX,X_RAX);eb(X,0x63);modrm(X,3,X_RAX,X_RAX); }
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
 
         /* ---- signed divide/remainder. cqo/cdq sign-fills the high
          * half, idiv leaves quotient in rax and remainder in rdx. A narrow
@@ -500,7 +722,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             else { eb(X,0x99); eb(X,0xF7);modrm(X,3,7,X_RCX); }
             if (I->op==BIR_SREM){ rexw(X,X_RDX,X_RAX);eb(X,0x89);modrm(X,3,X_RDX,X_RAX); }
             if (!w64){ rexw(X,X_RAX,X_RAX);eb(X,0x63);modrm(X,3,X_RAX,X_RAX); }
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
 
         /* ---- unsigned divide/remainder. rdx cleared, div leaves
          * quotient in rax, remainder in rdx; the narrow result is naturally
@@ -511,14 +733,15 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             if (w64){ eb(X,0x48);eb(X,0x31);modrm(X,3,X_RDX,X_RDX); rexw(X,0,X_RCX);eb(X,0xF7);modrm(X,3,6,X_RCX); }
             else { eb(X,0x31);modrm(X,3,X_RDX,X_RDX); eb(X,0xF7);modrm(X,3,6,X_RCX); }
             if (I->op==BIR_UREM){ rexw(X,X_RDX,X_RAX);eb(X,0x89);modrm(X,3,X_RDX,X_RAX); }
-            st_slot(X,X_RAX,s); break; }
+            if (!w64){ rexw(X,X_RAX,X_RAX);eb(X,0x63);modrm(X,3,X_RAX,X_RAX); }
+            st_val(X,X_RAX,ix); break; }
         case BIR_GEP: { int sz=pointee_sz(X,I->type); uint32_t fo=0;
             if (bir_fgep(X->M,I,8,&fo)) { mov_imm(X,X_RCX,(int64_t)fo); }
             else {
                 if(!sz){ (void)be_fail(BC_E540,"cpu-x86-64","gep",tystr(X,I->type)); X->n_errs++; break; }
                 load_val(X,X_RCX,I->operands[1]); mov_imm(X,X_RAX,sz); eb(X,0x48);eb(X,0x0F);eb(X,0xAF);modrm(X,3,X_RCX,X_RAX);
             }
-            load_val(X,X_RAX,I->operands[0]); rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX); st_slot(X,X_RAX,s); break; }
+            load_val(X,X_RAX,I->operands[0]); rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX); st_val(X,X_RAX,ix); break; }
         case BIR_LOAD: { load_val(X,X_RAX,I->operands[0]); /* addr in rax */
             const bir_type_t *t=(I->type<X->M->num_types)?&X->M->types[I->type]:0;
             int isflt=t&&(t->kind==BIR_TYPE_FLOAT||t->kind==BIR_TYPE_BFLOAT);
@@ -534,7 +757,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             else if (w==16)   { rexw(X,X_RAX,X_RAX);eb(X,0x0F);eb(X,0xBF);modrm(X,0,X_RAX,X_RAX); } /* movsx rax,word[rax] */
             else if (w==8||w==1){ rexw(X,X_RAX,X_RAX);eb(X,0x0F);eb(X,0xBE);modrm(X,0,X_RAX,X_RAX); } /* movsx rax,byte[rax] */
             else              { rexw(X,X_RAX,X_RAX);eb(X,0x63);modrm(X,0,X_RAX,X_RAX); }   /* movsxd rax,dword[rax] */
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
         case BIR_STORE: { load_val(X,X_RAX,I->operands[0]); load_val(X,X_RCX,I->operands[1]); /* val in rax, addr in rcx */
             int w=pointee_bits(X,I->operands[1]); /* store width = pointee of the address */
             if (w==64)      { rexw(X,X_RAX,X_RCX);eb(X,0x89);modrm(X,0,X_RAX,X_RCX); }   /* mov [rcx],rax */
@@ -548,7 +771,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             uint8_t op=(I->op==BIR_FADD)?0x58:(I->op==BIR_FSUB)?0x5C:(I->op==BIR_FMUL)?0x59:0x5E;
             ld_fval(X,X_XMM0,I->operands[0]); ld_fval(X,X_XMM1,I->operands[1]);
             eb(X,0xF3);eb(X,0x0F);eb(X,op);modrm(X,3,X_XMM0,X_XMM1);
-            st_xmm_slot(X,X_XMM0,s,0); break; }
+            st_fval(X,X_XMM0,ix,0); break; }
 
         /* ---- float min/max. maxss/minss; NaN handling is the
          * hardware's (returns the second operand), good enough sans NaN. ---- */
@@ -556,7 +779,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             uint8_t op=(I->op==BIR_FMAX)?0x5F:0x5D;
             ld_fval(X,X_XMM0,I->operands[0]); ld_fval(X,X_XMM1,I->operands[1]);
             eb(X,0xF3);eb(X,0x0F);eb(X,op);modrm(X,3,X_XMM0,X_XMM1);
-            st_xmm_slot(X,X_XMM0,s,0); break; }
+            st_fval(X,X_XMM0,ix,0); break; }
 
         /* ---- float remainder the scenic route, a - trunc(a/b)*b, since
          * x86 never did grow a frem instruction and was not about to start
@@ -570,7 +793,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             eb(X,0xF3);eb(X,0x0F);eb(X,0x59);modrm(X,3,X_XMM0,X_XMM1);      /* mulss xmm0,xmm1 (*b) */
             eb(X,0x0F);eb(X,0x28);modrm(X,3,X_XMM1,X_XMM2);                 /* movaps xmm1,xmm2 (a) */
             eb(X,0xF3);eb(X,0x0F);eb(X,0x5C);modrm(X,3,X_XMM1,X_XMM0);      /* subss xmm1,xmm0 (a - ...) */
-            st_xmm_slot(X,X_XMM1,s,0); break; }
+            st_fval(X,X_XMM1,ix,0); break; }
 
         /* ---- float compare -> i1. ucomiss sets the unsigned flags,
          * setcc reads them, movzx widens the bool. ---- */
@@ -580,7 +803,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             int cc=fcmp_cc(I->subop);
             eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX);         /* setcc al */
             rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX);   /* movzx rax,al */
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
 
         /* ---- select. cond ? a : b. Integers ride cmov; floats get
          * blended by their bits, so cmov works on those too without xmm ever
@@ -591,21 +814,21 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
                 load_val(X,X_RDX,I->operands[0]);
                 rexw(X,X_RDX,X_RDX);eb(X,0x85);modrm(X,3,X_RDX,X_RDX);      /* test rdx,rdx */
                 eb(X,0x0F);eb(X,0x45);modrm(X,3,X_RAX,X_RCX);              /* cmovnz eax,ecx */
-                eb(X,0x89);modrm(X,2,X_RAX,X_RBP);ei32(X,s);              /* mov [rbp+s],eax */
+                st_fbit(X,X_RAX,ix);              /* mov [rbp+s],eax */
             } else {
                 load_val(X,X_RAX,I->operands[2]); load_val(X,X_RCX,I->operands[1]);
                 load_val(X,X_RDX,I->operands[0]);
                 rexw(X,X_RDX,X_RDX);eb(X,0x85);modrm(X,3,X_RDX,X_RDX);      /* test rdx,rdx */
                 rexw(X,X_RAX,X_RCX);eb(X,0x0F);eb(X,0x45);modrm(X,3,X_RAX,X_RCX); /* cmovnz rax,rcx */
-                st_slot(X,X_RAX,s);
+                st_val(X,X_RAX,ix);
             }
             break; }
 
         /* ---- integer width / sign changes. Truncate canonicalises
          * to the result width; sext/zext widen from the source width. ---- */
-        case BIR_TRUNC: load_val(X,X_RAX,I->operands[0]); sext_to(X,ty_w(X,I->type)); st_slot(X,X_RAX,s); break;
-        case BIR_SEXT:  load_val(X,X_RAX,I->operands[0]); sext_to(X,ty_w(X,val_type_x(X,I->operands[0]))); st_slot(X,X_RAX,s); break;
-        case BIR_ZEXT:  load_val(X,X_RAX,I->operands[0]); zext_to(X,ty_w(X,val_type_x(X,I->operands[0]))); st_slot(X,X_RAX,s); break;
+        case BIR_TRUNC: load_val(X,X_RAX,I->operands[0]); sext_to(X,ty_w(X,I->type)); st_val(X,X_RAX,ix); break;
+        case BIR_SEXT:  load_val(X,X_RAX,I->operands[0]); sext_to(X,ty_w(X,val_type_x(X,I->operands[0]))); st_val(X,X_RAX,ix); break;
+        case BIR_ZEXT:  load_val(X,X_RAX,I->operands[0]); zext_to(X,ty_w(X,val_type_x(X,I->operands[0]))); st_val(X,X_RAX,ix); break;
 
         /* ---- int <-> float. cvtsi2ss takes the sign-extended 64-bit
          * value (unsigned zero-extends first); cvttss2si truncates toward
@@ -617,30 +840,30 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
              * eax takes the i32 honestly. */
             eb(X,0xF3); if(ty_w(X,val_type_x(X,I->operands[0]))>32) rexw(X,X_XMM0,X_RAX);
             eb(X,0x0F);eb(X,0x2A);modrm(X,3,X_XMM0,X_RAX);
-            st_xmm_slot(X,X_XMM0,s,0); break;
+            st_fval(X,X_XMM0,ix,0); break;
         case BIR_UITOFP: load_val(X,X_RAX,I->operands[0]); zext_to(X,ty_w(X,val_type_x(X,I->operands[0])));
             eb(X,0xF3);rexw(X,X_XMM0,X_RAX);eb(X,0x0F);eb(X,0x2A);modrm(X,3,X_XMM0,X_RAX);
-            st_xmm_slot(X,X_XMM0,s,0); break;
+            st_fval(X,X_XMM0,ix,0); break;
         case BIR_FPTOSI: ld_fval(X,X_XMM0,I->operands[0]);
             eb(X,0xF3);rexw(X,X_RAX,X_XMM0);eb(X,0x0F);eb(X,0x2C);modrm(X,3,X_RAX,X_XMM0);
-            sext_to(X,ty_w(X,I->type)); st_slot(X,X_RAX,s); break;
+            sext_to(X,ty_w(X,I->type)); st_val(X,X_RAX,ix); break;
         case BIR_FPTOUI: ld_fval(X,X_XMM0,I->operands[0]);
             eb(X,0xF3);rexw(X,X_RAX,X_XMM0);eb(X,0x0F);eb(X,0x2C);modrm(X,3,X_RAX,X_XMM0);
-            zext_to(X,ty_w(X,I->type)); st_slot(X,X_RAX,s); break;
+            zext_to(X,ty_w(X,I->type)); st_val(X,X_RAX,ix); break;
 
         /* ---- float width. BIR floats are f32, so f32<->f32 is a
          * copy; a real f64 or f16 is a later sitting. ---- */
-        case BIR_FPEXT: case BIR_FPTRUNC: ld_fval(X,X_XMM0,I->operands[0]); st_xmm_slot(X,X_XMM0,s,0); break;
+        case BIR_FPEXT: case BIR_FPTRUNC: ld_fval(X,X_XMM0,I->operands[0]); st_fval(X,X_XMM0,ix,0); break;
 
         /* ---- reinterpret the bits (32-bit), and pointer<->int. ---- */
         case BIR_BITCAST: {
             uint32_t srct=val_type_x(X,I->operands[0]);
             if (is_float_ty(X,srct)) ld_fbits(X,X_RAX,I->operands[0]); else load_val(X,X_RAX,I->operands[0]);
-            if (is_float_ty(X,I->type)){ eb(X,0x89);modrm(X,2,X_RAX,X_RBP);ei32(X,s); }
-            else { sext_to(X,ty_w(X,I->type)); st_slot(X,X_RAX,s); }
+            if (is_float_ty(X,I->type)){ st_fbit(X,X_RAX,ix); }
+            else { sext_to(X,ty_w(X,I->type)); st_val(X,X_RAX,ix); }
             break; }
-        case BIR_PTRTOINT: load_val(X,X_RAX,I->operands[0]); if(ty_w(X,I->type)<64) sext_to(X,ty_w(X,I->type)); st_slot(X,X_RAX,s); break;
-        case BIR_INTTOPTR: load_val(X,X_RAX,I->operands[0]); st_slot(X,X_RAX,s); break;
+        case BIR_PTRTOINT: load_val(X,X_RAX,I->operands[0]); if(ty_w(X,I->type)<64) sext_to(X,ty_w(X,I->type)); st_val(X,X_RAX,ix); break;
+        case BIR_INTTOPTR: load_val(X,X_RAX,I->operands[0]); st_val(X,X_RAX,ix); break;
 
         /* ---- Math the chip already knows. sqrt and round are single
          * instructions; abs just wipes the sign bit out of the bits; rcp and
@@ -649,26 +872,26 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
          * right. ---- */
         case BIR_SQRT: ld_fval(X,X_XMM0,I->operands[0]);
             eb(X,0xF3);eb(X,0x0F);eb(X,0x51);modrm(X,3,X_XMM0,X_XMM0);      /* sqrtss xmm0,xmm0 */
-            st_xmm_slot(X,X_XMM0,s,0); break;
+            st_fval(X,X_XMM0,ix,0); break;
         case BIR_FABS: ld_fbits(X,X_RAX,I->operands[0]);
             eb(X,0x25);ei32(X,0x7FFFFFFF);                                 /* and eax,0x7FFFFFFF */
-            eb(X,0x89);modrm(X,2,X_RAX,X_RBP);ei32(X,s); break;            /* mov [rbp+s],eax */
+            st_fbit(X,X_RAX,ix); break;            /* mov [rbp+s],eax */
         case BIR_RCP:
             mov_imm(X,X_RAX,0x3F800000);eb(X,0x66);eb(X,0x0F);eb(X,0x6E);modrm(X,3,X_XMM0,X_RAX); /* xmm0=1.0f */
             ld_fval(X,X_XMM1,I->operands[0]);
             eb(X,0xF3);eb(X,0x0F);eb(X,0x5E);modrm(X,3,X_XMM0,X_XMM1);      /* divss xmm0,xmm1 */
-            st_xmm_slot(X,X_XMM0,s,0); break;
+            st_fval(X,X_XMM0,ix,0); break;
         case BIR_RSQ:
             ld_fval(X,X_XMM1,I->operands[0]);
             eb(X,0xF3);eb(X,0x0F);eb(X,0x51);modrm(X,3,X_XMM1,X_XMM1);      /* sqrtss xmm1,xmm1 */
             mov_imm(X,X_RAX,0x3F800000);eb(X,0x66);eb(X,0x0F);eb(X,0x6E);modrm(X,3,X_XMM0,X_RAX);
             eb(X,0xF3);eb(X,0x0F);eb(X,0x5E);modrm(X,3,X_XMM0,X_XMM1);      /* divss xmm0,xmm1 */
-            st_xmm_slot(X,X_XMM0,s,0); break;
+            st_fval(X,X_XMM0,ix,0); break;
         case BIR_FLOOR: case BIR_CEIL: case BIR_FTRUNC: case BIR_RNDNE: {
             uint8_t mode=(I->op==BIR_FLOOR)?1:(I->op==BIR_CEIL)?2:(I->op==BIR_FTRUNC)?3:0;
             ld_fval(X,X_XMM0,I->operands[0]);
             eb(X,0x66);eb(X,0x0F);eb(X,0x3A);eb(X,0x0A);modrm(X,3,X_XMM0,X_XMM0);eb(X,mode); /* roundss */
-            st_xmm_slot(X,X_XMM0,s,0); break; }
+            st_fval(X,X_XMM0,ix,0); break; }
 
         /* ---- Transcendentals the chip does not do in one instruction, so
          * they go out to libm and the linker earns its keep. sin and cos
@@ -682,9 +905,9 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             eb(X,0x66);eb(X,0x0F);eb(X,0x6E);modrm(X,3,X_XMM1,X_RAX);   /* movd xmm1,2pi */
             eb(X,0xF3);eb(X,0x0F);eb(X,0x59);modrm(X,3,X_XMM0,X_XMM1);  /* mulss xmm0,xmm1 */
             emit_call_ext(X,fn);
-            st_xmm_slot(X,X_XMM0,s,0); break; }
-        case BIR_EXP2: call_libm1(X,"exp2f", I->operands[0], s); break;
-        case BIR_LOG2: call_libm1(X,"log2f", I->operands[0], s); break;
+            st_fval(X,X_XMM0,ix,0); break; }
+        case BIR_EXP2: call_libm1(X,"exp2f", I->operands[0], ix); break;
+        case BIR_LOG2: call_libm1(X,"log2f", I->operands[0], ix); break;
 
         /* ---- Atomics. The SIMT loop runs one thread at a time, so an
          * atomic is a load, an op, and a store, handing back the old value
@@ -699,7 +922,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             if (w64) rexw(X,X_RAX,X_RCX);
             eb(X,0x8B);modrm(X,0,X_RAX,X_RCX);                 /* old = *addr */
             if (!w64) sext_to(X,32);
-            st_slot(X,X_RAX,s);                                /* result = old */
+            st_val(X,X_RAX,ix);                                /* result = old */
             uint8_t aop=(I->op==BIR_ATOMIC_ADD)?0x01:(I->op==BIR_ATOMIC_SUB)?0x29:
                         (I->op==BIR_ATOMIC_AND)?0x21:(I->op==BIR_ATOMIC_OR)?0x09:
                         (I->op==BIR_ATOMIC_XOR)?0x31:0x00;
@@ -719,14 +942,14 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             if (w64) rexw(X,X_RDX,X_RCX);
             eb(X,0x0F);eb(X,0xB1);modrm(X,0,X_RDX,X_RCX);      /* cmpxchg [rcx],edx -> eax=old */
             if (!w64) sext_to(X,32);
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
         case BIR_ATOMIC_LOAD: {
             int w64=(int_w(X,I->type)==64);
             load_val(X,X_RCX,I->operands[0]);
             if (w64) rexw(X,X_RAX,X_RCX);
             eb(X,0x8B);modrm(X,0,X_RAX,X_RCX);
             if (!w64) sext_to(X,32);
-            st_slot(X,X_RAX,s); break; }
+            st_val(X,X_RAX,ix); break; }
         case BIR_ATOMIC_STORE: {
             int w64=(int_w(X,val_type_x(X,I->operands[1]))==64);
             load_val(X,X_RCX,I->operands[0]);
@@ -742,8 +965,8 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
          * is the predicate itself. ---- */
         case BIR_SHFL: case BIR_SHFL_UP: case BIR_SHFL_DOWN: case BIR_SHFL_XOR:
         case BIR_BALLOT: case BIR_VOTE_ANY: case BIR_VOTE_ALL:
-            load_val(X,X_RAX,I->operands[1]); st_slot(X,X_RAX,s); break;
-        case BIR_ICMP: { load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]); rexw(X,X_RCX,X_RAX);eb(X,0x39);modrm(X,3,X_RCX,X_RAX); int cc; switch(I->subop){ case BIR_ICMP_EQ:cc=XCC_E;break; case BIR_ICMP_NE:cc=XCC_NE;break; case BIR_ICMP_SLT:cc=XCC_L;break; case BIR_ICMP_SLE:cc=XCC_LE;break; case BIR_ICMP_SGT:cc=XCC_G;break; case BIR_ICMP_SGE:cc=XCC_GE;break; case BIR_ICMP_ULT:cc=XCC_B;break; case BIR_ICMP_ULE:cc=XCC_BE;break; case BIR_ICMP_UGT:cc=XCC_A;break; case BIR_ICMP_UGE:cc=XCC_AE;break; default:cc=XCC_NE;break; } eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX); rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX); st_slot(X,X_RAX,s); break; }
+            load_val(X,X_RAX,I->operands[1]); st_val(X,X_RAX,ix); break;
+        case BIR_ICMP: { load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]); rexw(X,X_RCX,X_RAX);eb(X,0x39);modrm(X,3,X_RCX,X_RAX); int cc; switch(I->subop){ case BIR_ICMP_EQ:cc=XCC_E;break; case BIR_ICMP_NE:cc=XCC_NE;break; case BIR_ICMP_SLT:cc=XCC_L;break; case BIR_ICMP_SLE:cc=XCC_LE;break; case BIR_ICMP_SGT:cc=XCC_G;break; case BIR_ICMP_SGE:cc=XCC_GE;break; case BIR_ICMP_ULT:cc=XCC_B;break; case BIR_ICMP_ULE:cc=XCC_BE;break; case BIR_ICMP_UGT:cc=XCC_A;break; case BIR_ICMP_UGE:cc=XCC_AE;break; default:cc=XCC_NE;break; } eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX); rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX); st_val(X,X_RAX,ix); break; }
         case BIR_BR: { uint32_t cur=F->first_block+b; emit_phi_copies(X,I->operands[0],cur); eb(X,0xE9); bfix(X,I->operands[0]); break; }
         case BIR_BR_COND: { uint32_t cur=F->first_block+b;
             load_val(X,X_RAX,I->operands[0]); rexw(X,0,X_RAX);eb(X,0x85);modrm(X,3,X_RAX,X_RAX); /* test cond */
@@ -760,34 +983,47 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
                 else cpu_cap(X,"kernel return sites",(unsigned)CPU_RET_MAX);
                 ei32(X,0);
             } else { /* plain function: inline epilogue (a RET block need not be last) */
-                if(I->num_operands) load_val(X,X_RAX,I->operands[0]);
-                rexw(X,X_RSP,X_RBP);eb(X,0x89);modrm(X,3,X_RBP,X_RSP);eb(X,0x5D);eb(X,0xC3);
+                if(I->num_operands){
+                    /* a float goes back in xmm0, which is where the call site looks for it */
+                    if (is_float_ty(X,val_type_x(X,I->operands[0]))) ld_fval(X,X_XMM0,I->operands[0]);
+                    else load_val(X,X_RAX,I->operands[0]);
+                }
+                x86_epi(X,csu,cso);
             }
             break;
         case BIR_CALL: {
             /* Device function call. op[0] is the callee's function index, op[1..]
              * the arguments, dropped into the SysV registers the callee already
              * reads its params from. Each is classed by the callee's signature:
-             * a float rides an xmm, an int or pointer a gpr. The body keeps no
-             * live value in a register between instructions, so the call clobbering
-             * the caller-saved set costs nothing -- the next instruction reloads
-             * from its frame slot regardless. */
-            uint32_t callee=I->operands[0];
+             * a float rides an xmm, an int or pointer a gpr. The allocator keeps
+             * anything still wanted afterwards out of the caller-saved set, so
+             * the call clobbering it costs nothing. The arguments go across as
+             * one parallel set, since one may be sitting in the register
+             * another is bound for. */
+            uint32_t callee=bir_oper(X->M,I,0);
             const bir_func_t *cF=(callee<X->M->num_funcs)?&X->M->funcs[callee]:0;
             static const int iarg[6]={X_RDI,X_RSI,X_RDX,X_RCX,8,9};
-            int gi=0,xi=0;
-            for (uint16_t a=1;a<I->num_operands;a++){
-                uint32_t av=I->operands[a];
-                if (cF && param_is_float(X,cF,(uint16_t)(a-1))){ if(xi<8) ld_fval(X,xi++,av); }
-                else { if(gi<6) load_val(X,iarg[gi++],av); }
+            int gi=0,xi=0,over=0;
+            uint32_t nops=(I->num_operands==BIR_OPERANDS_OVERFLOW)?I->operands[1]:I->num_operands;
+            X->npm=0;
+            for (uint32_t a=1;a<nops;a++){
+                uint32_t av=bir_oper(X->M,I,a);
+                if (cF && param_is_float(X,cF,(uint16_t)(a-1))){ if(xi<8) pm_add(X,PK_XMM,xi++,av); else over=1; }
+                else { if(gi<6) pm_add(X,PK_GPR,iarg[gi++],av); else over=1; }
             }
+            if (over){
+                (void)be_fail(BC_E541,"cpu-x86-64",
+                              "a device call with more arguments than the registers hold");
+                X->n_errs++; X->npm=0; break;
+            }
+            pm_run(X,X_RAX);
             rexw(X,0,X_RSP);eb(X,0x83);modrm(X,3,4,X_RSP);eb(X,0xF0);   /* and rsp,-16 */
             eb(X,0xE8);                                                  /* call rel32 (patched once every func_off is known) */
             if (X->n_callfix<CPU_FIX_MAX){ X->callfix[X->n_callfix].off=X->codelen; X->callfix[X->n_callfix].func=callee; X->n_callfix++; }
             else cpu_cap(X,"call fixups",(unsigned)CPU_FIX_MAX);
             ei32(X,0);
-            if (is_float_ty(X,I->type)){ int w64=(I->type<X->M->num_types&&X->M->types[I->type].width==64); st_xmm_slot(X,X_XMM0,s,w64); }
-            else st_slot(X,X_RAX,s);
+            if (is_float_ty(X,I->type)){ int w64=(I->type<X->M->num_types&&X->M->types[I->type].width==64); st_fval(X,X_XMM0,ix,w64); }
+            else st_val(X,X_RAX,ix);
             break; }
         case BIR_INLINE_ASM:
             (void)be_fail(BC_E541,"cpu-x86-64",
@@ -811,15 +1047,16 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             X->n_errs++; break;
         }}
     }
+    }
     if (is_kernel){
         uint32_t loop_cont=X->codelen;
-        ld_slot(X,X_RAX,tid_off); rexw(X,0,X_RAX);eb(X,0x83);modrm(X,3,0,X_RAX);eb(X,1); st_slot(X,X_RAX,tid_off); /* tid++ */
+        ld_hs(X,X_RAX,rr.tid,tid_off); rexw(X,0,X_RAX);eb(X,0x83);modrm(X,3,0,X_RAX);eb(X,1); st_hs(X,X_RAX,rr.tid,tid_off); /* tid++ */
         eb(X,0xE9); { int32_t r=(int32_t)loop_head-(int32_t)(X->codelen+4); ei32(X,r); }                            /* jmp loop_head */
         uint32_t loop_end=X->codelen;
         { int32_t r=(int32_t)loop_end-(int32_t)(jge_fix+4); X->code[jge_fix]=(uint8_t)r;X->code[jge_fix+1]=(uint8_t)(r>>8);X->code[jge_fix+2]=(uint8_t)(r>>16);X->code[jge_fix+3]=(uint8_t)(r>>24); }
         for(int k=0;k<n_ret;k++){ int32_t r=(int32_t)loop_cont-(int32_t)(retfix[k]+4); uint32_t o=retfix[k]; X->code[o]=(uint8_t)r;X->code[o+1]=(uint8_t)(r>>8);X->code[o+2]=(uint8_t)(r>>16);X->code[o+3]=(uint8_t)(r>>24); }
     }
-    rexw(X,X_RSP,X_RBP);eb(X,0x89);modrm(X,3,X_RBP,X_RSP);eb(X,0x5D);eb(X,0xC3);
+    x86_epi(X,csu,cso);
     /* patch branch rel32: target block offset - (fixup_end) */
     for(int k=0;k<X->n_fix;k++){ uint32_t bo=X->blk_off[X->fix[k].blk]; int32_t rel=(int32_t)bo-(int32_t)(X->fix[k].off+4); uint32_t o=X->fix[k].off; X->code[o]=(uint8_t)rel;X->code[o+1]=(uint8_t)(rel>>8);X->code[o+2]=(uint8_t)(rel>>16);X->code[o+3]=(uint8_t)(rel>>24); } X->n_fix=0;
 }

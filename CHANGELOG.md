@@ -9,6 +9,11 @@ Booth — Changelog
   times a kernel at each one
   (Zane Hambly, 2026-12-19)
 
+### Backends
+
+- #201: a register allocator for the x86-64 CPU backend
+  (Zane Hambly, 2026-12-21)
+
 ### Frontend
 
 - #190: In Triton, an int operand of a float operation is converted with

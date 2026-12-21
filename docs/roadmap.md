@@ -66,7 +66,7 @@ device-call inlining, and divergence-aware SSA register allocation on AMD.
 
 - Loop-invariant code motion
 - Occupancy tuning from register pressure
-- A register allocator for the CPU backend, which is stack-everything today
+- A register allocator for the RV64 backend, which is stack-everything today
 - Honestly if there's academics out there who wants to see their algorithms implemented send them my way I'll happily try them out. 
 
 ## Architectures
