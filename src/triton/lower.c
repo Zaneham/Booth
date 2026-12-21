@@ -1582,6 +1582,11 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         break;
     }
     case TN_NK_IF:
+        /* An `if` is not a `for`: refuse it by name instead of letting the
+         * loop lowerer read its condition as an iterable and complain about
+         * range(). Real if/else lowering is #193. */
+        l_err(L, 99, l_tok(L, node_idx), "if/else not yet lowered");
+        break;
     case TN_NK_FOR:
         l_for(L, node_idx);
         break;

@@ -16,6 +16,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #223: In Triton, an `if`/`else` is refused with "if/else not yet lowered"
+  instead of being read as a malformed `for` and told to use `range()`. It
+  still does not lower; real if/else support is #193
+  (Torch4084, 2026-12-21)
+
 - #205: In Triton, `tl.maximum`, `tl.minimum` and `tl.abs` keep an int an
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float

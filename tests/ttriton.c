@@ -812,3 +812,18 @@ static void tri45(void)
     PASS();
 }
 TH_REG("tri", 45, "rank-1 arithmetic keeps each element", tri45)
+
+/* An `if` used to fall into the `for` lowerer, so it was refused as a
+ * malformed `for` (no else) or told to use range() (with else). It has
+ * to name `if` both times. */
+static void tri46(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_if.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E099") != NULL);
+    CHEQ(tt_cnt(obuf, "if/else not yet lowered"), 2);
+    CHECK(strstr(obuf, "malformed for") == NULL);
+    CHECK(strstr(obuf, "for iterable must be range") == NULL);
+    PASS();
+}
+TH_REG("tri", 46, "if is not a malformed for", tri46)
