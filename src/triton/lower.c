@@ -586,6 +586,21 @@ static uint32_t l_math_type(tn_lower_t *L, uint32_t v)
     return l_type_kind(L, ty) == BIR_TYPE_FLOAT ? ty : L->t_f32;
 }
 
+/* BIR carries fabs, fmax and fmin but no int flavour of them, so an int
+ * tl.abs, tl.maximum or tl.minimum lowers to the compare and select a C
+ * compiler would spell it with and keeps its type. */
+static uint32_t l_int_sel(tn_lower_t *L, uint32_t a, uint32_t b, int pred)
+{
+    uint32_t cmp = l_emit(L, BIR_ICMP, L->t_i32, pred);
+    l_op(L, cmp, a);
+    l_op(L, cmp, b);
+    uint32_t r = l_emit(L, BIR_SELECT, L->t_i32, 0);
+    l_op(L, r, cmp);
+    l_op(L, r, a);
+    l_op(L, r, b);
+    return r;
+}
+
 static uint32_t l_math1(tn_lower_t *L, uint32_t call_idx, int op)
 {
     uint32_t an = l_pos_arg(L, call_idx, 0);
@@ -600,7 +615,30 @@ static uint32_t l_math1(tn_lower_t *L, uint32_t call_idx, int op)
     return r;
 }
 
-static uint32_t l_math2(tn_lower_t *L, uint32_t call_idx, int op)
+/* tl.abs on an int is max(x, -x). */
+static uint32_t l_abs(tn_lower_t *L, uint32_t call_idx)
+{
+    uint32_t an = l_pos_arg(L, call_idx, 0);
+    if (an == 0) return BIR_VAL_NONE;
+    uint32_t v = l_expr(L, an);
+    if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
+    if (l_type_kind(L, l_val_type(L, v)) == BIR_TYPE_INT) {
+        uint32_t zero = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, 0));
+        uint32_t neg = l_emit(L, BIR_SUB, L->t_i32, 0);
+        l_op(L, neg, zero);
+        l_op(L, neg, v);
+        return l_int_sel(L, neg, v, BIR_ICMP_SGT);
+    }
+    uint32_t ty = l_math_type(L, v);
+    v = l_cast(L, v, ty);
+    if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t r = l_emit(L, BIR_FABS, ty, 0);
+    l_op(L, r, v);
+    return r;
+}
+
+/* ipred selects the int path: -1 for float-only ops like fdiv. */
+static uint32_t l_math2(tn_lower_t *L, uint32_t call_idx, int op, int ipred)
 {
     uint32_t a0n = l_pos_arg(L, call_idx, 0);
     uint32_t a1n = l_pos_arg(L, call_idx, 1);
@@ -608,6 +646,10 @@ static uint32_t l_math2(tn_lower_t *L, uint32_t call_idx, int op)
     uint32_t a0 = l_expr(L, a0n);
     uint32_t a1 = l_expr(L, a1n);
     if (a0 == BIR_VAL_NONE || a1 == BIR_VAL_NONE) return BIR_VAL_NONE;
+    if (ipred >= 0 &&
+        l_type_kind(L, l_val_type(L, a0)) == BIR_TYPE_INT &&
+        l_type_kind(L, l_val_type(L, a1)) == BIR_TYPE_INT)
+        return l_int_sel(L, a0, a1, ipred);
     uint32_t ty = l_math_type(L, a0);
     a0 = l_cast(L, a0, ty);             /* int arguments are converted */
     a1 = l_cast(L, a1, ty);
@@ -952,12 +994,12 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     case TN_TLI_TANH:    return l_tanh(L, call_idx);
     case TN_TLI_SQRT:    return l_math1(L, call_idx, BIR_SQRT);
     case TN_TLI_RSQRT:   return l_math1(L, call_idx, BIR_RSQ);
-    case TN_TLI_ABS:     return l_math1(L, call_idx, BIR_FABS);
+    case TN_TLI_ABS:     return l_abs(L, call_idx);
     case TN_TLI_FLOOR:   return l_math1(L, call_idx, BIR_FLOOR);
     case TN_TLI_CEIL:    return l_math1(L, call_idx, BIR_CEIL);
-    case TN_TLI_MAXIMUM: return l_math2(L, call_idx, BIR_FMAX);
-    case TN_TLI_MINIMUM: return l_math2(L, call_idx, BIR_FMIN);
-    case TN_TLI_FDIV:    return l_math2(L, call_idx, BIR_FDIV);
+    case TN_TLI_MAXIMUM: return l_math2(L, call_idx, BIR_FMAX, BIR_ICMP_SGT);
+    case TN_TLI_MINIMUM: return l_math2(L, call_idx, BIR_FMIN, BIR_ICMP_SLT);
+    case TN_TLI_FDIV:    return l_math2(L, call_idx, BIR_FDIV, -1);
     case TN_TLI_ZEROS:
     case TN_TLI_ZEROS_LIKE:
     case TN_TLI_FULL: {
