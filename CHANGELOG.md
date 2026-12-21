@@ -11,6 +11,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #205: In Triton, `tl.maximum`, `tl.minimum` and `tl.abs` keep an int an
+  int. An all-int call used to convert to `f32`, run the float op and hand
+  back a float, so anything that wanted an int afterwards got a float
+  (Torch4084, 2026-12-21)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits
