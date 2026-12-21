@@ -18,6 +18,25 @@
 #define A_VAL   2.5f
 #define EPSILON 0.001f
 
+/* kernarg layout, matching what emit.c writes: explicit args on an 8-byte
+ * stride (n at 24, not the 20 that natural C alignment would give), then
+ * the hidden dispatch args from np*8 = 32. The runtime fills the hidden
+ * fields; they just need room in the buffer. */
+typedef struct {
+    void     *y;                    /* 0  */
+    void     *x;                    /* 8  */
+    float     a;                    /* 16 */
+    uint32_t  _pad0;                /* 20 */
+    uint32_t  n;                    /* 24 */
+    uint32_t  _pad1;                /* 28 */
+    uint32_t  hidden_block_count_x; /* 32 */
+    uint32_t  hidden_block_count_y; /* 36 */
+    uint32_t  hidden_block_count_z; /* 40 */
+    uint16_t  hidden_group_size_x;  /* 44 */
+    uint16_t  hidden_group_size_y;  /* 46 */
+    uint16_t  hidden_group_size_z;  /* 48 */
+} saxpy_args;
+
 int main(int argc, char *argv[])
 {
     const char *hsaco = (argc > 1) ? argv[1] : "test.hsaco";
@@ -34,7 +53,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* kernarg layout: {float *y, float *x, float a, int n} = 24 bytes */
+    /* kernarg layout: see saxpy_args above */
     bc_kernel_t kern;
     rc = bc_load_kernel(&dev, hsaco, "saxpy", &kern);
     if (rc != BC_RT_OK) {
@@ -68,13 +87,8 @@ int main(int argc, char *argv[])
     bc_copy_h2d(&dev, d_x, h_x, N * sizeof(float));
     bc_copy_h2d(&dev, d_y, h_y, N * sizeof(float));
 
-    struct {
-        void    *y;
-        void    *x;
-        float    a;
-        uint32_t n;
-    } args;
-
+    saxpy_args args;
+    memset(&args, 0, sizeof(args));
     args.y = d_y;
     args.x = d_x;
     args.a = A_VAL;
