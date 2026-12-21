@@ -16,7 +16,7 @@ Booth — Changelog
   mask rather than all 32 bits, so `tl.where(~mask, ...)` picks the other
   side instead of treating both 0 and 1 as true. `~` on a plain int is
   unchanged
-  (lumpenop)
+  (lumpenop, 2026-12-19)
 
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
