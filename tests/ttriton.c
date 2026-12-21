@@ -741,3 +741,74 @@ static void tri40(void)
     PASS();
 }
 TH_REG("tri", 40, "int max, min and abs stay int", tri40)
+
+/* tl.dot used to lower [4,4] @ [2,4] without looking at the inner dims.
+ * B's element reads then ran past its end and the kernel compiled to
+ * undefined values with no error. K has to match. */
+static void tri41(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_dot_k_mismatch.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E138") != NULL);
+    CHECK(strstr(obuf, "tl.dot inner dimensions do not match") != NULL);
+    PASS();
+}
+TH_REG("tri", 41, "tl.dot refuses mismatched inner dims", tri41)
+
+/* A rank-1 [N] tile added to an [M,N] tile lines up with the columns, so
+ * it runs across the rows. Values are (r,c) -> c + 10r + c, which folds to
+ * 0,2,4 / 10,12,14. The old column reading gave 0,1,2 / 11,12,13. */
+static void tri42(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_bcast_row.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "store i32 "), 6);
+    CHECK(strstr(obuf, "store i32 4, ") != NULL);
+    CHECK(strstr(obuf, "store i32 10, ") != NULL);
+    CHECK(strstr(obuf, "store i32 1, ") == NULL);
+    CHECK(strstr(obuf, "E138") == NULL);
+    PASS();
+}
+TH_REG("tri", 42, "rank-1 row broadcast runs across rows", tri42)
+
+/* An [M,1] value stored to an [M,N] address broadcasts across the columns:
+ * M*N stores, each row's value repeated N times. Before, the store read
+ * past the M-element tile for the rest of the M*N elements. */
+static void tri43(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_store_col.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "store i32 "), 6);
+    CHEQ(tt_cnt(obuf, "store i32 7, "), 3);
+    CHEQ(tt_cnt(obuf, "store i32 8, "), 3);
+    CHECK(strstr(obuf, "E138") == NULL);
+    PASS();
+}
+TH_REG("tri", 43, "[M,1] store broadcasts to [M,N]", tri43)
+
+/* An [M,N] value has no element-wise meaning in an [N] address: refuse it. */
+static void tri44(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_store_bad.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E138") != NULL);
+    CHECK(strstr(obuf, "tl.store value does not broadcast to the address shape") != NULL);
+    PASS();
+}
+TH_REG("tri", 44, "tl.store refuses non-broadcast value", tri44)
+
+/* offs + 1 on a rank-1 [N] tile: each element is its own, so the store
+ * writes 1, 2, 3. The binop used to read element 0 for every position,
+ * giving 1, 1, 1. The [M,N] store keeps the kernel on the tile path; its
+ * values are 0,1,2,10,11,12, so a lone 3 can only come from the row store. */
+static void tri45(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_rank1_arith.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "store i32 "), 9);
+    CHEQ(tt_cnt(obuf, "store i32 1, "), 2);
+    CHEQ(tt_cnt(obuf, "store i32 3, "), 1);
+    CHECK(strstr(obuf, "E138") == NULL);
+    PASS();
+}
+TH_REG("tri", 45, "rank-1 arithmetic keeps each element", tri45)
