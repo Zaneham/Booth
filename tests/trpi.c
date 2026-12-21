@@ -6586,3 +6586,118 @@ static void rpi329(void)
     PASS();
 }
 TH_REG("rpi", 329, "an alias template of a pointer keeps params", rpi329)
+
+/* Runs kernel kn out of obj on the CPU, one block of eight threads, and reads
+ * the eight ints it wrote. extra is the argument list after the output. */
+static int rpi_run(const char *obj, const char *kn, const char *extra,
+                   int32_t out[8])
+{
+    char cmd[512];
+    FILE *f;
+    size_t got;
+
+    snprintf(cmd, sizeof cmd,
+             "%s run %s %s --cpu --grid 1 --block 8 out:build/rpi_run.bin:32 %s",
+             BC_BIN, obj, kn, extra);
+    remove("build/rpi_run.bin");
+    if (th_run(cmd, obuf, (int)sizeof obuf) != 0) return 0;
+    f = fopen("build/rpi_run.bin", "rb");
+    if (!f) return 0;
+    got = fread(out, sizeof(int32_t), 8, f);
+    fclose(f);
+    return got == 8;
+}
+
+/* #194. The x86 prologue took the params to sit next to each other in the
+ * entry block. Without mem2reg an alloca sits between them and k read as 0. */
+static void rpi330(void)
+{
+    static const char *const flags[] = { "", "--no-mem2reg", "--no-regalloc", NULL };
+    const char *path = scratch("rpi330.cu",
+        "__global__ void tiny(int *out, int k)\n"
+        "{ int i = blockIdx.x * blockDim.x + threadIdx.x; out[i] = i + k; }\n");
+    char cmd[512];
+    int32_t o[8];
+
+    CHNE(path, NULL);
+    for (int i = 0; flags[i] != NULL; i++) {
+        snprintf(cmd, sizeof cmd, "%s --cpu %s %s -o build/rpi330.o",
+                 BC_BIN, flags[i], path);
+        CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+        CHECK(rpi_run("build/rpi330.o", "tiny", "i32:100", o));
+        for (int t = 0; t < 8; t++) CHEQ(o[t], t + 100);
+    }
+    PASS();
+}
+TH_REG("rpi", 330, "a param is found by index, not by position", rpi330)
+
+static int rpi_mx(int a, int b, int c) { if (a > b) return a - c; return b + (c & 3); }
+
+/* More values live at once than x86 has registers, across a device call and
+ * round a loop, so some are evicted to slots and some sit in callee-saved
+ * registers. With the allocator and without, the answer is the one C gives. */
+static void rpi331(void)
+{
+    static const char *const flags[] = { "", "--no-regalloc", NULL };
+    const char *path = scratch("rpi331.cu",
+        "__device__ int mx(int a, int b, int c)\n"
+        "{ if (a > b) return a - c; return b + (c & 3); }\n"
+        "__global__ void spl(int *out, int n)\n"
+        "{ int i = blockIdx.x * blockDim.x + threadIdx.x;\n"
+        "  int a = i + 1, b = a * 3, c = b - n, d = c ^ a, e = d + b, f = e * 5;\n"
+        "  int g = f - c, h = g | 9, j = h + d, k = j * 7, l = k - e, m = l ^ f;\n"
+        "  int p = m + g, q = p * 3, r = q - h, s = r + j, t = s ^ k, u = t + l;\n"
+        "  int acc = 0;\n"
+        "  for (int w = 0; w < 4; w++) {\n"
+        "    int z = mx(a + w, n, b);\n"
+        "    acc += z + a + b + c + d + e + f + g + h + j + k + l + m + p + q\n"
+        "         + r + s + t + u;\n"
+        "    { int v = a; a = b; b = c; c = v; }\n"
+        "  }\n"
+        "  out[i] = acc; }\n");
+    char cmd[512];
+    int32_t o[8], want[8];
+
+    CHNE(path, NULL);
+    for (int i = 0; i < 8; i++) {
+        int n = 5;
+        int a = i + 1, b = a * 3, c = b - n, d = c ^ a, e = d + b, f = e * 5;
+        int g = f - c, h = g | 9, j = h + d, k = j * 7, l = k - e, m = l ^ f;
+        int p = m + g, q = p * 3, r = q - h, s = r + j, t = s ^ k, u = t + l;
+        int acc = 0;
+        for (int w = 0; w < 4; w++) {
+            int z = rpi_mx(a + w, n, b);
+            acc += z + a + b + c + d + e + f + g + h + j + k + l + m + p + q
+                 + r + s + t + u;
+            { int v = a; a = b; b = c; c = v; }
+        }
+        want[i] = acc;
+    }
+    for (int i = 0; flags[i] != NULL; i++) {
+        snprintf(cmd, sizeof cmd, "%s --cpu %s %s -o build/rpi331.o",
+                 BC_BIN, flags[i], path);
+        CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+        CHECK(rpi_run("build/rpi331.o", "spl", "i32:5", o));
+        for (int t = 0; t < 8; t++) CHEQ(o[t], want[t]);
+    }
+    PASS();
+}
+TH_REG("rpi", 331, "spilled values survive a call and a loop", rpi331)
+
+/* x86 used to drop a device call's seventh integer argument and carry on */
+static void rpi332(void)
+{
+    const char *path = scratch("rpi332.cu",
+        "__device__ int s7(int a, int b, int c, int d, int e, int f, int g)\n"
+        "{ if (a > b) return c + d; return e + f + g; }\n"
+        "__global__ void k(int *o, int n)\n"
+        "{ int i = threadIdx.x; o[i] = s7(i, n, i + 1, i + 2, i + 3, i + 4, i + 5); }\n");
+    char cmd[512];
+
+    CHNE(path, NULL);
+    snprintf(cmd, sizeof cmd, "%s --cpu %s -o build/rpi332.o", BC_BIN, path);
+    CHNE(th_run(cmd, obuf, (int)sizeof obuf), 0);
+    CHNE(strstr(obuf, "E541"), NULL);
+    PASS();
+}
+TH_REG("rpi", 332, "a device call with too many args refuses", rpi332)
