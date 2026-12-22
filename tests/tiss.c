@@ -33,6 +33,17 @@ static void iss207(void)
 }
 TH_REG("iss", 207, "x86 unsigned divide keeps its sign bit", iss207)
 
+static void iss215(void)
+{
+    static const int32_t want[8] = { 0, 4, 6, 2, 3, 1, 1, 1 };
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss215.cu", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], want[i]);
+    PASS();
+}
+TH_REG("iss", 215, "x86 32-bit add, sub and mul wrap", iss215)
+
 static void iss246(void)
 {
     static const int32_t want[4] = { 2, 0x12345678, 8, 2 };

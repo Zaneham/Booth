@@ -18,6 +18,9 @@ Booth — Changelog
   values come out right
   (Zane Hambly, 2026-12-22)
 
+- #249: on x86-64, 32-bit add, subtract and multiply wrap
+  (Zane Hambly, 2026-12-22)
+
 ### Frontend
 
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
