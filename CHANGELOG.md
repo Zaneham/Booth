@@ -31,6 +31,14 @@ Booth — Changelog
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
 
+- #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
+  type. It used to subtract from the address as an integer, so
+  `tl.load(x_ptr + offs - 1)` read one byte back, as an `i32`. `p -= n` and
+  `p += n` had the same problem. `x *= n` on a float converts an int `n`, as
+  `x * n` does since #190, and pointer arithmetic Triton has no meaning for,
+  such as `ptr * 2` or `ptr - ptr`, is refused with E132
+  (kaanuunl, 2026-12-21)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits
