@@ -62,3 +62,14 @@ static void iss221(void)
     PASS();
 }
 TH_REG("iss", 221, "tl.assume and tl.debug_barrier are hints", iss221)
+
+static void iss246(void)
+{
+    static const int32_t want[4] = { 2, 0x12345678, 8, 2 };
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss246.cu", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], want[i % 4]);
+    PASS();
+}
+TH_REG("iss", 246, "x86 64-bit constants and 32-bit umulhi", iss246)
