@@ -132,7 +132,9 @@ static void load_val(cpu_mod_t *X,int reg,uint32_t v){
             uint32_t bits=0; float fv=(float)X->M->consts[c].d.fval; memcpy(&bits,&fv,4);
             mov_imm(X,reg,(int32_t)bits);
         } else {
-            mov_imm(X,reg,c<X->M->num_consts?X->M->consts[c].d.ival:0);
+            int64_t cv=c<X->M->num_consts?X->M->consts[c].d.ival:0;
+            if (c<X->M->num_consts && int_w(X,X->M->consts[c].type)==32) cv=(int64_t)(int32_t)cv;
+            mov_imm(X,reg,cv);
         }
     }
     else {
