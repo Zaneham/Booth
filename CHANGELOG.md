@@ -89,6 +89,13 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+### CI and tests
+
+- #253: a `dif` test family that builds each kernel several ways and
+  checks they agree, and a DCE fix it found for `&&` in loop conditions
+  with mem2reg off
+  (Zane Hambly, 2026-12-23)
+
 ## Booth 0.6.1
 
 ### Backends
