@@ -137,6 +137,19 @@ static int wd_anyw(wd_t *W, bir_inst_t *I, int all)
     return all ? (int)every : (int)any;
 }
 
+int bir_wtch(const bir_module_t *M, uint32_t i)
+{
+    wd_t W;
+    bir_inst_t C;
+
+    if (M == NULL || i >= M->num_insts) return 0;
+    memset(&W, 0, sizeof W);
+    W.M = (bir_module_t *)(uintptr_t)M;
+    W.n = M->num_insts;
+    C = M->insts[i];
+    return wd_iw(M, C.type) == 64 || wd_anyw(&W, &C, 0);
+}
+
 static int wd_isp(const wd_t *W, uint32_t v)
 {
     uint32_t ty = wd_vty(W, v);

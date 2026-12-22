@@ -142,7 +142,8 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     (void)bir_asfix(bir);
     if (!cfg->no_cfold)   bir_cfold(bir);
     if (!cfg->no_dce)     bir_dce(bir);
-    if (cfg->wide) {
+    if (cfg->wide >= 0 ? cfg->wide
+        : (be_active() != NULL && (be_active()->feats & BE_F_WIDE) != 0)) {
         rc = bir_wide(bir);
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
@@ -545,7 +546,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_sroa = 0;
     int no_sched = 0;
     int no_ra = 0;
-    int wide = 0;
+    int wide = -1;
     int olvl = 2;
     int orc = 0;
     int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1 };
@@ -665,7 +666,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             on[p] = (int8_t)(want[p] >= 0 ? want[p] : olvl >= PASSLV[p]);
         no_sroa = !on[0]; no_mem2reg = !on[1]; no_cfold = !on[2];
         no_dce = !on[3]; no_sched = !on[4]; no_ra = !on[5];
-        wide = on[6];
+        wide = want[6];
     }
 
     if (nfile == 0) {
