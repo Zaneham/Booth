@@ -1034,6 +1034,16 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
                    : l_const_i32(L, 0);
     }
 
+    case TN_TLI_ASSUME:     /* hint: the condition is never lowered */
+        if (nk != 2)
+            l_err(L, 134, l_tok(L, call_idx), "tl.assume takes one condition");
+        return BIR_VAL_NONE;
+
+    case TN_TLI_DEBUG_BARRIER:
+        if (nk != 1)
+            l_err(L, 134, l_tok(L, call_idx), "tl.debug_barrier takes no arguments");
+        return BIR_VAL_NONE;
+
     default: {
         /* Everything else is not yet lowered. The diagnostic includes
          * the intrinsic name so the missing one is clear. */
