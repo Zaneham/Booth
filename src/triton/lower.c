@@ -1581,9 +1581,12 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
             l_rebnd(L, target_idx, node_idx, inst);
         break;
     }
-    case TN_NK_IF:
     case TN_NK_FOR:
         l_for(L, node_idx);
+        break;
+    case TN_NK_IF:
+        l_err(L, 138, l_tok(L, node_idx),
+              "if/else not yet lowered");
         break;
     case TN_NK_WHILE:
         l_err(L, 138, l_tok(L, node_idx),

@@ -136,6 +136,7 @@ static const tfam_t fam_order[] = {
     { "ocm", "tocm.c",      "OCaml frontend",           2 },
     { "mtu", "tmtu.c",      "multiple translation units", 2 },
     { "rpi", "trpi.c",      "shipped-bug regressions",  2 },
+    { "iss", "tiss.c",      "named after an issue",     2 },
 };
 
 #define NFAM ((int)(sizeof(fam_order) / sizeof(fam_order[0])))
