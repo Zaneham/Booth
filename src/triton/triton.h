@@ -371,6 +371,8 @@ typedef enum {
     TN_TLI_STATIC_PRINT,
     TN_TLI_DEVICE_ASSERT,
     TN_TLI_DEVICE_PRINT,
+    TN_TLI_ASSUME,          /* hint: condition checked, never lowered */
+    TN_TLI_DEBUG_BARRIER,   /* hint: no code */
     TN_TLI_CONSTEXPR,       /* type marker, not a function */
 
     /* Numeric types */

@@ -32,3 +32,33 @@ static void iss207(void)
     PASS();
 }
 TH_REG("iss", 207, "x86 unsigned divide keeps its sign bit", iss207)
+
+/* tl.assume and tl.debug_barrier are hints. Sema refused both as unknown
+ * intrinsics (E126). They compile now, and the compare an assume names is
+ * never lowered, so no icmp reaches the IR. Bad argument counts are E134. */
+static int tt221(const char *path)
+{
+    char cmd[512];
+
+    snprintf(cmd, sizeof cmd, "%s --triton --ir %s", BC_BIN, path);
+    return th_run(cmd, obuf, TH_BUFSZ);
+}
+
+static void iss221(void)
+{
+    int rc = tt221("tests/iss221.py");
+
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E126") == NULL);
+    CHECK(strstr(obuf, "icmp") == NULL);
+    CHECK(strstr(obuf, "store") != NULL);
+    rc = tt221("tests/iss221_bad_assume.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "tl.assume takes one condition") != NULL);
+    rc = tt221("tests/iss221_bad_barrier.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "tl.debug_barrier takes no arguments") != NULL);
+    PASS();
+}
+TH_REG("iss", 221, "tl.assume and tl.debug_barrier are hints", iss221)

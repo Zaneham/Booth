@@ -16,6 +16,12 @@ Booth — Changelog
 
 ### Frontend
 
+- #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
+  hints and produce no code. Both used to stop at E126 as unknown intrinsics.
+  `tl.assume` still checks its condition, and a wrong argument count is refused
+  with E134
+  (Dan, 2026-12-22)
+
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
   as an `if`/`else` whose iterable must be `range()`. It still does not lower;
