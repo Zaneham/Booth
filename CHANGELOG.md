@@ -57,6 +57,13 @@ Booth — Changelog
   such as `ptr * 2` or `ptr - ptr`, is refused with E132
   (kaanuunl, 2026-12-21)
 
+- #210: In Triton, an integer literal used as a value is refused with E030
+  when it does not fit in 32 bits, instead of being cut to its low half, so
+  `offs + 3000000000` no longer adds a negative number. That includes bit
+  masks such as `0xFFFFFFFF`, `axis=` and `tl.constexpr` defaults.
+  `-2147483648` still lowers
+  (jzps333, 2026-12-22)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits

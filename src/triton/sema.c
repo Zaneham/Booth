@@ -750,7 +750,7 @@ static int s_const_int(const tn_sema_t *S, uint32_t node_idx)
     if (n->tok_off >= P->lex->num_tokens) return -1;
     const tn_tok_t *t = &P->lex->tokens[n->tok_off];
     const char *s = P->lex->src + t->off;
-    long v = 0;
+    int64_t v = 0;      /* a 32-bit long would wrap before the guard */
     int base = 10;
     uint32_t p = 0;
     if (t->len > 2 && s[0] == '0') {
