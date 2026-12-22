@@ -1,19 +1,17 @@
 CC      = gcc
 CF_PROT := $(shell echo 'int main(void){return 0;}' | $(CC) -x c - -fcf-protection -c -o /dev/null >/dev/null 2>&1 && echo -fcf-protection)
 
-# Apple's clang rejects GCC-only warning flags (-Wstack-usage, -Wredundant-decls)
-# as a hard error under -Werror, where GCC accepts them. On clang we therefore
-# drop those flags and -Werror itself until the tree is proven clang-clean. GCC
-# builds (Linux, Windows/MinGW) keep the full strict set and are unchanged.
+# do you have a flag?
+# Per-compiler flags. Clang has no -Wstack-usage or -Wredundant-decls, and it
+# flags the va_list wrappers that GCC's -Wformat=2 lets through.
 CLANG   := $(shell $(CC) --version 2>/dev/null | grep -i clang)
 ifeq ($(CLANG),)
-  GCC_ONLY = -Werror -Wstack-usage=4096 -Wno-error=stack-usage= -Wredundant-decls
+  CC_WARN = -Werror -Wstack-usage=4096 -Wno-error=stack-usage= -Wredundant-decls
 else
-  GCC_ONLY =
+  CC_WARN = -Werror -Wno-format-nonliteral
 endif
 
-# Empty for a normal build. `make coverage` re-invokes make with this set, and
-# it lands at the end of CFLAGS/TCFLAGS so its -O0 beats the -O2 above.
+# Empty for a normal build. `make coverage` sets it, last so its -O0 wins.
 COVFLAGS =
 
 CFLAGS  = -std=c99 -MMD -MP -Wall -Wextra -pedantic -O2 \
@@ -22,27 +20,20 @@ CFLAGS  = -std=c99 -MMD -MP -Wall -Wextra -pedantic -O2 \
           -Wconversion -Wold-style-definition \
           -Wdouble-promotion -Wswitch-enum -Wwrite-strings \
           -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE $(CF_PROT) \
-          $(GCC_ONLY) \
+          $(CC_WARN) \
           -Isrc -Isrc/fe -Isrc/ir -Isrc/tdf -Isrc/backend -Isrc/amdgpu -Isrc/tensix -Isrc/nvidia -Isrc/metal -Isrc/intel -Isrc/triton -Isrc/cpu -Isrc/build -Isrc/exec -Isrc/host -Iruntime/include \
           $(COVFLAGS)
 LDFLAGS = -pie
 LIBS    = -lm
 # Linux/ELF only: -Wl,-z,relro,-z,now -Wl,-z,noexecstack
 
-# Host-side launchers. They dlopen a vendor driver and link into trunner only,
-# never into kath. nv_rt is portable (LoadLibraryA on Windows, dlopen elsewhere);
-# bc_runtime is Linux, bare dlfcn.h and libhsa. -ldl names Linux rather than
-# "not Windows" because macOS keeps dlopen in libSystem and ships no libdl.
-# lf_gpu implements LFortran's GPU offload ABI on top of nv_rt, so an
-# LFortran-compiled Fortran program can launch kernels kath produced. It
-# links into the Fortran executable, not into kath; it sits in HOSTRT so
-# the strict build keeps checking it.
+# Host-side launchers, linked into trunner and never into kath. -ldl is named
+# for Linux only because macOS keeps dlopen in libSystem. lf_gpu is LFortran's
+# GPU offload ABI over nv_rt, kept here so the strict build checks it.
 UNAME_S := $(shell uname -s 2>/dev/null)
 
-# Objects carry their host's format, so a Git Bash build and a WSL build in the
-# same checkout used to overwrite each other and hand the linker a mix of COFF
-# and ELF. That surfaces as undefined glibc symbols, which reads like a broken
-# toolchain rather than a stale tree. One object dir per host, no collision.
+# One object dir per host, so a Git Bash build and a WSL build in the same
+# checkout don't mix COFF and ELF.
 OBJDIR  := build/$(UNAME_S)
 
 HOSTRT   = $(OBJDIR)/runtime/host/cuda/nv_rt.o \
@@ -53,10 +44,8 @@ ifeq ($(UNAME_S),Linux)
   DL_LIB  = -ldl
 endif
 
-# lf_gpu_hsa is the AMD sibling of lf_gpu: the same ABI over bc_runtime. It
-# defines the same symbols, so it can't sit in HOSTRT next to lf_gpu; we just
-# compile it (Linux only) to keep it under the strict flags. The Fortran build
-# links one runtime or the other depending on the target.
+# lf_gpu_hsa is the AMD sibling of lf_gpu with the same symbols, so it is only
+# compiled (Linux) and never put in HOSTRT.
 ALT_RT =
 ifeq ($(UNAME_S),Linux)
   ALT_RT = $(OBJDIR)/runtime/host/hsa/lf_gpu_hsa.o
@@ -83,10 +72,8 @@ SOURCES = src/main.c src/kauri_impl.c \
 OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o)
 TARGET  = kath
 
-# Host programs that link a vendor driver at run time: the examples and the
-# NVIDIA harness. Compiled but never linked here, so they keep meeting the
-# strict flags without libhsa or libcuda having to be present. Neither is a
-# trunner test; both carry their own main and want real hardware.
+# The examples and the NVIDIA harness: compiled, never linked, so they meet the
+# strict flags without libhsa or libcuda.
 EXAMPLE_SRC = $(wildcard examples/*.c)
 HOSTCHK     = $(OBJDIR)/tests/tnv_rt.o $(OBJDIR)/tests/tnv_sass.o $(OBJDIR)/tests/tnv_i1.o $(OBJDIR)/tests/tnv_bstr.o $(OBJDIR)/tests/tnv_sret.o $(OBJDIR)/tests/tnv_call.o $(OBJDIR)/tests/tnv_grid.o $(OBJDIR)/tests/gpu_tid.o $(OBJDIR)/tests/gpu_mma.o $(OBJDIR)/tests/gpu_wmma.o $(OBJDIR)/tests/gpu_hcvt.o $(patsubst examples/%.c,$(OBJDIR)/examples/%.o,$(EXAMPLE_SRC))
 all: $(TARGET) $(ALT_RT) $(HOSTCHK)
@@ -166,10 +153,8 @@ test: $(TARGET) trunner
 	@sh tests/rules.sh
 	./trunner --all
 
-# bir.h claims a deterministic layout. This makes that a property rather
-# than an intention, and it only stays cheap if it runs from now on.
 # Bends one line at a time in a scratch copy and checks the suite notices.
-# Never touches the working tree. See tests/mutants.tbl.
+# See tests/mutants.tbl.
 mutate: $(TARGET) trunner
 	sh tests/mutate.sh
 
@@ -196,34 +181,28 @@ $(OBJDIR)/examples/%.o: examples/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TCFLAGS) -c $< -o $@
 
-# Target-side runtime (soft-float, etc). Built with host gcc here
-# so we can host-test the IEEE math; Booth will compile the
-# same .c files separately when generating kernel ELFs.
+# Target-side runtime (soft-float etc), built with host gcc so the IEEE maths
+# can be host-tested.
 $(OBJDIR)/runtime/device/%.o: runtime/device/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TCFLAGS) -c $< -o $@
 
 # ---- Install ----
-# Booth is consumed as a compiler rather than a library, so an install is the
-# binary, the message catalogues --lang reads, and a CMake package config so
-# downstream CMake projects can find_package(Booth) and run kath as a build
-# step. Version comes out of the header so there is one place to bump it.
+# An install is the binary, the message catalogues and a CMake package config.
+# Version comes out of the header.
 PREFIX  ?= /usr/local
 BINDIR   = $(DESTDIR)$(PREFIX)/bin
 SHAREDIR = $(DESTDIR)$(PREFIX)/share/booth
 CMAKEDIR = $(DESTDIR)$(PREFIX)/lib/cmake/Booth
 
-# Matching on the macro name rather than the whole "#define" line: make 3.81,
-# which is what macOS ships, takes a # inside $(shell) as the start of a
-# comment and swallows the rest of the call. Quoting does not save it, and
-# neither does awk over sed, so the # simply has to go.
+# Match on the macro name: make 3.81 (macOS) treats a # inside $(shell) as a
+# comment.
 VER_MAJOR := $(shell awk '$$2 == "BC_VERSION_MAJOR" {print $$3}' src/barracuda.h)
 VER_MINOR := $(shell awk '$$2 == "BC_VERSION_MINOR" {print $$3}' src/barracuda.h)
 VER_PATCH := $(shell awk '$$2 == "BC_VERSION_PATCH" {print $$3}' src/barracuda.h)
 VERSION   := $(VER_MAJOR).$(VER_MINOR).$(VER_PATCH)
 
-# MinGW gcc appends .exe when -o names no suffix, so the built file is not
-# always $(TARGET); clean has always known this, install needs to as well.
+# MinGW gcc appends .exe when -o names no suffix.
 EXE :=
 ifneq (,$(findstring MINGW,$(UNAME_S)))
   EXE := .exe
@@ -245,23 +224,17 @@ uninstall:
 	rm -rf $(SHAREDIR) $(CMAKEDIR)
 
 # ---- Coverage ----
-# Instrumented objects live in their own tree. Sharing one with the normal build
-# means a later `make test` relinks against gcov objects and dies on missing
-# __gcov symbols, which reads like a broken toolchain rather than a stale tree.
+# Instrumented objects get their own tree, or a later `make test` links gcov
+# objects and dies on __gcov symbols.
 COVDIR  := build/cov-$(UNAME_S)
 
-# kath is instrumented too, not just trunner: trv_elf, ttdf and ttriton shell out
-# to ./kath, so a lot of the backend is only reached through the real binary.
-# -U_FORTIFY_SOURCE because glibc #warnings at -O0 when it's set, and -Werror
-# turns that into a build failure.
-# -w because -O0 drops the value-range info that lets -Wformat-truncation prove
-# its bounds at -O2, so the strict set fires on code that is fine. The normal
-# build is the warnings gate; this one only counts lines.
+# kath is instrumented too, since several tests shell out to it.
+# -U_FORTIFY_SOURCE: glibc #warnings at -O0 with it set. -w: the strict set
+# misfires at -O0, and the normal build is the warnings gate.
 COV_CF   = --coverage -O0 -U_FORTIFY_SOURCE -w
 
-# Both binaries land in the repo root whichever tree built them, so clear them
-# first to force an instrumented link, and again at the end so the next plain
-# `make` doesn't quietly keep running the instrumented one.
+# Clear both binaries first to force an instrumented link, and again after so
+# the next plain `make` doesn't keep the instrumented ones.
 coverage:
 	rm -f $(TARGET) $(TARGET).exe trunner trunner.exe
 	find $(COVDIR) -name '*.gcda' -delete 2>/dev/null || true
@@ -284,8 +257,7 @@ clean:
 	rm -f *_host.cpp *_reader.cpp *_writer.cpp *_compute.cpp
 	rm -rf tests/ocean/out
 
-# Header deps from -MMD. Without these a header edit leaves stale objects
-# linked in and the build silently disagrees with the source.
+# Header deps from -MMD, so a header edit rebuilds what includes it.
 -include $(OBJECTS:.o=.d) $(TOBJS:.o=.d) $(HOSTRT:.o=.d)
 
 .PHONY: all clean test rules repro mutate mutate-discover install uninstall coverage hostchk

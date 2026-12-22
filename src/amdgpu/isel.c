@@ -1268,7 +1268,7 @@ static void isel_conversion(uint32_t idx, const bir_inst_t *I, int div)
         };
         for (int mi = 0; mi < (int)(sizeof m1 / sizeof m1[0]); mi++) {
             if (m1[mi].bo == I->op) {
-                emit1(m1[mi].ao, mop_vreg_v((uint16_t)vr), ensure_vgpr(src));
+                emit1((uint16_t)m1[mi].ao, mop_vreg_v((uint16_t)vr), ensure_vgpr(src));
                 break;
             }
         }
@@ -2381,7 +2381,7 @@ static void isel_mfrg(const bir_inst_t *I)
     }
     uint16_t mop = mfma_op_tab[I->subop];
     const amd_mfma_t *sh = amd_mfsh(mop);
-    if (!sh || amd_mfop(sh, S.amd->target) == MFMA_NONE) {
+    if (!sh || amd_mfop(sh, (int)S.amd->target) == MFMA_NONE) {
         isel_refuse("this MFMA shape on this CDNA target"); return;
     }
     S.mf->uses_mfma = 1;

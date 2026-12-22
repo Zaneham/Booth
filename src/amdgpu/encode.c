@@ -307,7 +307,7 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
         dw0 = (0x35u << 26) | ((uint32_t)(hw_op & 0x3FF) << 16) |
               (uint32_t)vdst;
     }
-    dw1 = ((src2 & 0x1FF) << 18) | ((src1 & 0x1FF) << 9) | (src0 & 0x1FF);
+    dw1 = ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) | (src0 & 0x1FF);
     emit_dword(A, dw0);
     emit_dword(A, dw1);
 }
@@ -485,7 +485,7 @@ static void encode_vop3p_mai(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
 {
     const amd_mfma_t *sh = amd_mfsh(mi->op);
     if (sh) {
-        uint8_t t = amd_mfop(sh, A->target);
+        uint8_t t = amd_mfop(sh, (int)A->target);
         if (t == MFMA_NONE) { A->enc_err = 1; return; }
         hw_op = t;
     }
@@ -510,7 +510,7 @@ static void encode_vop3p_mai(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
        SRC0_ACC=0, SRC1_ACC=0 — unified register file, no AGPR faff */
     uint32_t dw0 = (0x1A7u << 23) | ((uint32_t)(hw_op & 0x7F) << 16) |
                    (uint32_t)vdst;
-    uint32_t dw1 = ((src2 & 0x1FF) << 18) | ((src1 & 0x1FF) << 9) |
+    uint32_t dw1 = ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) |
                    (src0 & 0x1FF);
     emit_dword(A, dw0);
     emit_dword(A, dw1);

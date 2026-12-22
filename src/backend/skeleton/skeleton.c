@@ -4,6 +4,8 @@
  * backends.c, fill in ops. Godspeed. Compiled only under
  * -DBOOTH_INCLUDE_SKELETON so release builds don't ship it. */
 
+typedef int skel_nil;
+
 #ifdef BOOTH_INCLUDE_SKELETON
 
 #include "backend.h"
