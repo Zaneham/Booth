@@ -8,7 +8,7 @@ CLANG   := $(shell $(CC) --version 2>/dev/null | grep -i clang)
 ifeq ($(CLANG),)
   CC_WARN = -Werror -Wstack-usage=4096 -Wno-error=stack-usage= -Wredundant-decls
 else
-  CC_WARN = -Werror -Wno-format-nonliteral
+  CC_WARN = -Werror -Wno-format-nonliteral -Wno-unused-command-line-argument
 endif
 
 # Empty for a normal build. `make coverage` sets it, last so its -O0 wins.
