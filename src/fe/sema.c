@@ -762,7 +762,7 @@ static int64_t parse_int_value(const char *s, int len)
     while (n > 0 && (buf[n-1]=='u'||buf[n-1]=='U'||
                      buf[n-1]=='l'||buf[n-1]=='L'))
         buf[--n] = '\0';
-    return strtoll(buf, NULL, 0);
+    return (int64_t)strtoull(buf, NULL, 0);
 }
 
 static int parse_float_is_f32(const char *s, int len)
