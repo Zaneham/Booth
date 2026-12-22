@@ -6701,3 +6701,16 @@ static void rpi332(void)
     PASS();
 }
 TH_REG("rpi", 332, "a device call with too many args refuses", rpi332)
+
+/* #237: a bra whose target is the instruction after it did nothing */
+static void rpi333(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(const int *a, int *o, int n){\n"
+        "  int i = threadIdx.x; if (i < n) o[i] = a[i] + 1; }\n", "rpi333");
+
+    CHNE(p, NULL);
+    CHEQ(strstr(p, "0000000000007947 "), NULL);
+    PASS();
+}
+TH_REG("rpi", 333, "#237 no bra to the next instruction", rpi333)
