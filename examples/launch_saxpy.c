@@ -25,7 +25,7 @@ int main(int argc, char *argv[])
     printf("Booth SAXPY launcher\n");
     printf("  .hsaco:  %s\n", hsaco);
     printf("  N:       %d\n", N);
-    printf("  a:       %.1f\n", A_VAL);
+    printf("  a:       %.1f\n", (double)A_VAL);
 
     bc_device_t dev;
     int rc = bc_device_init(&dev);
@@ -101,7 +101,7 @@ int main(int argc, char *argv[])
         if (diff > EPSILON) {
             if (errors < 5) {
                 printf("  MISMATCH [%d]: got %.4f, expected %.4f\n",
-                       i, h_y[i], h_expected[i]);
+                       i, (double)h_y[i], (double)h_expected[i]);
             }
             errors++;
         }

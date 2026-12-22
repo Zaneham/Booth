@@ -458,8 +458,8 @@ static uint32_t encode_inst(const tt_minst_t *I)
         int src_b = get_reg(&I->operands[2]);
         int src_c = get_reg(&I->operands[3]);
         int mod1  = (I->num_uses > 3) ? (int)get_imm(&I->operands[4]) : 0;
-        return op | ((src_a & 0xF) << 16) | ((src_b & 0xF) << 12)
-                  | ((src_c & 0xF) << 8) | ((dst & 0xF) << 4)
+        return op | ((uint32_t)(src_a & 0xF) << 16) | ((uint32_t)(src_b & 0xF) << 12)
+                  | ((uint32_t)(src_c & 0xF) << 8) | ((uint32_t)(dst & 0xF) << 4)
                   | (mod1 & 0xF);
     }
     case TT_FMT_B: {
@@ -467,27 +467,27 @@ static uint32_t encode_inst(const tt_minst_t *I)
         int src  = (I->num_uses > 0) ? get_reg(&I->operands[1]) : 0;
         int imm  = (I->num_uses > 1) ? (int)get_imm(&I->operands[2]) : 0;
         int mod1 = (I->num_uses > 2) ? (int)get_imm(&I->operands[3]) : 0;
-        return op | ((imm & 0xFFF) << 12) | ((src & 0xF) << 8)
-                  | ((dst & 0xF) << 4) | (mod1 & 0xF);
+        return op | ((uint32_t)(imm & 0xFFF) << 12) | ((uint32_t)(src & 0xF) << 8)
+                  | ((uint32_t)(dst & 0xF) << 4) | (mod1 & 0xF);
     }
     case TT_FMT_C: {
         int imm  = (I->num_uses > 0) ? (int)get_imm(&I->operands[0]) : 0;
         int mod1 = (I->num_uses > 1) ? (int)get_imm(&I->operands[1]) : 0;
-        return op | ((imm & 0xFFF) << 12) | (mod1 & 0xF);
+        return op | ((uint32_t)(imm & 0xFFF) << 12) | (mod1 & 0xF);
     }
     case TT_FMT_D: {
         int lreg = get_reg(&I->operands[0]);
         int mod0 = (int)get_imm(&I->operands[1]);
         int addr = (int)get_imm(&I->operands[2]);
         int dest = get_dst_row(&I->operands[3]);
-        return op | ((lreg & 0xF) << 20) | ((mod0 & 0xF) << 16)
-                  | ((addr & 0x3) << 14) | (dest & 0x3FFF);
+        return op | ((uint32_t)(lreg & 0xF) << 20) | ((uint32_t)(mod0 & 0xF) << 16)
+                  | ((uint32_t)(addr & 0x3) << 14) | (dest & 0x3FFF);
     }
     case TT_FMT_E: {
         int lreg = get_reg(&I->operands[0]);
         int mod0 = (int)get_imm(&I->operands[1]);
         int imm  = (int)get_imm(&I->operands[2]);
-        return op | ((lreg & 0xF) << 20) | ((mod0 & 0xF) << 16)
+        return op | ((uint32_t)(lreg & 0xF) << 20) | ((uint32_t)(mod0 & 0xF) << 16)
                   | (imm & 0xFFFF);
     }
     case TT_FMT_SYNC: {
@@ -498,14 +498,14 @@ static uint32_t encode_inst(const tt_minst_t *I)
         int c = (int)get_imm(&I->operands[2]);
         switch (enc->hw_opcode) {
         case 0xA2:  /* stallwait: wait_res[0:14], stall_res[15:23] */
-            return op | ((b & 0x1FF) << 15) | (a & 0x7FFF);
+            return op | ((uint32_t)(b & 0x1FF) << 15) | (a & 0x7FFF);
         case 0xA3:  /* seminit: sem_sel[2:15], init[16:19], max[20:23] */
-            return op | ((c & 0xF) << 20) | ((b & 0xF) << 16)
-                      | ((a & 0x3FFF) << 2);
+            return op | ((uint32_t)(c & 0xF) << 20) | ((uint32_t)(b & 0xF) << 16)
+                      | ((uint32_t)(a & 0x3FFF) << 2);
         case 0xA4:  /* sempost: sem_sel[2:23] */
-            return op | ((a & 0x3FFFFF) << 2);
+            return op | ((uint32_t)(a & 0x3FFFFF) << 2);
         case 0xA6:  /* semwait: cond[0:1], sem_sel[2:14], stall_res[15:23] */
-            return op | ((c & 0x1FF) << 15) | ((a & 0x1FFF) << 2)
+            return op | ((uint32_t)(c & 0x1FF) << 15) | ((uint32_t)(a & 0x1FFF) << 2)
                       | (b & 0x3);
         default:
             return op;
