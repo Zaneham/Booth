@@ -14,9 +14,21 @@ Booth — Changelog
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
+- #237: the NVIDIA SASS backend no longer emits a `bra` whose target is the
+  instruction after it
+  (mozzarellabio, 2026-12-21)
+
 - #246: on x86-64, constants wider than 32 bits and `__umulhi` on 32-bit
   values come out right
   (Zane Hambly, 2026-12-22)
+
+- #249: on x86-64, 32-bit add, subtract and multiply wrap
+  (Zane Hambly, 2026-12-22)
+
+- #252: 64-bit integers on AMD are split into pairs of 32-bit ones
+  instead of being computed in 32 bits; divide, remainder and 64-bit
+  parameters are refused for now
+  (Zane Hambly, 2026-12-23)
 
 ### Frontend
 
@@ -84,6 +96,13 @@ Booth — Changelog
   its accumulator from `tl.full((M, N), value, dtype=...)` builds instead of
   stopping at E095
   (GengYunTien, 2026-12-05)
+
+### CI and tests
+
+- #253: a `dif` test family that builds each kernel several ways and
+  checks they agree, and a DCE fix it found for `&&` in loop conditions
+  with mem2reg off
+  (Zane Hambly, 2026-12-23)
 
 ## Booth 0.6.1
 

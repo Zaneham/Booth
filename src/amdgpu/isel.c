@@ -1,6 +1,8 @@
 #include "amdgpu.h"
 #include "backend.h"
 #include "barracuda.h"
+#include "bir_wide.h"
+#include <stdio.h>
 #include <string.h>
 
 /*
@@ -2544,12 +2546,36 @@ static void scan_kernel_needs(const bir_func_t *F)
 
 /* ---- Main Instruction Selection Loop ---- */
 
+static int amd_w64(const bir_func_t *F)
+{
+    char what[64];
+    uint32_t glue = 0;
+
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &S.bir->blocks[F->first_block + b];
+        for (uint32_t k = 0; k < B->num_insts; k++) {
+            uint32_t i = B->first_inst + k;
+            int op = S.bir->insts[i].op;
+            if (!bir_wtch(S.bir, i)) continue;
+            if (op == BIR_ZEXT || op == BIR_TRUNC || op == BIR_SHL
+                || op == BIR_LSHR || op == BIR_OR) { glue++; continue; }
+            if (op == BIR_PARAM) snprintf(what, sizeof what, "a 64-bit integer parameter");
+            else snprintf(what, sizeof what, "%s on a 64-bit integer", bir_op_name(op));
+            isel_refuse(what);
+            return 1;
+        }
+    }
+    if (glue > 0) isel_refuse("a 64-bit integer");
+    return glue > 0;
+}
+
 static void isel_function(uint32_t fi)
 {
     const bir_module_t *M = S.bir;
     amd_module_t *A = S.amd;
     const bir_func_t *F = &M->funcs[fi];
 
+    (void)amd_w64(F);
     S.func_idx = fi;
     S.func_first_inst = (F->num_blocks > 0) ? M->blocks[F->first_block].first_inst : 0;
     S.func_first_block = F->first_block;
