@@ -387,18 +387,28 @@ static int l_bop_float(int bop)
 }
 
 /* Value-level binop: dispatch ptr+int -> GEP, float -> FADD..., int ->
- * ADD... Shared by the scalar path (l_binop) and the per-element tile
- * path so both encode arithmetic identically. */
+ * ADD... Shared by the scalar path (l_binop), the per-element tile path
+ * and `x op= y`, so they all encode arithmetic identically. */
 static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
 {
     if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
     uint32_t lt = l_val_type(L, lhs), rt = l_val_type(L, rhs);
     int lk = l_type_kind(L, lt), rk = l_type_kind(L, rt);
 
-    if (bop == TN_BOP_ADD && (lk == BIR_TYPE_PTR || rk == BIR_TYPE_PTR)) {
+    if (lk == BIR_TYPE_PTR || rk == BIR_TYPE_PTR) {
         uint32_t base = (lk == BIR_TYPE_PTR) ? lhs : rhs;
         uint32_t idx  = (lk == BIR_TYPE_PTR) ? rhs : lhs;
         uint32_t bt   = (lk == BIR_TYPE_PTR) ? lt  : rt;
+        if (l_type_kind(L, l_val_type(L, idx)) != BIR_TYPE_INT)
+            return BIR_VAL_NONE;
+        if (bop == TN_BOP_SUB && lk == BIR_TYPE_PTR) {
+            /* ptr - n is ptr + (-n), so n is scaled like any other offset */
+            uint32_t neg = l_emit(L, BIR_SUB, L->t_i32, 0);
+            l_op(L, neg, l_const_i32(L, 0)); l_op(L, neg, idx);
+            idx = neg;
+        } else if (bop != TN_BOP_ADD) {
+            return BIR_VAL_NONE;
+        }
         uint32_t inst = l_emit(L, BIR_GEP, bt, 0);
         l_op(L, inst, base); l_op(L, inst, idx);
         return inst;
@@ -421,6 +431,15 @@ static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
     return inst;
 }
 
+static void l_bop_err(tn_lower_t *L, uint32_t node, uint32_t a, uint32_t b)
+{
+    int ptr = l_type_kind(L, l_val_type(L, a)) == BIR_TYPE_PTR ||
+              l_type_kind(L, l_val_type(L, b)) == BIR_TYPE_PTR;
+    l_err(L, 132, l_tok(L, node),
+          ptr ? "a pointer only takes + or - with an int offset"
+              : "binop not yet lowered");
+}
+
 static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
@@ -428,7 +447,7 @@ static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
     uint32_t rhs = l_expr(L, l_kid(L, node_idx, 1));
     uint32_t r = l_emit_binop(L, (int)n->flags, lhs, rhs);
     if (r == BIR_VAL_NONE && lhs != BIR_VAL_NONE && rhs != BIR_VAL_NONE)
-        l_err(L, 132, l_tok(L, node_idx), "binop not yet lowered");
+        l_bop_err(L, node_idx, lhs, rhs);
     return r;
 }
 
@@ -1135,6 +1154,8 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             for (int c=0;c<rows;c++)
                 t->elem[c]=l_emit_binop(L, bop, l_tile_get(A,0,c), l_tile_get(B,0,c));
         }
+        for (int i=0;i<l_tile_elems(t);i++) if (t->elem[i]==BIR_VAL_NONE){
+            l_err(L,132,l_tok(L,node),"tile binop not yet lowered"); return -1; }
         *out=ti; return 0;
     }
     case TN_NK_CALL: {
@@ -1545,9 +1566,7 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         uint32_t rhs_val = l_expr(L, rhs_idx);
         if (old_val == BIR_VAL_NONE || rhs_val == BIR_VAL_NONE) break;
 
-        /* Map TN_AUG_* onto TN_BOP_* to reuse l_bop_int / l_bop_float.
-         * The codes line up for the common arithmetic ops because the
-         * enums share the same order. */
+        /* Map TN_AUG_* onto TN_BOP_* to reuse l_emit_binop. */
         int bop = -1;
         switch (n->flags) {
         case TN_AUG_ADD:  bop = TN_BOP_ADD;  break;
@@ -1568,21 +1587,11 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         }
         if (bop < 0) break;
 
-        int lkind = l_type_kind(L, l_val_type(L, old_val));
-        int rkind = l_type_kind(L, l_val_type(L, rhs_val));
-        int op;
-        uint32_t result_type;
-        if (lkind == BIR_TYPE_FLOAT || rkind == BIR_TYPE_FLOAT) {
-            op = l_bop_float(bop);
-            result_type = L->t_f32;
-        } else {
-            op = l_bop_int(bop);
-            result_type = L->t_i32;
+        uint32_t inst = l_emit_binop(L, bop, old_val, rhs_val);
+        if (inst == BIR_VAL_NONE) {
+            l_bop_err(L, node_idx, old_val, rhs_val);
+            break;
         }
-        if (op < 0) break;
-        uint32_t inst = l_emit(L, op, result_type, 0);
-        l_op(L, inst, old_val);
-        l_op(L, inst, rhs_val);
 
         int kind = L->sema->node_sym_kind[target_idx];
         if (kind == TN_SYM_LOCAL || kind == TN_SYM_LOOPVAR)

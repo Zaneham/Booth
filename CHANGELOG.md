@@ -14,9 +14,21 @@ Booth — Changelog
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
+- #237: the NVIDIA SASS backend no longer emits a `bra` whose target is the
+  instruction after it
+  (mozzarellabio, 2026-12-21)
+
 - #246: on x86-64, constants wider than 32 bits and `__umulhi` on 32-bit
   values come out right
   (Zane Hambly, 2026-12-22)
+
+- #249: on x86-64, 32-bit add, subtract and multiply wrap
+  (Zane Hambly, 2026-12-22)
+
+- #252: 64-bit integers on AMD are split into pairs of 32-bit ones
+  instead of being computed in 32 bits; divide, remainder and 64-bit
+  parameters are refused for now
+  (Zane Hambly, 2026-12-23)
 
 ### Frontend
 
@@ -36,6 +48,14 @@ Booth — Changelog
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
+
+- #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
+  type. It used to subtract from the address as an integer, so
+  `tl.load(x_ptr + offs - 1)` read one byte back, as an `i32`. `p -= n` and
+  `p += n` had the same problem. `x *= n` on a float converts an int `n`, as
+  `x * n` does since #190, and pointer arithmetic Triton has no meaning for,
+  such as `ptr * 2` or `ptr - ptr`, is refused with E132
+  (kaanuunl, 2026-12-21)
 
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
@@ -82,6 +102,13 @@ Booth — Changelog
   its accumulator from `tl.full((M, N), value, dtype=...)` builds instead of
   stopping at E095
   (GengYunTien, 2026-12-05)
+
+### CI and tests
+
+- #253: a `dif` test family that builds each kernel several ways and
+  checks they agree, and a DCE fix it found for `&&` in loop conditions
+  with mem2reg off
+  (Zane Hambly, 2026-12-23)
 
 ## Booth 0.6.1
 

@@ -9,6 +9,7 @@
 #include "bir_mem2reg.h"
 #include "bir_cfold.h"
 #include "bir_dce.h"
+#include "bir_wide.h"
 #include "amdgpu.h"
 #include "sched.h"
 #include "verify.h"
@@ -141,6 +142,13 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     (void)bir_asfix(bir);
     if (!cfg->no_cfold)   bir_cfold(bir);
     if (!cfg->no_dce)     bir_dce(bir);
+    if (cfg->wide >= 0 ? cfg->wide
+        : (be_active() != NULL && (be_active()->feats & BE_F_WIDE) != 0)) {
+        rc = bir_wide(bir);
+        if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
+        if (!cfg->no_cfold) bir_cfold(bir);
+        if (!cfg->no_dce)   bir_dce(bir);
+    }
 
     /* Inlining and mem2reg both grow the arenas, so ask again. */
     rc = bir_pchk(bir, "optimisation");
@@ -404,12 +412,12 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 6
+#define NPASS 7
 
 static const char *const PASSN[NPASS] = {
-    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc"
+    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -538,9 +546,10 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_sroa = 0;
     int no_sched = 0;
     int no_ra = 0;
+    int wide = -1;
     int olvl = 2;
     int orc = 0;
-    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1 };
+    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1 };
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -657,6 +666,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             on[p] = (int8_t)(want[p] >= 0 ? want[p] : olvl >= PASSLV[p]);
         no_sroa = !on[0]; no_mem2reg = !on[1]; no_cfold = !on[2];
         no_dce = !on[3]; no_sched = !on[4]; no_ra = !on[5];
+        wide = want[6];
     }
 
     if (nfile == 0) {
@@ -729,6 +739,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
+        cfg.wide       = wide;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -820,6 +831,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
+                        cfg.wide       = wide;
                         cfg.mode_ir    = mode_ir;
                         cfg.mode_tdf   = mode_tdf;
                         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -894,6 +906,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
+        cfg.wide       = wide;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
