@@ -43,7 +43,10 @@ static void rexw(cpu_mod_t *X,int r,int rm){ uint8_t x=0x48; if(r>=8)x|=4; if(rm
 static void modrm(cpu_mod_t *X,int mod,int reg,int rm){ eb(X,(uint8_t)((mod<<6)|((reg&7)<<3)|(rm&7))); }
 static void ld_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x8B);modrm(X,2,r,X_RBP);ei32(X,o); }
 static void st_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x89);modrm(X,2,r,X_RBP);ei32(X,o); }
-static void mov_imm(cpu_mod_t *X,int r,int64_t v){ rexw(X,0,r);eb(X,0xC7);modrm(X,3,0,r);ei32(X,(int32_t)v); }
+static void mov_imm(cpu_mod_t *X,int r,int64_t v){
+    if (v==(int64_t)(int32_t)v){ rexw(X,0,r);eb(X,0xC7);modrm(X,3,0,r);ei32(X,(int32_t)v); return; }
+    rexw(X,0,r);eb(X,(uint8_t)(0xB8|(r&7)));ei32(X,(int32_t)v);ei32(X,(int32_t)(v>>32));
+}
 static int32_t slot(cpu_mod_t *X,uint32_t i){ return X->slots[i]; }
 
 /* ---- Moves between homes ---- */
@@ -670,7 +673,11 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
         case BIR_SUB: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);rexw(X,X_RCX,X_RAX);eb(X,0x29);modrm(X,3,X_RCX,X_RAX);st_val(X,X_RAX,ix);break;
         case BIR_MUL: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0x0F);eb(X,0xAF);modrm(X,3,X_RAX,X_RCX);st_val(X,X_RAX,ix);break;
         /* mul-hi: one-operand widening mul (48 F7 /4) puts high 64 in RDX */
-        case BIR_UMULHI: load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);eb(X,0x48);eb(X,0xF7);modrm(X,3,4,X_RCX);st_val(X,X_RDX,ix);break;
+        case BIR_UMULHI:
+            load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]);
+            if (int_w(X,I->type)==64){ eb(X,0x48);eb(X,0xF7);modrm(X,3,4,X_RCX); }
+            else { eb(X,0xF7);modrm(X,3,4,X_RCX); rexw(X,X_RDX,X_RDX);eb(X,0x63);modrm(X,3,X_RDX,X_RDX); }
+            st_val(X,X_RDX,ix);break;
 
         /* ---- Bit counting ---- */
         case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV: {
