@@ -799,6 +799,23 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     return 0;
 }
 
+/* The start of tl.arange(start, end), positional or start=. */
+static uint32_t l_arange_lo(tn_lower_t *L, uint32_t call)
+{
+    const tn_parse_t *P = L->parser;
+    uint32_t nk = l_nkids(&P->nodes[call]);
+    uint32_t lo = (nk >= 3) ? l_pos_arg(L, call, 0) : 0;
+    for (uint32_t i = 1; i < nk; i++) {
+        uint32_t kid = l_kid(L, call, i);
+        const tn_node_t *kn = &P->nodes[kid];
+        if (kn->kind != TN_NK_KEYWORD || l_nkids(kn) == 0) continue;
+        const tn_tok_t *t = l_tok(L, kid);
+        if (t && t->len == 5 && memcmp(P->lex->src + t->off, "start", 5) == 0)
+            lo = l_kid(L, kid, 0);
+    }
+    return lo ? l_expr(L, lo) : l_const_i32(L, 0);
+}
+
 /* Lower a Call where the callee is an Attr that sema resolved to a
  * tl.* intrinsic. Scalar math lands here; rank-2 tile calls take the
  * materialised tile path below. */
@@ -855,12 +872,14 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     }
 
     case TN_TLI_ARANGE: {
-        /* tl.arange(start, stop) produces the lane-relative tile of
-         * indices. The Triton-to-CUDA mapping is one thread per lane,
-         * so each thread sees its own lane id; lower as
-         * BIR_THREAD_ID(0). start/stop are ignored here and become
-         * tile-shape metadata later. */
-        return l_emit(L, BIR_THREAD_ID, L->t_i32, 0);
+        /* tl.arange(start, stop) produces the tile of indices. The
+         * Triton-to-CUDA mapping is one thread per lane, so each thread
+         * sees start plus its own lane id, BIR_THREAD_ID(0). */
+        uint32_t lo = l_arange_lo(L, call_idx);
+        if (lo == BIR_VAL_NONE) return BIR_VAL_NONE;
+        uint32_t tid = l_emit(L, BIR_THREAD_ID, L->t_i32, 0);
+        if (lo == l_const_i32(L, 0)) return tid;
+        return l_emit_binop(L, TN_BOP_ADD, lo, tid);
     }
 
     case TN_TLI_LOAD: {
@@ -1134,9 +1153,13 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
         int id=(int)L->sema->node_sym_aux[callee];
         uint32_t nk=l_nkids(n);
         if (id==TN_TLI_ARANGE){
+            uint32_t lo=l_arange_lo(L,node); if(lo==BIR_VAL_NONE) return -1;
             int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
             t->rank=1; t->d0=rows; t->d1=1;
-            for (int i=0;i<rows;i++) t->elem[i]=l_const_i32(L,i);
+            for (int i=0;i<rows;i++){
+                t->elem[i]=l_const_i32(L,i);
+                if (lo!=l_const_i32(L,0)) t->elem[i]=l_emit_binop(L,TN_BOP_ADD,lo,t->elem[i]);
+            }
             *out=ti; return 0;
         }
         if (id==TN_TLI_ZEROS || id==TN_TLI_ZEROS_LIKE || id==TN_TLI_FULL){
@@ -1356,6 +1379,11 @@ static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl, uint32_t v)
 static void l_assign(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t value_node = l_kid(L, node_idx, 1);
+    uint32_t tgt = l_kid(L, node_idx, 0);
+    if (tgt && L->parser->nodes[tgt].kind != TN_NK_NAME) {
+        l_err(L, 139, l_tok(L, tgt), "assignment target kind not yet lowered");
+        return;
+    }
     /* In a tile kernel, a rank>=1 RHS materialises into a tile bound to
      * this Assign node; Name references resolve through node_tile. */
     if (L->tile_mode && L->sema->node_shape[value_node].rank >= 1){
@@ -1364,9 +1392,7 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
         return;
     }
     uint32_t v = l_expr(L, value_node);
-    uint32_t tgt = l_kid(L, node_idx, 0);
-    if (v != BIR_VAL_NONE && tgt &&
-        L->parser->nodes[tgt].kind == TN_NK_NAME) {
+    if (v != BIR_VAL_NONE && tgt) {
         int k = L->sema->node_sym_kind[tgt];
         if (k == TN_SYM_LOCAL || k == TN_SYM_LOOPVAR) {
             l_rebnd(L, tgt, L->sema->node_sym_aux[tgt], v);
@@ -1392,6 +1418,26 @@ static void l_block(tn_lower_t *L, uint32_t node_idx)
     for (uint32_t i = 0; i < nk; i++) {
         l_stmt(L, l_kid(L, node_idx, i));
     }
+}
+
+/* Is v a constant <= 0? -1 reaches here as 0 - 1, not as a literal. */
+static int l_npos(const tn_lower_t *L, uint32_t v)
+{
+    const bir_module_t *M = L->bir;
+    uint32_t ops[2] = { v, BIR_VAL_NONE };
+    int64_t k[2] = { 0, 0 };
+    if (!BIR_VAL_IS_CONST(v)) {
+        const bir_inst_t *I = &M->insts[BIR_VAL_INDEX(v)];
+        if (I->op != BIR_SUB || I->num_operands != 2) return 0;
+        ops[0] = I->operands[0]; ops[1] = I->operands[1];
+    }
+    for (int i = 0; i < 2 && ops[i] != BIR_VAL_NONE; i++) {
+        if (!BIR_VAL_IS_CONST(ops[i])) return 0;
+        const bir_const_t *C = &M->consts[BIR_VAL_INDEX(ops[i])];
+        if (C->kind != BIR_CONST_INT) return 0;
+        k[i] = C->d.ival;
+    }
+    return k[0] - k[1] <= 0;
 }
 
 /* Lower `for k in range(start, stop, step)` as a counted loop.
@@ -1421,6 +1467,10 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     if (be != NULL && strcmp(be->name, "tensix") == 0) {
         l_err(L, 541, l_tok(L, node_idx),
               "the Tensix SFPU path cannot express a for loop");
+        return;
+    }
+    if (l_npos(L, step)) {
+        l_err(L, 99, l_tok(L, iter), "range() with a zero or negative step not yet lowered");
         return;
     }
 
@@ -1486,9 +1536,12 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         break;
     }
     case TN_NK_PASS:
+        break;
     case TN_NK_BREAK:
     case TN_NK_CONTINUE:
-        /* No-ops at the BIR level until SSA-flavoured loops exist. */
+        l_err(L, 138, l_tok(L, node_idx),
+              n->kind == TN_NK_BREAK ? "break not yet lowered"
+                                     : "continue not yet lowered");
         break;
     case TN_NK_BLOCK:    l_block(L, node_idx);    break;
     case TN_NK_AUG_ASSIGN: {

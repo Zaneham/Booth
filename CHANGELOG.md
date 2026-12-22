@@ -31,6 +31,12 @@ Booth — Changelog
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
 
+- #192: In Triton, `break`, `continue`, assigning to anything but a plain
+  name (`r[0] = 5.0`), and a `range()` whose constant step is zero or
+  negative are refused. They used to compile and do nothing, or loop forever
+  for a step of 0. `tl.arange(1, 5)` starts at 1 instead of 0
+  (kaanuunl, 2026-12-21)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits

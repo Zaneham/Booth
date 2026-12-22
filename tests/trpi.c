@@ -6701,3 +6701,40 @@ static void rpi332(void)
     PASS();
 }
 TH_REG("rpi", 332, "a device call with too many args refuses", rpi332)
+
+/* break, continue, r[0] = 5.0 and a loop that counts down all compiled and
+ * did nothing, and a step of 0 never stopped. */
+static void rpi337(void)
+{
+    static const char *const want[] = {
+        "break not yet lowered", "continue not yet lowered",
+        "assignment target kind not yet lowered"
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_ignored.py",
+                    obuf, (int)sizeof obuf);
+    int n = 0;
+
+    CHNE(rc, 0);
+    for (int i = 0; i < 3; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    for (const char *p = obuf; (p = strstr(p, "zero or negative step")) != NULL; p++) n++;
+    CHEQ(n, 2);
+    PASS();
+}
+TH_REG("rpi", 337, "#192 Triton refuses what it used to ignore", rpi337)
+
+/* tl.arange(1, 5) started at 0. In the tile path i is 1, 2, so the grid
+ * holds 11, 12, 21, 22. */
+static void rpi338(void)
+{
+    static const char *const want[] = {
+        "add i32 1, %", "add i32 2, %", "store i32 11, ", "store i32 12, ",
+        "store i32 21, ", "store i32 22, "
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_arange_start.py",
+                    obuf, (int)sizeof obuf);
+
+    CHEQ(rc, 0);
+    for (int i = 0; i < 6; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    PASS();
+}
+TH_REG("rpi", 338, "#192 Triton arange counts from its start", rpi338)
