@@ -1208,6 +1208,9 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
         tn_shape_t a = s_infer_expr(S, s_kid(S, node_idx, 0));
         tn_shape_t b = s_infer_expr(S, s_kid(S, node_idx, 1));
         result = s_broadcast(a, b);
+        if (n->flags == TN_BOP_DIV &&   /* int / int is a float */
+            s_dtype_rank(result.dtype) < s_dtype_rank(TN_TLI_FLOAT16))
+            result.dtype = TN_TLI_FLOAT32;
         break;
     }
 

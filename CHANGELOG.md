@@ -20,6 +20,14 @@ Booth — Changelog
 
 ### Frontend
 
+- #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
+  and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
+  convert an int operand first. Since `/` always gives a float now, using one
+  as a pointer offset, a `range()` bound or a `tl.cdiv` argument is refused;
+  use `//` there. The NVIDIA backend still has no unordered compare, so
+  `x != x` stays false for a NaN on that target
+  (Claniel, 2026-12-22)
+
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
   as an `if`/`else` whose iterable must be `range()`. It still does not lower;

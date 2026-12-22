@@ -330,6 +330,11 @@ static int l_type_kind(const tn_lower_t *L, uint32_t type_idx)
     return L->bir->types[type_idx].kind;
 }
 
+static int l_is_int(const tn_lower_t *L, uint32_t v)
+{
+    return l_type_kind(L, l_val_type(L, v)) == BIR_TYPE_INT;
+}
+
 static uint32_t l_tjoin(tn_lower_t *L, uint32_t a, uint32_t b)
 {
     if (a == b) return a;
@@ -361,7 +366,6 @@ static int l_bop_int(int bop)
     case TN_BOP_ADD:    return BIR_ADD;
     case TN_BOP_SUB:    return BIR_SUB;
     case TN_BOP_MUL:    return BIR_MUL;
-    case TN_BOP_DIV:    return BIR_SDIV;
     case TN_BOP_FDIV:   return BIR_SDIV;
     case TN_BOP_MOD:    return BIR_SREM;
     case TN_BOP_AND:    return BIR_AND;
@@ -387,8 +391,8 @@ static int l_bop_float(int bop)
 }
 
 /* Value-level binop: dispatch ptr+int -> GEP, float -> FADD..., int ->
- * ADD... Shared by the scalar path (l_binop) and the per-element tile
- * path so both encode arithmetic identically. */
+ * ADD... Shared by x op y, x op= y and the per-element tile path. As in
+ * Python, `/` is a float divide whatever goes in and `//` rounds down. */
 static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
 {
     if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
@@ -399,11 +403,12 @@ static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
         uint32_t base = (lk == BIR_TYPE_PTR) ? lhs : rhs;
         uint32_t idx  = (lk == BIR_TYPE_PTR) ? rhs : lhs;
         uint32_t bt   = (lk == BIR_TYPE_PTR) ? lt  : rt;
+        if (!l_is_int(L, idx)) return BIR_VAL_NONE;
         uint32_t inst = l_emit(L, BIR_GEP, bt, 0);
         l_op(L, inst, base); l_op(L, inst, idx);
         return inst;
     }
-    if (lk == BIR_TYPE_FLOAT || rk == BIR_TYPE_FLOAT) {
+    if (lk == BIR_TYPE_FLOAT || rk == BIR_TYPE_FLOAT || bop == TN_BOP_DIV) {
         int op = l_bop_float(bop);
         if (op < 0) return BIR_VAL_NONE;
         /* x * n with an int n: convert it, or the float op reads its bits */
@@ -412,7 +417,10 @@ static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
         if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
         uint32_t inst = l_emit(L, op, L->t_f32, 0);
         l_op(L, inst, lhs); l_op(L, inst, rhs);
-        return inst;
+        if (bop != TN_BOP_FDIV) return inst;
+        uint32_t fl = l_emit(L, BIR_FLOOR, L->t_f32, 0);
+        l_op(L, fl, inst);
+        return fl;
     }
     int op = l_bop_int(bop);
     if (op < 0) return BIR_VAL_NONE;
@@ -455,7 +463,7 @@ static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
         case TN_CMP_GT: pred = BIR_FCMP_OGT; break;
         case TN_CMP_GE: pred = BIR_FCMP_OGE; break;
         case TN_CMP_EQ: pred = BIR_FCMP_OEQ; break;
-        case TN_CMP_NE: pred = BIR_FCMP_ONE; break;
+        case TN_CMP_NE: pred = BIR_FCMP_UNE; break;
         default:
             l_err(L, 135, l_tok(L, node_idx),
                   "comparison predicate not yet lowered for floats");
@@ -928,6 +936,10 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
         uint32_t a = l_expr(L, l_kid(L, call_idx, 1));
         uint32_t b = l_expr(L, l_kid(L, call_idx, 2));
         if (a == BIR_VAL_NONE || b == BIR_VAL_NONE) return BIR_VAL_NONE;
+        if (!l_is_int(L, a) || !l_is_int(L, b)) {
+            l_err(L, 134, l_tok(L, call_idx), "tl.cdiv arguments must be ints");
+            return BIR_VAL_NONE;
+        }
         uint32_t one = BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, 1));
         uint32_t bm1 = l_emit(L, BIR_SUB, L->t_i32, 0);
         l_op(L, bm1, b); l_op(L, bm1, one);
@@ -1125,6 +1137,8 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             for (int c=0;c<rows;c++)
                 t->elem[c]=l_emit_binop(L, bop, l_tile_get(A,0,c), l_tile_get(B,0,c));
         }
+        for (int i=0;i<l_tile_elems(t);i++) if (t->elem[i]==BIR_VAL_NONE){
+            l_err(L,132,l_tok(L,node),"tile binop not yet lowered"); return -1; }
         *out=ti; return 0;
     }
     case TN_NK_CALL: {
@@ -1417,6 +1431,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     else if (nargs == 2){ start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_const_i32(L,1); }
     else { start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_expr(L,l_kid(L,iter,3)); }
     if (start==BIR_VAL_NONE||stop==BIR_VAL_NONE||step==BIR_VAL_NONE) return;
+    if (!l_is_int(L,start)||!l_is_int(L,stop)||!l_is_int(L,step)){ l_err(L,99,l_tok(L,iter),"range() arguments must be ints"); return; }
     const be_desc_t *be = be_active();
     if (be != NULL && strcmp(be->name, "tensix") == 0) {
         l_err(L, 541, l_tok(L, node_idx),
@@ -1535,7 +1550,7 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         uint32_t rhs_val = l_expr(L, rhs_idx);
         if (old_val == BIR_VAL_NONE || rhs_val == BIR_VAL_NONE) break;
 
-        /* Map TN_AUG_* onto TN_BOP_* to reuse l_bop_int / l_bop_float.
+        /* Map TN_AUG_* onto TN_BOP_* to reuse l_emit_binop.
          * The codes line up for the common arithmetic ops because the
          * enums share the same order. */
         int bop = -1;
@@ -1558,21 +1573,11 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         }
         if (bop < 0) break;
 
-        int lkind = l_type_kind(L, l_val_type(L, old_val));
-        int rkind = l_type_kind(L, l_val_type(L, rhs_val));
-        int op;
-        uint32_t result_type;
-        if (lkind == BIR_TYPE_FLOAT || rkind == BIR_TYPE_FLOAT) {
-            op = l_bop_float(bop);
-            result_type = L->t_f32;
-        } else {
-            op = l_bop_int(bop);
-            result_type = L->t_i32;
+        uint32_t inst = l_emit_binop(L, bop, old_val, rhs_val);
+        if (inst == BIR_VAL_NONE) {
+            l_err(L, 132, l_tok(L, node_idx), "binop not yet lowered");
+            break;
         }
-        if (op < 0) break;
-        uint32_t inst = l_emit(L, op, result_type, 0);
-        l_op(L, inst, old_val);
-        l_op(L, inst, rhs_val);
 
         int kind = L->sema->node_sym_kind[target_idx];
         if (kind == TN_SYM_LOCAL || kind == TN_SYM_LOOPVAR)
