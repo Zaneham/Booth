@@ -25,6 +25,11 @@ Booth — Changelog
 - #249: on x86-64, 32-bit add, subtract and multiply wrap
   (Zane Hambly, 2026-12-22)
 
+- #252: 64-bit integers on AMD are split into pairs of 32-bit ones
+  instead of being computed in 32 bits; divide, remainder and 64-bit
+  parameters are refused for now
+  (Zane Hambly, 2026-12-23)
+
 ### Frontend
 
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
