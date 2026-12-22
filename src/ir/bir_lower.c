@@ -10752,13 +10752,20 @@ static void lower_stmt(lower_t *L, uint32_t node)
         /* Two passes: first create blocks, then lower */
         /* Build case list */
         typedef struct { uint32_t ast; uint32_t block; int is_default; } case_t;
-        case_t cases[64];
+        case_t cases[BIR_MAX_SWITCH_CASES];
         int ncases = 0;
 
         uint32_t scan = c;
         int case_idx = 0;
-        while (scan && ncases < 64) {
+        while (scan) {
             if (ND(L, scan)->type == AST_CASE || ND(L, scan)->type == AST_DEFAULT) {
+                if (ncases >= BIR_MAX_SWITCH_CASES) {
+                    /* Never silently drop cases past the cap: flag the
+                       overflow so bir_pchk aborts lowering with an error
+                       instead of emitting a jump table that misses them. */
+                    bir_pfull(L->M, BIR_P_CASES);
+                    break;
+                }
                 char bname[32];
                 if (ND(L, scan)->type == AST_DEFAULT)
                     snprintf(bname, sizeof(bname), "switch.default");

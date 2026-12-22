@@ -209,3 +209,31 @@ static void bir06(void)
     PASS();
 }
 TH_REG("bir", 6, "BIR text reaches a backend", bir06)
+
+/* #256: a switch with more than 64 cases used to be silently truncated
+ * to the first 64, merging the remaining bodies into the previous case. */
+static void bir08(void)
+{
+    char cmd[512];
+
+    snprintf(cmd, sizeof cmd, "%s --ir tests/switch_many.cu", BC_BIN);
+    CHEQ(th_run(cmd, abuf, (int)sizeof abuf), 0);
+    CHNE(strstr(abuf, "[69: switch.case.69]"), NULL);
+    CHNE(strstr(abuf, "switch.case.69:"), NULL);
+    PASS();
+}
+TH_REG("bir", 8, "switch with 70 cases keeps every case", bir08)
+
+/* Past BIR_MAX_SWITCH_CASES the lowering must fail loudly (E120),
+ * never emit a jump table that misses cases. */
+static void bir09(void)
+{
+    char cmd[512];
+
+    snprintf(cmd, sizeof cmd, "%s --ir tests/switch_too_many.cu", BC_BIN);
+    CHNE(th_run(cmd, abuf, (int)sizeof abuf), 0);
+    CHNE(strstr(abuf, "E120"), NULL);
+    CHNE(strstr(abuf, "switch case pool exhausted"), NULL);
+    PASS();
+}
+TH_REG("bir", 9, "switch past the case cap fails with E120", bir09)

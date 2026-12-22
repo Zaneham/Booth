@@ -267,6 +267,7 @@ pool_tab[] = {
     { BIR_P_GLOBALS,  "global",         BIR_MAX_GLOBALS     },
     { BIR_P_EXTRAOPS, "extra operand",  BIR_MAX_EXTRA_OPS   },
     { BIR_P_PHIS,     "mem2reg phi",    0u                  },
+    { BIR_P_CASES,    "switch case",    BIR_MAX_SWITCH_CASES },
 };
 
 void bir_pfull(bir_module_t *M, uint32_t bit)

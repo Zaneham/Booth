@@ -337,8 +337,10 @@ typedef struct {
 #define BIR_P_EXTRAOPS  0x100u
 #define BIR_P_PHIS      0x200u
 #define BIR_P_ASMS      0x400u
+#define BIR_P_CASES     0x800u
 
 #define BIR_MAX_ASMS    256
+#define BIR_MAX_SWITCH_CASES 256
 #define BIR_ASM_MAXOP   24
 #define BIR_ASM_TMPLZ   1024
 
