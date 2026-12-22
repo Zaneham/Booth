@@ -33,6 +33,42 @@ static void iss207(void)
 }
 TH_REG("iss", 207, "x86 unsigned divide keeps its sign bit", iss207)
 
+/* x_ptr + offs - 1 was an integer subtract on the address: it moved one byte
+ * and the load came out as an i32. ptr - n is a gep by -n, and p -= n and
+ * p += n go the same way. e *= offs shares that path, so offs is converted. */
+static void iss209(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/tri_ptr_sub.py",
+                    obuf, TH_BUFSZ);
+    int geps = 0, negs = 0, lds = 0;
+
+    CHEQ(rc, 0);
+    for (const char *p = obuf; (p = strstr(p, " = gep ptr<global, f32>")) != NULL; p++) geps++;
+    for (const char *p = obuf; (p = strstr(p, " = sub i32 0, ")) != NULL; p++) negs++;
+    for (const char *p = obuf; (p = strstr(p, " = load f32, ")) != NULL; p++) lds++;
+    CHEQ(geps, 11);
+    CHEQ(negs, 4);
+    CHEQ(lds, 5);
+    CHECK(strstr(obuf, "add i32") == NULL);
+    CHECK(strstr(obuf, "sitofp i32") != NULL);
+    PASS();
+}
+TH_REG("iss", 209, "Triton ptr - n steps whole elements", iss209)
+
+/* Everything else on a pointer used to run on the address as an int. */
+static void iss241(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_ptr_bad.py",
+                    obuf, TH_BUFSZ);
+    int n = 0;
+
+    CHNE(rc, 0);
+    for (const char *p = obuf; (p = strstr(p, "a pointer only takes + or -")) != NULL; p++) n++;
+    CHEQ(n, 5);
+    CHECK(strstr(obuf, "tile binop not yet lowered") != NULL);
+    PASS();
+}
+TH_REG("iss", 241, "Triton refuses other pointer arithmetic", iss241)
 static void iss215(void)
 {
     static const int32_t want[8] = { 0, 4, 6, 2, 3, 1, 1, 1 };
