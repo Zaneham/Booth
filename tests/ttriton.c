@@ -9,7 +9,7 @@
 
 #include "tharns.h"
 
-static char obuf[TH_BUFSZ];
+static char obuf[16 * TH_BUFSZ];
 
 /* ---- Helpers ---- */
 
@@ -20,7 +20,7 @@ static int tt_run(const char *args)
 {
     char cmd[TH_BUFSZ];
     snprintf(cmd, TH_BUFSZ, BC_BIN " %s", args);
-    return th_run(cmd, obuf, TH_BUFSZ);
+    return th_run(cmd, obuf, (int)sizeof obuf);
 }
 
 /* ============================================================
@@ -861,3 +861,17 @@ static void tri48(void)
     PASS();
 }
 TH_REG("tri", 48, "masked-off lanes read other= or zero", tri48)
+
+static void tri49(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_mmask.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 16);
+    CHEQ(tt_cnt(obuf, "\nmask.store:"), 16);
+    rc = tt_run("--triton --nvidia-ptx tests/tri_mmask.py -o build/tmm.ptx");
+    CHEQ(rc, 0);
+    rc = tt_run("--triton --amdgpu-bin tests/tri_mmask.py -o build/tmm.hsaco");
+    CHEQ(rc, 0);
+    PASS();
+}
+TH_REG("tri", 49, "mask= on 2-D tiles guards each element", tri49)

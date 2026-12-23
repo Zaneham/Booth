@@ -508,12 +508,10 @@ static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
 /* Comparison nodes lower to BIR_ICMP or BIR_FCMP with the predicate
  * encoded in the instruction's subop slot. */
 
-static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
+static uint32_t l_cmpv(tn_lower_t *L, uint32_t node_idx,
+                       uint32_t lhs, uint32_t rhs)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
-    if (l_nkids(n) < 2) return BIR_VAL_NONE;
-    uint32_t lhs = l_expr(L, l_kid(L, node_idx, 0));
-    uint32_t rhs = l_expr(L, l_kid(L, node_idx, 1));
     if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
 
     int lhs_kind = l_type_kind(L, l_val_type(L, lhs));
@@ -559,6 +557,14 @@ static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
     l_op(L, inst, lhs);
     l_op(L, inst, rhs);
     return inst;
+}
+
+static uint32_t l_compare(tn_lower_t *L, uint32_t node_idx)
+{
+    if (l_nkids(&L->parser->nodes[node_idx]) < 2) return BIR_VAL_NONE;
+    uint32_t lhs = l_expr(L, l_kid(L, node_idx, 0));
+    uint32_t rhs = l_expr(L, l_kid(L, node_idx, 1));
+    return l_cmpv(L, node_idx, lhs, rhs);
 }
 
 static int l_is_mask(const tn_lower_t *L, uint32_t v)
@@ -899,8 +905,8 @@ static uint32_t l_argn(tn_lower_t *L, uint32_t call, const char *name, int pos)
 
 static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
 {
-    uint32_t mty = l_val_type(L, m);
     if (m == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t mty = l_val_type(L, m);
     if (l_type_kind(L, mty) != BIR_TYPE_INT) {
         l_err(L, 134, l_tok(L, call), "mask= must be an integer or bool");
         return BIR_VAL_NONE;
@@ -1205,6 +1211,7 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
  * that, lowering bails rather than emit a wall of instructions. */
 
 static int l_tile(tn_lower_t *L, uint32_t node, int *out);
+static int l_tmask(tn_lower_t *L, uint32_t call, uint32_t mn, int ti, int *out);
 
 static uint32_t l_const_i32(tn_lower_t *L, int v){
     return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, (int64_t)v));
@@ -1273,6 +1280,7 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
         for (int i=0;i<ne && i<TN_TILE_MAX;i++) t->elem[i]=child->elem[i];
         *out=ti; return 0;
     }
+    case TN_NK_COMPARE:
     case TN_NK_BINOP: {
         int la, ra;
         if (l_tile_operand(L, l_kid(L,node,0), &la)) return -1;
@@ -1283,13 +1291,17 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
         if (sh.rank>=2){
             t->rank=2; t->d0=rows; t->d1=cols;
             for (int r=0;r<rows;r++) for (int c=0;c<cols;c++)
-                t->elem[r*cols+c]=l_emit_binop(L, bop, l_tile_get(A,r,c), l_tile_get(B,r,c));
+                t->elem[r*cols+c]=(n->kind==TN_NK_COMPARE)
+                    ? l_cmpv(L, node, l_tile_get(A,r,c), l_tile_get(B,r,c))
+                    : l_emit_binop(L, bop, l_tile_get(A,r,c), l_tile_get(B,r,c));
         } else {
             /* rank-1 result: a row vector of rows elements, the same
              * layout as arange, so element c is the trailing-axis c. */
             t->rank=1; t->d0=rows; t->d1=1;
             for (int c=0;c<rows;c++)
-                t->elem[c]=l_emit_binop(L, bop, l_tile_get(A,0,c), l_tile_get(B,0,c));
+                t->elem[c]=(n->kind==TN_NK_COMPARE)
+                    ? l_cmpv(L, node, l_tile_get(A,0,c), l_tile_get(B,0,c))
+                    : l_emit_binop(L, bop, l_tile_get(A,0,c), l_tile_get(B,0,c));
         }
         for (int i=0;i<l_tile_elems(t);i++) if (t->elem[i]==BIR_VAL_NONE){
             l_err(L,132,l_tok(L,node),"tile binop not yet lowered"); return -1; }
@@ -1343,12 +1355,27 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             tn_tile_t *t=&L->tile_pool[ti], *A=&L->tile_pool[ai];
             t->rank=2; t->d0=rows; t->d1=cols;
             int ne=l_tile_elems(A);
+            uint32_t mn=l_argn(L,node,"mask",1), on=l_argn(L,node,"other",2);
+            int mi=-1, oi=-1;
+            if (mn!=0 && l_tmask(L,node,mn,ai,&mi)) return -1;
+            if (mn!=0 && on!=0 && l_tmask(L,node,on,ai,&oi)) return -1;
             for (int i=0;i<rows*cols;i++){
                 uint32_t a=(i<ne)?A->elem[i]:BIR_VAL_NONE;
                 uint32_t pty=l_val_type(L,a);  /* element type from the pointer's pointee */
                 uint32_t dty=(l_type_kind(L,pty)==BIR_TYPE_PTR)? L->bir->types[pty].inner : L->t_i32;
-                uint32_t ld=l_emit(L,BIR_LOAD,dty,0); l_op(L,ld,a);
-                t->elem[i]=ld;
+                if (mi<0){
+                    uint32_t ld=l_emit(L,BIR_LOAD,dty,0); l_op(L,ld,a);
+                    t->elem[i]=ld;
+                    continue;
+                }
+                int er=(sh.rank>=2)?i/cols:0, ec=(sh.rank>=2)?i%cols:i;
+                uint32_t cond=l_mcond(L,node,l_tile_get(&L->tile_pool[mi],er,ec));
+                uint32_t alt=(oi<0)?l_zero(L,dty)
+                    :l_cast(L,l_tile_get(&L->tile_pool[oi],er,ec),dty);
+                if (cond==BIR_VAL_NONE || alt==BIR_VAL_NONE){
+                    l_err(L,134,l_tok(L,node),"mask= or other= not lowerable here");
+                    return -1; }
+                t->elem[i]=l_mld(L,cond,a,dty,alt);
             }
             *out=ti; return 0;
         }
@@ -1431,6 +1458,9 @@ static void l_store_tile(tn_lower_t *L, uint32_t call_node){
         return; }
     int ar=(ash.rank>=2)?ash.dims[0]:1, ac=(ash.rank>=2)?ash.dims[1]:ash.dims[0];
     int ne=ar*ac;
+    uint32_t mn=l_argn(L,call_node,"mask",2);
+    int mi=-1;
+    if (mn!=0 && l_tmask(L,call_node,mn,ai,&mi)) return;
     for (int i=0;i<ne;i++){
         uint32_t vval=l_tile_get(V, i/ac, i%ac);
         if (vval==BIR_VAL_NONE){
@@ -1440,9 +1470,27 @@ static void l_store_tile(tn_lower_t *L, uint32_t call_node){
             uint32_t dty=(l_type_kind(L,pty)==BIR_TYPE_PTR)?L->bir->types[pty].inner:L->t_f32;
             uint32_t ld=l_emit(L,BIR_LOAD,dty,0); l_op(L,ld,vval); vval=ld;
         }
+        if (mi>=0){
+            uint32_t cond=l_mcond(L,call_node,l_tile_get(&L->tile_pool[mi],i/ac,i%ac));
+            if (cond==BIR_VAL_NONE) return;
+            (void)l_mst(L,cond,vval,A->elem[i]);
+            continue;
+        }
         uint32_t st=l_emit(L,BIR_STORE,L->t_void,0);
         l_op(L,st,vval); l_op(L,st,A->elem[i]);
     }
+}
+
+static int l_tmask(tn_lower_t *L, uint32_t call, uint32_t mn, int ti, int *out)
+{
+    if (l_tile_operand(L, mn, out)) return -1;
+    if (!l_bcast_to(l_tile_shape(&L->tile_pool[*out]),
+                    l_tile_shape(&L->tile_pool[ti]))) {
+        l_err(L, 138, l_tok(L, call),
+              "mask= or other= does not broadcast to the tile shape");
+        return -1;
+    }
+    return 0;
 }
 
 /* Does any node in this subtree carry a rank-2 shape? Decides whether
