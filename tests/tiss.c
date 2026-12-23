@@ -204,3 +204,13 @@ static void iss216(void)
     PASS();
 }
 TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
+
+/* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
+ * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
+ * if they drift, so this compiles it and expects success. */
+static void iss166(void)
+{
+    CHEQ(th_run("gcc -std=c99 -fsyntax-only -Iruntime/include tests/launch_saxpy_layout.c", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
