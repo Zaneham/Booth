@@ -30,6 +30,10 @@ Booth — Changelog
   parameters are refused for now
   (Zane Hambly, 2026-12-23)
 
+- #211: on AMD, the thread id is copied out of `v0` before the scheduler can
+  move anything that writes `v0` in front of it
+  (tlmreact, 2026-12-23)
+
 ### Frontend
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
@@ -56,6 +60,12 @@ Booth — Changelog
   `x * n` does since #190, and pointer arithmetic Triton has no meaning for,
   such as `ptr * 2` or `ptr - ptr`, is refused with E132
   (kaanuunl, 2026-12-21)
+
+- #211: In Triton, a scalar `tl.store` happens once instead of once per lane,
+  and in order with the tile stores around it. `tl.store(p + 0, 5.0)` followed
+  by a tile stored at `p + offs` used to leave 5.0 in the first element. A
+  `for` inside a `for` lowers now as well
+  (tlmreact, 2026-12-23)
 
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on

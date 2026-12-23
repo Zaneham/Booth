@@ -104,6 +104,14 @@ static int is_pseudo_start(uint16_t op)
            op == AMD_PSEUDO_DEF;
 }
 
+/* The thread ids arrive in v0-v2 and the allocator hands those out like any
+ * other, so the copies isel opens a kernel with have to stay in front. */
+static int is_tidcp(const minst_t *mi)
+{
+    return mi->op == AMD_V_MOV_B32 && mi->num_defs == 1 && mi->num_uses == 1 &&
+           mi->operands[1].kind == MOP_VGPR;
+}
+
 /* Atomic opcodes must stay contiguous in amd_op_t.  If you
  * rearrange the enum the range check quietly stops working
  * and you get to explain to someone why their atomics return
@@ -252,6 +260,7 @@ static int build_dag(uint16_t n)
     memset(s_last_use, 0xFF, sizeof(s_last_use));
     uint16_t last_store = 0xFFFF;
     uint16_t cur_epoch = 0;
+    uint16_t ntid = 0;
     s_num_barriers = 0;
 
     for (uint16_t i = 0; i < n; i++) {
@@ -260,7 +269,9 @@ static int build_dag(uint16_t n)
         uint16_t op = mi->op;
 
         nd->latency = inst_latency(op);
-        nd->is_pinned_start = (uint8_t)is_pseudo_start(op);
+        nd->is_pinned_start = (uint8_t)(is_pseudo_start(op) ||
+                                        (i == ntid && is_tidcp(mi)));
+        if (i == ntid && nd->is_pinned_start) ntid++;
         nd->is_pinned_end = (uint8_t)is_terminator(op);
         nd->is_store = (uint8_t)is_store(op);
         /* Exec mask modifiers are scheduling barriers — every vector
