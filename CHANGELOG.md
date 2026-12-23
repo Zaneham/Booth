@@ -40,6 +40,10 @@ Booth — Changelog
   listing still said -5
   (Amrendra Singh, 2026-12-23)
 
+- #67: on GFX10 and later, kernels are launched in wave32, which is what they
+  are compiled for. The descriptor never asked, so they started in wave64
+  (Amrendra Singh, 2026-12-23)
+
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
