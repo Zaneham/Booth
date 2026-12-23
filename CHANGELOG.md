@@ -17,6 +17,11 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #197: jump threading follows a branch through a `phi` of `i1` instead
+  of stopping at constants, so `while (a && b)` and `||` branch on the
+  compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
+  NVIDIA PTX gets the pass too (Torch4084, 2026-12-23)
+
 - #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
   names a block with the same number
   (Zane Hambly, 2026-12-23)
