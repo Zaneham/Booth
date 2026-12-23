@@ -1,4 +1,5 @@
-# tri_range.py - tl.range is the scheduled spelling of range (#216).
+# iss216.py - tl.range and tl.static_range are the scheduled spellings of
+# range (#216). Scheduling keywords are hints, not loop bounds.
 import triton
 import triton.language as tl
 
@@ -23,3 +24,8 @@ def range_step_kw(x_ptr, n):
     # step= is a bound, whichever way it is spelled.
     for i in tl.range(0, n, step=7):
         tl.store(x_ptr + i, 4.0)
+
+@triton.jit
+def static_range_plain(x_ptr):
+    for i in tl.static_range(0, 4):
+        tl.store(x_ptr + i, 5.0)
