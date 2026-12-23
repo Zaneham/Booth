@@ -804,7 +804,7 @@ uint32_t name = bir_add_string(&M, "my_kernel", 9);
 
 ### mem2reg
 
-The sole optimization pass currently implemented. Classic SSA construction that promotes stack allocas to SSA registers:
+Classic SSA construction that promotes stack allocas to SSA registers:
 
 ```c
 int bir_mem2reg(bir_module_t *M);  // Returns number of allocas promoted
@@ -839,6 +839,24 @@ bb1:
     %5 = phi i32 [entry: %0], ...
     ...
 ```
+
+### licm
+
+Loop-invariant code motion. A natural loop is found from its back
+edges (an edge whose target dominates its source), and an instruction
+inside it whose operands are constants, already-hoisted candidates, or
+definitions outside the loop is copied into the header's immediate
+dominator. The loop's readers are pointed at the copy and DCE drops
+the original when nothing outside the loop still uses it:
+
+```c
+int bir_licm(bir_module_t *M);  // Returns number of instructions hoisted
+```
+
+Pure arithmetic is safe to run speculatively and always moves. A
+divide or a load only moves when it dominates every loop exit and the
+insertion block is a preheader (its only successor is the header); a
+load also needs a loop that writes no memory.
 
 ---
 
