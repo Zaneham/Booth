@@ -93,7 +93,34 @@ static uint32_t l_emit(tn_lower_t *L, int op, uint32_t type, int subop)
     /* Maintain the host block's instruction count so subsequent
      * scanners count the new instruction. */
     M->blocks[L->cur_block].num_insts++;
+    if (op == BIR_THREAD_ID) L->dep[idx / 16u] |= TN_DEP_LANE << (idx % 16u * 2u);
     return BIR_MAKE_VAL(idx);
+}
+
+/* TN_DEP_* bits of v. Sema's shape can't say whether v differs from one lane
+ * to the next, `p += offs` leaves p a scalar there. */
+static uint32_t l_dep(const tn_lower_t *L, uint32_t v)
+{
+    if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) return 0;
+    uint32_t i = BIR_VAL_INDEX(v);
+    if (KA_CHK(i, L->bir->num_insts)) return 0;
+    return (L->dep[i / 16u] >> (i % 16u * 2u)) & 3u;
+}
+
+/* One bit for the pointer parameter p was built from, all of them if it
+ * came from anywhere else. */
+static uint32_t l_pbit(const tn_lower_t *L, uint32_t p)
+{
+    KA_GUARD(g, 64);
+    while (g-- && p != BIR_VAL_NONE && !BIR_VAL_IS_CONST(p)) {
+        uint32_t i = BIR_VAL_INDEX(p);
+        if (KA_CHK(i, L->bir->num_insts)) break;
+        const bir_inst_t *I = &L->bir->insts[i];
+        if (I->op == BIR_PARAM) return 1u << (I->subop & 31u);
+        if (I->op != BIR_GEP) break;
+        p = I->operands[0];
+    }
+    return ~0u;
 }
 
 /* Append an operand to the last-emitted instruction. Inline up to
@@ -108,6 +135,11 @@ static void l_op(tn_lower_t *L, uint32_t inst_val, uint32_t operand)
     if (idx >= L->bir->num_insts) return;
     bir_inst_t *I = &L->bir->insts[idx];
     if (I->num_operands < BIR_OPERANDS_INLINE) {
+        uint32_t d = l_dep(L, operand);
+        /* a phi's even slots are blocks, not values */
+        if (I->op == BIR_PHI && !(I->num_operands & 1u)) d = 0;
+        if (I->op == BIR_LOAD && (L->tstor & l_pbit(L, operand))) d |= TN_DEP_TILE;
+        L->dep[idx / 16u] |= d << (idx % 16u * 2u);
         I->operands[I->num_operands++] = operand;
     }
 }
@@ -818,6 +850,65 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     return 0;
 }
 
+static void l_stor(tn_lower_t *L, uint32_t val, uint32_t ptr)
+{
+    uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
+    l_op(L, st, val);
+    l_op(L, st, ptr);
+}
+
+/* A scalar store happens once, so one lane does it, and the barriers put it
+ * after what the other lanes stored before it and ahead of what they load and
+ * store next. */
+static void l_stor1(tn_lower_t *L, uint32_t val, uint32_t ptr, int last)
+{
+    uint32_t who = l_const_i32(L, 0);
+    if (last) {
+        uint32_t dim = l_emit(L, BIR_BLOCK_DIM, L->t_i32, 0);
+        who = l_emit(L, BIR_SUB, L->t_i32, 0);
+        l_op(L, who, dim); l_op(L, who, l_const_i32(L, 1));
+    }
+    (void)l_emit(L, BIR_BARRIER, L->t_void, 0);
+    uint32_t tid = l_emit(L, BIR_THREAD_ID, L->t_i32, 0);
+    uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_EQ);
+    l_op(L, cond, tid); l_op(L, cond, who);
+    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
+    l_op(L, brc, cond);
+
+    uint32_t one = l_new_block(L, "store.one");
+    l_op(L, brc, one);
+    L->cur_block = one;
+    l_stor(L, val, ptr);
+    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
+
+    uint32_t end = l_new_block(L, "store.end");
+    l_op(L, br, end);
+    l_op(L, brc, end); l_op(L, brc, end);
+    L->cur_block = end;
+    (void)l_emit(L, BIR_BARRIER, L->t_void, 0);
+}
+
+/* Lane 0 does a scalar store. The CPU has no barrier and runs the lanes one
+ * after another, so there it can't always be lane 0: a value read back from a
+ * tile store is only there for the last lane, and to land on top of a tile
+ * store every lane writes it again. */
+static void l_store(tn_lower_t *L, uint32_t val, uint32_t ptr)
+{
+    const be_desc_t *be = be_active();
+    int seq = be != NULL && !(be->feats & BE_F_BARRIER);
+    int back = (l_dep(L, val) & TN_DEP_TILE) != 0;
+    uint32_t pb = l_pbit(L, ptr);
+
+    if (l_dep(L, ptr) & TN_DEP_LANE) {
+        l_stor(L, val, ptr);
+        L->tstor |= pb;
+    } else if (seq && !back && (L->tstor & pb)) {
+        l_stor(L, val, ptr);
+    } else {
+        l_stor1(L, val, ptr, seq && back);
+    }
+}
+
 /* Lower a Call where the callee is an Attr that sema resolved to a
  * tl.* intrinsic. Scalar math lands here; rank-2 tile calls take the
  * materialised tile path below. */
@@ -933,10 +1024,8 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
                             "in sitting two (store emitted unmasked)\n",
                     t ? t->line : 0, t ? t->col : 0);
         }
-        uint32_t inst = l_emit(L, BIR_STORE, L->t_void, 0);
-        l_op(L, inst, val_val);
-        l_op(L, inst, ptr_val);
-        return inst;
+        l_store(L, val_val, ptr_val);
+        return BIR_VAL_NONE;
     }
 
     case TN_TLI_CDIV: {
@@ -1432,8 +1521,8 @@ static void l_block(tn_lower_t *L, uint32_t node_idx)
  * fails here: mem2reg decides the counter never changes, folds it to its
  * start value, and the loop runs forever. Emitting the phi directly
  * avoids that, and the backends already copy a phi's value in along each
- * edge. Bodies are straight-line only, which is all the matmul K-loop
- * needs. */
+ * edge. A scalar store splits the body, so the back-edge leaves from
+ * whichever block the body ended in. */
 static void l_for(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[node_idx]);
@@ -1476,7 +1565,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     l_block(L, body);
     L->loopd--;
     uint32_t kn = l_emit(L, BIR_ADD, L->t_i32, 0); l_op(L,kn,kphi); l_op(L,kn,step);
-    l_op(L, kphi, bodyb); l_op(L, kphi, kn);   /* phi back-edge pair [body: k+step] */
+    l_op(L, kphi, L->cur_block); l_op(L, kphi, kn);   /* phi back-edge pair [last body block: k+step] */
     uint32_t brh = l_emit(L, BIR_BR, L->t_void, 0); l_op(L,brh,head);       /* back-edge */
 
     uint32_t exitb = l_new_block(L, "for.exit"); l_op(L, brc, exitb);                   /* [2]=false */
@@ -1717,6 +1806,7 @@ static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
     L->cur_func = fi;
     L->cur_block = l_new_block(L, "entry");
     L->cur_param_base = M->num_insts;
+    L->tstor = 0;
 
     /* Emit one BIR_PARAM instruction per parameter, in order. The
      * subop carries the parameter index; later references to the

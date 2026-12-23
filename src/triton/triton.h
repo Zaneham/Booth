@@ -462,6 +462,11 @@ int         tn_shape_format(tn_shape_t sh, char *buf, int bufsize);
 #define TN_TILE_MAX  1024
 #define TN_TILE_POOL 128
 
+/* What a value in the 1D path hangs on: it differs between lanes, or it was
+ * read back through a pointer a tile had been stored through. */
+#define TN_DEP_LANE  1u
+#define TN_DEP_TILE  2u
+
 typedef struct {
     int      rank;
     int      d0, d1;
@@ -496,6 +501,12 @@ typedef struct {
 
     int             loopd;
     uint8_t         vald[TN_MAX_NODES];
+
+    /* The 1D path runs one lane per thread. dep has two TN_DEP_* bits for
+     * each instruction, tstor one for each pointer parameter a tile has
+     * been stored through. */
+    uint32_t        dep[BIR_MAX_INSTS / 16];
+    uint32_t        tstor;
 
     /* Rank-2 (and rank-1) tiles in a kernel that uses tl.dot are
      * materialised and fully unrolled: each tile is an array of

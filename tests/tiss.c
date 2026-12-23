@@ -35,7 +35,7 @@ TH_REG("iss", 207, "x86 unsigned divide keeps its sign bit", iss207)
 
 /* tl.assume and tl.debug_barrier are hints. Sema refused both as unknown
  * intrinsics (E126). They compile now, and the compare an assume names is
- * never lowered, so no icmp reaches the IR. Bad argument counts are E134. */
+ * never lowered, so no icmp sgt reaches the IR. Bad argument counts are E134. */
 static int tt221(const char *path)
 {
     char cmd[512];
@@ -50,7 +50,7 @@ static void iss221(void)
 
     CHEQ(rc, 0);
     CHECK(strstr(obuf, "E126") == NULL);
-    CHECK(strstr(obuf, "icmp") == NULL);
+    CHECK(strstr(obuf, "icmp sgt") == NULL);
     CHECK(strstr(obuf, "store") != NULL);
     rc = tt221("tests/iss221_bad_assume.py");
     CHNE(rc, 0);
@@ -156,3 +156,31 @@ static void iss252(void)
     PASS();
 }
 TH_REG("iss", 252, "i64 split into i32 pairs, same answers", iss252)
+
+/* Every lane did a scalar tl.store, so the last one wrote over what lane 0
+ * had stored from a tile, and a load, add, store counted once per lane. */
+static void iss211(void)
+{
+    static const float want[8] = { 0.0f, 2.0f, 4.0f, 50.0f, 8.0f, 10.0f, 15.0f, 14.0f };
+    int32_t o[8];
+    float f[8];
+
+    CHECK(is_run("tests/iss211.py", "", o));
+    memcpy(f, o, sizeof f);
+    for (int i = 0; i < 8; i++) CHECK(f[i] == want[i]);
+
+    CHECK(is_run("tests/iss211_back.py", "out:build/iss2.bin:32", o));
+    memcpy(f, o, sizeof f);
+    CHECK(f[0] == 14.0f);
+    for (int i = 1; i < 8; i++) CHECK(f[i] == 50.0f + (float)i);
+
+    /* v0 holds the thread id on the way in, so on AMD it is read before
+     * anything is written there. */
+    CHEQ(th_run(BC_BIN " --triton --amdgpu tests/iss211.py", obuf, TH_BUFSZ), 0);
+    const char *p = strstr(obuf, ".LBB0:");
+    CHECK(p != NULL);
+    p = strstr(p, "v0");
+    CHECK(p != NULL && p[-2] == ',');
+    PASS();
+}
+TH_REG("iss", 211, "a scalar tl.store happens once, in order", iss211)
