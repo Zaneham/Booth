@@ -17,7 +17,7 @@
  *     tl.store, tl.zeros, and tl.dot. A kernel with rank-2 tiles
  *     materialises and unrolls them; a K-loop sweeps the contraction.
  *
- * Not yet: multi-block grids (one block per call), tl.load mask=, while
+ * Not yet: multi-block grids (one block per call), masks on 2-D tiles, while
  * loops, if/else, rank-2 reductions.
  *
  * Type policy is crude: a param whose name ends in _ptr is f32*, a
@@ -874,6 +874,145 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     return 0;
 }
 
+static uint32_t l_kwarg(tn_lower_t *L, uint32_t call, const char *name)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[call]);
+    size_t len = strlen(name);
+    for (uint32_t i = 1; i < nk; i++) {
+        uint32_t kid = l_kid(L, call, i);
+        const tn_node_t *kn = &L->parser->nodes[kid];
+        const tn_tok_t *kt = l_tok(L, kid);
+        if (kn->kind != TN_NK_KEYWORD || kt == NULL || l_nkids(kn) == 0)
+            continue;
+        if (kt->len == len &&
+            memcmp(L->parser->lex->src + kt->off, name, len) == 0)
+            return l_kid(L, kid, 0);
+    }
+    return 0;
+}
+
+static uint32_t l_argn(tn_lower_t *L, uint32_t call, const char *name, int pos)
+{
+    uint32_t k = l_kwarg(L, call, name);
+    return k != 0 ? k : l_pos_arg(L, call, pos);
+}
+
+static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
+{
+    uint32_t mty = l_val_type(L, m);
+    if (m == BIR_VAL_NONE) return BIR_VAL_NONE;
+    if (l_type_kind(L, mty) != BIR_TYPE_INT) {
+        l_err(L, 134, l_tok(L, call), "mask= must be an integer or bool");
+        return BIR_VAL_NONE;
+    }
+    if (!BIR_VAL_IS_CONST(m)) {
+        uint16_t mop = L->bir->insts[BIR_VAL_INDEX(m)].op;
+        if (mop == BIR_ICMP || mop == BIR_FCMP) return m;
+    }
+    uint32_t c = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_NE);
+    l_op(L, c, m);
+    l_op(L, c, BIR_MAKE_CONST(bir_const_int(L->bir, mty, 0)));
+    return c;
+}
+
+static uint32_t l_mld(tn_lower_t *L, uint32_t cond, uint32_t ptr,
+                      uint32_t ety, uint32_t alt)
+{
+    uint32_t pre = L->cur_block;
+    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
+    l_op(L, brc, cond);
+    uint32_t ldb = l_new_block(L, "mask.load");
+    l_op(L, brc, ldb);
+    L->cur_block = ldb;
+    uint32_t ld = l_emit(L, BIR_LOAD, ety, 0);
+    l_op(L, ld, ptr);
+    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
+    uint32_t end = l_new_block(L, "mask.end");
+    l_op(L, br, end);
+    l_op(L, brc, end);
+    l_op(L, brc, end);
+    L->cur_block = end;
+    uint32_t phi = l_emit(L, BIR_PHI, ety, 0);
+    l_op(L, phi, ldb); l_op(L, phi, ld);
+    l_op(L, phi, pre); l_op(L, phi, alt);
+    return phi;
+}
+
+static uint32_t l_mst(tn_lower_t *L, uint32_t cond, uint32_t val, uint32_t ptr)
+{
+    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
+    l_op(L, brc, cond);
+    uint32_t stb = l_new_block(L, "mask.store");
+    l_op(L, brc, stb);
+    L->cur_block = stb;
+    uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
+    l_op(L, st, val);
+    l_op(L, st, ptr);
+    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
+    uint32_t end = l_new_block(L, "mask.end");
+    l_op(L, br, end);
+    l_op(L, brc, end);
+    l_op(L, brc, end);
+    L->cur_block = end;
+    return st;
+}
+
+static uint32_t l_zero(tn_lower_t *L, uint32_t ty)
+{
+    if (l_type_kind(L, ty) == BIR_TYPE_FLOAT)
+        return BIR_MAKE_CONST(bir_const_float(L->bir, ty, 0.0));
+    return BIR_MAKE_CONST(bir_const_int(L->bir, ty, 0));
+}
+
+static uint32_t l_load(tn_lower_t *L, uint32_t call)
+{
+    uint32_t pn = l_argn(L, call, "pointer", 0);
+    uint32_t mn = l_argn(L, call, "mask", 1);
+    uint32_t on = l_argn(L, call, "other", 2);
+    uint32_t ptr = pn != 0 ? l_expr(L, pn) : BIR_VAL_NONE;
+    if (ptr == BIR_VAL_NONE) return BIR_VAL_NONE;
+    uint32_t pty = l_val_type(L, ptr);
+    uint32_t ety = (l_type_kind(L, pty) == BIR_TYPE_PTR)
+                   ? L->bir->types[pty].inner : L->t_i32;
+    if (mn == 0) {
+        uint32_t ld = l_emit(L, BIR_LOAD, ety, 0);
+        l_op(L, ld, ptr);
+        return ld;
+    }
+    uint32_t alt = l_zero(L, ety);
+    if (on != 0) {
+        uint32_t ov = l_expr(L, on);
+        alt = (ov == BIR_VAL_NONE) ? BIR_VAL_NONE : l_cast(L, ov, ety);
+        if (alt == BIR_VAL_NONE) {
+            l_err(L, 134, l_tok(L, call),
+                  "other= does not convert to the loaded type");
+            return BIR_VAL_NONE;
+        }
+    }
+    uint32_t cond = l_mcond(L, call, l_expr(L, mn));
+    if (cond == BIR_VAL_NONE) return BIR_VAL_NONE;
+    return l_mld(L, cond, ptr, ety, alt);
+}
+
+static uint32_t l_store(tn_lower_t *L, uint32_t call)
+{
+    uint32_t pn = l_argn(L, call, "pointer", 0);
+    uint32_t vn = l_argn(L, call, "value", 1);
+    uint32_t mn = l_argn(L, call, "mask", 2);
+    uint32_t ptr = pn != 0 ? l_expr(L, pn) : BIR_VAL_NONE;
+    uint32_t val = vn != 0 ? l_expr(L, vn) : BIR_VAL_NONE;
+    if (ptr == BIR_VAL_NONE || val == BIR_VAL_NONE) return BIR_VAL_NONE;
+    if (mn == 0) {
+        uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
+        l_op(L, st, val);
+        l_op(L, st, ptr);
+        return st;
+    }
+    uint32_t cond = l_mcond(L, call, l_expr(L, mn));
+    if (cond == BIR_VAL_NONE) return BIR_VAL_NONE;
+    return l_mst(L, cond, val, ptr);
+}
+
 /* Lower a Call where the callee is an Attr that sema resolved to a
  * tl.* intrinsic. Scalar math lands here; rank-2 tile calls take the
  * materialised tile path below. */
@@ -934,62 +1073,8 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
         return l_emit(L, BIR_THREAD_ID, L->t_i32, 0);
     }
 
-    case TN_TLI_LOAD: {
-        /* tl.load(ptr, mask=..., other=...). The mask is not honoured;
-         * a diagnostic records that the lowering is conservative. */
-        uint32_t ptr_val = BIR_VAL_NONE;
-        int saw_mask = 0;
-        for (uint32_t i = 1; i < nk; i++) {
-            uint32_t kid = l_kid(L, call_idx, i);
-            const tn_node_t *kn = &L->parser->nodes[kid];
-            if (kn->kind == TN_NK_KEYWORD) { saw_mask = 1; continue; }
-            if (ptr_val == BIR_VAL_NONE) ptr_val = l_expr(L, kid);
-        }
-        if (ptr_val == BIR_VAL_NONE) return BIR_VAL_NONE;
-        if (saw_mask) {
-            const tn_tok_t *t = l_tok(L, call_idx);
-            fprintf(stderr, "%u:%u: warning: tl.load mask= ignored "
-                            "in sitting two (load emitted unmasked)\n",
-                    t ? t->line : 0, t ? t->col : 0);
-        }
-        uint32_t ptr_type = l_val_type(L, ptr_val);
-        uint32_t pointee = (l_type_kind(L, ptr_type) == BIR_TYPE_PTR)
-                           ? L->bir->types[ptr_type].inner
-                           : L->t_i32;
-        uint32_t inst = l_emit(L, BIR_LOAD, pointee, 0);
-        l_op(L, inst, ptr_val);
-        return inst;
-    }
-
-    case TN_TLI_STORE: {
-        /* tl.store(ptr, value, mask=...). Same mask treatment as
-         * tl.load above. BIR store wants ops[0]=value, ops[1]=addr. */
-        uint32_t ptr_val = BIR_VAL_NONE;
-        uint32_t val_val = BIR_VAL_NONE;
-        int saw_mask = 0;
-        int pos = 0;
-        for (uint32_t i = 1; i < nk; i++) {
-            uint32_t kid = l_kid(L, call_idx, i);
-            const tn_node_t *kn = &L->parser->nodes[kid];
-            if (kn->kind == TN_NK_KEYWORD) { saw_mask = 1; continue; }
-            uint32_t v = l_expr(L, kid);
-            if (pos == 0)      ptr_val = v;
-            else if (pos == 1) val_val = v;
-            pos++;
-        }
-        if (ptr_val == BIR_VAL_NONE || val_val == BIR_VAL_NONE)
-            return BIR_VAL_NONE;
-        if (saw_mask) {
-            const tn_tok_t *t = l_tok(L, call_idx);
-            fprintf(stderr, "%u:%u: warning: tl.store mask= ignored "
-                            "in sitting two (store emitted unmasked)\n",
-                    t ? t->line : 0, t ? t->col : 0);
-        }
-        uint32_t inst = l_emit(L, BIR_STORE, L->t_void, 0);
-        l_op(L, inst, val_val);
-        l_op(L, inst, ptr_val);
-        return inst;
-    }
+    case TN_TLI_LOAD:  return l_load(L, call_idx);
+    case TN_TLI_STORE: return l_store(L, call_idx);
 
     case TN_TLI_CDIV: {
         /* cdiv(a, b) is ceiling division (a + b - 1) / b. Inlined
@@ -1558,7 +1643,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     l_block(L, body);
     L->loopd--;
     uint32_t kn = l_emit(L, BIR_ADD, L->t_i32, 0); l_op(L,kn,kphi); l_op(L,kn,step);
-    l_op(L, kphi, bodyb); l_op(L, kphi, kn);   /* phi back-edge pair [body: k+step] */
+    l_op(L, kphi, L->cur_block); l_op(L, kphi, kn);   /* phi back-edge pair [body: k+step] */
     uint32_t brh = l_emit(L, BIR_BR, L->t_void, 0); l_op(L,brh,head);       /* back-edge */
 
     uint32_t exitb = l_new_block(L, "for.exit"); l_op(L, brc, exitb);                   /* [2]=false */

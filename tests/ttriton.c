@@ -286,12 +286,6 @@ TH_REG("tri", 16, "lower simple arith", tri16)
 
 static void tri17(void)
 {
-    /* The lowerer emits the icmp for the mask, but DCE removes it
-     * downstream because mask= is currently warned-and-ignored on
-     * tl.load and so the mask value has no surviving use. What
-     * does survive is everything reachable from the final store:
-     * the program_id, the thread_id, the offset arithmetic, the
-     * two loads, the fadd, and the store. Test those. */
     int rc = tt_run("--triton --ir tests/tri_vadd.py");
     CHEQ(rc, 0);
     CHECK(strstr(obuf, "block_id") != NULL);
@@ -825,3 +819,45 @@ static void tri46(void)
     PASS();
 }
 TH_REG("tri", 46, "an if refuses as an if, not as a for", tri46)
+
+static void tri47(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_vadd.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 2);
+    CHEQ(tt_cnt(obuf, "\nmask.store:"), 1);
+    CHEQ(tt_cnt(obuf, "phi f32"), 2);
+    CHECK(strstr(obuf, "ignored") == NULL);
+    PASS();
+}
+TH_REG("tri", 47, "mask= guards tl.load and tl.store", tri47)
+
+static void tri48(void)
+{
+    float x[16], o[16];
+    FILE *f;
+    size_t got;
+    int i, rc;
+
+    for (i = 0; i < 16; i++) { x[i] = (float)(i + 1); o[i] = -7.0f; }
+    f = fopen("build/tmx.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(x, sizeof(float), 16, f);
+    fclose(f);
+    f = fopen("build/tmo.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(o, sizeof(float), 16, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_mask.py mask_other --cpu --grid 2 --block 8 "
+                "in:build/tmx.bin io:build/tmo.bin i32:11 i32:8");
+    CHEQ(rc, 0);
+    f = fopen("build/tmo.bin", "rb");
+    CHECK(f != NULL);
+    got = fread(o, sizeof(float), 16, f);
+    fclose(f);
+    CHEQ((int)got, 16);
+    for (i = 0; i < 11; i++) CHECK(o[i] == 2.0f * (float)(i + 1));
+    for (i = 11; i < 16; i++) CHECK(o[i] == -1.0f);
+    PASS();
+}
+TH_REG("tri", 48, "masked-off lanes read other= or zero", tri48)
