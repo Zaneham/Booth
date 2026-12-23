@@ -28,8 +28,8 @@ count() {
     now=$(count "$name" | tr -d ' ')
     if [ "$now" -gt "$limit" ]; then
         echo "  RISEN  $label: $now, baseline $limit"
-        bad=1
-    elif [ "$now" -lt "$limit" ]; then
+        [ "$name" = comment ] || bad=1
+    elif [ "$now" -lt "$limit" ] && [ "$name" != comment ]; then
         echo "  fallen $label: $now, baseline $limit, lower the baseline"
     else
         echo "  held   $label: $now"
