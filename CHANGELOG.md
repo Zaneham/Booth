@@ -62,6 +62,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused
