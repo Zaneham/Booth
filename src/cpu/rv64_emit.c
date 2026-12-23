@@ -201,6 +201,10 @@ static void rv_brev32(rv64_mod_t *V)
  * happens we compute the address the long way through t2, which is slower
  * but, crucially, not wrong. */
 static int fits12(int32_t o){ return o>=-2048 && o<2048; }
+static void e_addw(rv64_mod_t*V,int d,int a,int32_t i){
+    if (fits12(i)){ e_addi(V,d,a,i); return; }
+    e_li(V,V_T0,i); e_add(V,d,a,V_T0);
+}
 static void ld_slot(rv64_mod_t*V,int r,int32_t o){
     if (fits12(o)){ e_ld(V,r,V_S0,o); }
     else { e_li(V,V_T2,o); e_add(V,V_T2,V_S0,V_T2); e_ld(V,r,V_T2,0); }
@@ -452,10 +456,10 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
     int32_t frame=(((-off)+15)&~15)+16;   /* +16 for ra/s0 parked at the bottom */
 
     /* prologue */
-    e_addi(V,V_SP,V_SP,-frame);
+    e_addw(V,V_SP,V_SP,-frame);
     e_sd(V,V_SP,V_RA,0);
     e_sd(V,V_SP,V_S0,8);
-    e_addi(V,V_S0,V_SP,frame);
+    e_addw(V,V_S0,V_SP,frame);
 
     /* params: int/pointer in a0..a7, float in fa0..fa7, each on its own
      * tally, stack overflow above s0. The hidden nthreads tags along as an
@@ -737,7 +741,7 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
                        uint32_t rt=val_type(V,I->operands[0]);
                        if (isflt(V,rt)) load_fval(V,V_FA0,I->operands[0]);
                        else load_val(V,V_A0,I->operands[0]); }
-                   e_ld(V,V_RA,V_SP,0); e_ld(V,V_S0,V_SP,8); e_addi(V,V_SP,V_SP,frame); e_jalr(V,V_ZERO,V_RA,0); }
+                   e_ld(V,V_RA,V_SP,0); e_ld(V,V_S0,V_SP,8); e_addw(V,V_SP,V_SP,frame); e_jalr(V,V_ZERO,V_RA,0); }
             break;
         case BIR_CALL: {
             uint32_t nop=I->num_operands; const uint32_t *ops=I->operands;
@@ -826,7 +830,7 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
             pjal(V,retfix[k],V_ZERO,(int32_t)loop_cont-(int32_t)retfix[k],"a kernel return");
     }
     /* epilogue */
-    e_ld(V,V_RA,V_SP,0); e_ld(V,V_S0,V_SP,8); e_addi(V,V_SP,V_SP,frame); e_jalr(V,V_ZERO,V_RA,0);
+    e_ld(V,V_RA,V_SP,0); e_ld(V,V_S0,V_SP,8); e_addw(V,V_SP,V_SP,frame); e_jalr(V,V_ZERO,V_RA,0);
 
     /* resolve every jal-to-block now that the blocks have addresses */
     for (int k=0;k<V->n_fix;k++){
