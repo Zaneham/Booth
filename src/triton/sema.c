@@ -36,6 +36,8 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"make_block_ptr",  TN_TLI_MAKE_BLOCK_PTR,0},
     {"advance",         TN_TLI_ADVANCE,       0},
     {"arange",          TN_TLI_ARANGE,        0},
+    {"range",           TN_TLI_RANGE,         0},
+    {"static_range",    TN_TLI_STATIC_RANGE,  0},
     {"zeros",           TN_TLI_ZEROS,         0},
     {"zeros_like",      TN_TLI_ZEROS_LIKE,    0},
     {"full",            TN_TLI_FULL,          0},
@@ -750,7 +752,7 @@ static int s_const_int(const tn_sema_t *S, uint32_t node_idx)
     if (n->tok_off >= P->lex->num_tokens) return -1;
     const tn_tok_t *t = &P->lex->tokens[n->tok_off];
     const char *s = P->lex->src + t->off;
-    long v = 0;
+    int64_t v = 0;      /* a 32-bit long would wrap before the guard */
     int base = 10;
     uint32_t p = 0;
     if (t->len > 2 && s[0] == '0') {

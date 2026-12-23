@@ -9,6 +9,18 @@ Booth — Changelog
   times a kernel at each one
   (Zane Hambly, 2026-12-19)
 
+- #196: A common subexpression pass (`-fcse`, on from `-O1`) points the
+  readers of a pure instruction at an identical one that dominates it.
+  On x86-64 it is preceded by jump threading through `&&`/`||` blocks, so
+  mandel's loop body reuses the `x*x` and `y*y` its test already worked
+  out: 656 us to 626 us, and nbody 26.4 ms to 24.1 ms. Reuse far from
+  its source is skipped outside loops, so no x86 fixture spills more
+  (0xr3kt, 2026-12-22)
+
+- #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
+  names a block with the same number
+  (Zane Hambly, 2026-12-23)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -28,6 +40,14 @@ Booth — Changelog
 - #252: 64-bit integers on AMD are split into pairs of 32-bit ones
   instead of being computed in 32 bits; divide, remainder and 64-bit
   parameters are refused for now
+  (Zane Hambly, 2026-12-23)
+
+- #271: on AMD, 64-bit kernel parameters and 64-bit pointer indices compile
+  again
+  (Zane Hambly, 2026-12-23)
+
+- #272: at gfx1200, scratch loads and stores with no address register
+  no longer add v0 to the offset
   (Zane Hambly, 2026-12-23)
 
 ### Frontend
@@ -52,6 +72,12 @@ Booth — Changelog
   real if/else support is #193
   (SubQ, 2026-12-21)
 
+- #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
+  iterables the same as the builtin `range()`. Their scheduling keywords
+  (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are
+  ignored rather than read as the loop step
+  (Torch4084, 2026-12-21)
+
 - #205: In Triton, `tl.maximum`, `tl.minimum` and `tl.abs` keep an int an
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
@@ -64,6 +90,13 @@ Booth — Changelog
   `x * n` does since #190, and pointer arithmetic Triton has no meaning for,
   such as `ptr * 2` or `ptr - ptr`, is refused with E132
   (kaanuunl, 2026-12-21)
+
+- #210: In Triton, an integer literal used as a value is refused with E030
+  when it does not fit in 32 bits, instead of being cut to its low half, so
+  `offs + 3000000000` no longer adds a negative number. That includes bit
+  masks such as `0xFFFFFFFF`, `axis=` and `tl.constexpr` defaults.
+  `-2147483648` still lowers
+  (jzps333, 2026-12-22)
 
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on

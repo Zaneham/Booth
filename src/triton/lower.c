@@ -8,7 +8,8 @@
  *   - Module skeleton: each @triton.jit FuncDef becomes a __global__
  *     function with one BIR_PARAM per parameter and a BIR_RET.
  *   - Statements: Assign, ExprStmt, Return, AugAssign, and
- *     `for k in range(...)` as a counted loop.
+ *     `for k in range(...)`, `tl.range(...)` or `tl.static_range(...)`
+ *     as a counted loop.
  *   - Scalar expressions: int/float literals, params and locals, BinOp
  *     arithmetic, unary negation, comparisons, and the scalar
  *     intrinsics (program_id, num_programs, arange, cdiv).
@@ -153,8 +154,7 @@ static void l_types_init(tn_lower_t *L)
  * The token text for a literal is whatever the source spelled. Accepts
  * decimal integers with optional underscores, hex/octal/binary integers
  * with the corresponding prefix, and floats with optional exponent.
- * Anything fancier (imaginary suffix, literals that overflow int64)
- * falls back to zero. */
+ * An integer past int64 saturates, so it still reads as too big. */
 
 static int64_t l_parse_int(const char *s, uint32_t len)
 {
@@ -177,9 +177,62 @@ static int64_t l_parse_int(const char *s, uint32_t len)
         else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
         else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
         if (d < 0 || d >= base) break;
+        if (v > (INT64_MAX - d) / base) return INT64_MAX;
         v = v * base + d;
     }
     return v;
+}
+
+static int l_ilit(tn_lower_t *L, uint32_t node_idx, int *out)
+{
+    const tn_tok_t *t = l_tok(L, node_idx);
+    if (!t) return 0;
+    int64_t v = l_parse_int(L->parser->lex->src + t->off, t->len);
+    if (v > INT32_MAX) {
+        l_err(L, BC_E030, t,
+              "unsupported: integer literal does not fit in 32 bits");
+        return 0;
+    }
+    *out = (int)v;
+    return 1;
+}
+
+/* -2147483648 fits, though its digits alone do not. */
+static int l_is_imin(tn_lower_t *L, uint32_t node_idx)
+{
+    const tn_node_t *n = &L->parser->nodes[node_idx];
+    if (n->kind != TN_NK_UNOP || n->flags != TN_UOP_NEG) return 0;
+    uint32_t kid = l_kid(L, node_idx, 0);
+    const tn_node_t *kn = &L->parser->nodes[kid];
+    const tn_tok_t *t = l_tok(L, kid);
+    return t && kn->kind == TN_NK_LITERAL && kn->flags == TN_LIT_INT &&
+           l_parse_int(L->parser->lex->src + t->off, t->len) ==
+               -(int64_t)INT32_MIN;
+}
+
+/* Every int literal under a node that is read but never lowered. */
+static int l_ifit(tn_lower_t *L, uint32_t root)
+{
+    uint32_t stk[256];
+    uint32_t sp = 0;
+    int ok = 1, v;
+    stk[sp++] = root;
+    KA_GUARD(g, TN_MAX_NODES);
+    while (sp > 0 && g--) {
+        uint32_t x = stk[--sp];
+        const tn_node_t *n = &L->parser->nodes[x];
+        uint32_t nk = l_nkids(n);
+        if (l_is_imin(L, x)) continue;
+        if (n->kind == TN_NK_LITERAL && n->flags == TN_LIT_INT &&
+            !l_ilit(L, x, &v))
+            ok = 0;
+        if (nk > 256 - sp) {
+            l_err(L, BC_E030, l_tok(L, x), "unsupported: expression too big");
+            return 0;
+        }
+        for (uint32_t i = 0; i < nk; i++) stk[sp++] = l_kid(L, x, i);
+    }
+    return ok;
 }
 
 static double l_parse_float(const char *s, uint32_t len)
@@ -239,7 +292,8 @@ static uint32_t l_lit(tn_lower_t *L, uint32_t node_idx)
     const char *s = P->lex->src + t->off;
     switch (n->flags) {
     case TN_LIT_INT: {
-        int64_t v = l_parse_int(s, t->len);
+        int v;
+        if (!l_ilit(L, node_idx, &v)) return BIR_VAL_NONE;
         return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, v));
     }
     case TN_LIT_FLOAT: {
@@ -550,6 +604,8 @@ static int l_is_mask(const tn_lower_t *L, uint32_t v)
 static uint32_t l_unop(tn_lower_t *L, uint32_t node_idx)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
+    if (l_is_imin(L, node_idx))
+        return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, INT32_MIN));
     uint32_t operand = l_expr(L, l_kid(L, node_idx, 0));
     if (operand == BIR_VAL_NONE) return BIR_VAL_NONE;
 
@@ -848,11 +904,9 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
                 value = l_kid(L, kid, 0);
                 kn = &L->parser->nodes[value];
             }
-            if (kn->kind == TN_NK_LITERAL && kn->flags == TN_LIT_INT) {
-                const tn_tok_t *t = &L->parser->lex->tokens[kn->tok_off];
-                axis = (int)l_parse_int(L->parser->lex->src + t->off,
-                                         t->len);
-            }
+            if (!l_ifit(L, value)) return BIR_VAL_NONE;
+            if (kn->kind == TN_NK_LITERAL && kn->flags == TN_LIT_INT)
+                (void)l_ilit(L, value, &axis);
         }
         if (axis < 0) axis = 0;
         if (axis > 2) axis = 2;
@@ -868,11 +922,9 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
                 value = l_kid(L, kid, 0);
                 kn = &L->parser->nodes[value];
             }
-            if (kn->kind == TN_NK_LITERAL && kn->flags == TN_LIT_INT) {
-                const tn_tok_t *t = &L->parser->lex->tokens[kn->tok_off];
-                axis = (int)l_parse_int(L->parser->lex->src + t->off,
-                                         t->len);
-            }
+            if (!l_ifit(L, value)) return BIR_VAL_NONE;
+            if (kn->kind == TN_NK_LITERAL && kn->flags == TN_LIT_INT)
+                (void)l_ilit(L, value, &axis);
         }
         if (axis < 0) axis = 0;
         if (axis > 2) axis = 2;
@@ -1435,7 +1487,41 @@ static void l_block(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
-/* Lower `for k in range(start, stop, step)` as a counted loop.
+/* Read the bounds of a range-like call: `range(...)`, `tl.range(...)`
+ * or `tl.static_range(...)`. Only positional arguments are bounds;
+ * step= is honoured as a keyword, and the scheduling hints (num_stages=
+ * and the rest) are ignored. Returns 0 if a bound failed to lower. */
+static int l_for_bounds(tn_lower_t *L, uint32_t iter,
+                        uint32_t *start, uint32_t *stop, uint32_t *step)
+{
+    int nargs = 0;                     /* kid 0 is the 'range' callee */
+    int has_kstep = 0;
+    uint32_t kstep = BIR_VAL_NONE;
+    for (uint32_t i = 1; i < l_nkids(&L->parser->nodes[iter]); i++) {
+        uint32_t kid = l_kid(L, iter, i);
+        if (L->parser->nodes[kid].kind == TN_NK_KEYWORD) {
+            const tn_node_t *kn = &L->parser->nodes[kid];
+            const tn_tok_t *kt = (kn->tok_off < L->parser->lex->num_tokens)
+                                 ? &L->parser->lex->tokens[kn->tok_off] : NULL;
+            if (kt && kt->len == 4 && l_nkids(kn) > 0 &&
+                memcmp(L->parser->lex->src + kt->off, "step", 4) == 0) {
+                has_kstep = 1;
+                kstep = l_expr(L, l_kid(L, kid, 0));
+            }
+            continue;
+        }
+        nargs++;
+    }
+    if (nargs <= 1){ *start=l_const_i32(L,0); *stop=(nargs==1)?l_expr(L,l_kid(L,iter,1)):l_const_i32(L,0); *step=l_const_i32(L,1); }
+    else if (nargs == 2){ *start=l_expr(L,l_kid(L,iter,1)); *stop=l_expr(L,l_kid(L,iter,2)); *step=l_const_i32(L,1); }
+    else { *start=l_expr(L,l_kid(L,iter,1)); *stop=l_expr(L,l_kid(L,iter,2)); *step=l_expr(L,l_kid(L,iter,3)); }
+    if (nargs < 3 && has_kstep) *step = kstep;
+    return *start != BIR_VAL_NONE && *stop != BIR_VAL_NONE &&
+           *step != BIR_VAL_NONE;
+}
+
+/* Lower `for k in range(start, stop, step)` or the `tl.range(...)` /
+ * `tl.static_range(...)` spellings as a counted loop.
  *
  * The counter is a phi built by hand, not an alloca. Stashing k in an
  * alloca and letting mem2reg lift it to a phi (as the CUDA loops do)
@@ -1452,12 +1538,8 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     uint32_t body = l_kid(L, node_idx, 2);
     const tn_node_t *it = &L->parser->nodes[iter];
     if (it->kind != TN_NK_CALL){ l_err(L,99,l_tok(L,iter),"for iterable must be range()"); return; }
-    int nargs = (int)l_nkids(it) - 1;   /* kid 0 is the 'range' callee */
     uint32_t start, stop, step;
-    if (nargs <= 1){ start=l_const_i32(L,0); stop=(nargs==1)?l_expr(L,l_kid(L,iter,1)):l_const_i32(L,0); step=l_const_i32(L,1); }
-    else if (nargs == 2){ start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_const_i32(L,1); }
-    else { start=l_expr(L,l_kid(L,iter,1)); stop=l_expr(L,l_kid(L,iter,2)); step=l_expr(L,l_kid(L,iter,3)); }
-    if (start==BIR_VAL_NONE||stop==BIR_VAL_NONE||step==BIR_VAL_NONE) return;
+    if (!l_for_bounds(L, iter, &start, &stop, &step)) return;
     if (!l_is_int(L,start)||!l_is_int(L,stop)||!l_is_int(L,step)){ l_err(L,99,l_tok(L,iter),"range() arguments must be ints"); return; }
     const be_desc_t *be = be_active();
     if (be != NULL && strcmp(be->name, "tensix") == 0) {
@@ -1708,6 +1790,7 @@ static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
             } else if (is_constexpr) {
                 /* Constexpr without a default keeps a runtime slot, so
                  * existing fixtures (vadd's BLOCK_SIZE) still work. */
+                (void)l_ifit(L, kid);
                 L->param_remap[i] = (uint8_t)num_params;
                 param_types[num_params++] = L->t_i32;
             } else if (is_ptr) {
