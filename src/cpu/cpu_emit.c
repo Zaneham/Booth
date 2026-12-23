@@ -285,8 +285,8 @@ static int is_float_ty(const cpu_mod_t *X,uint32_t ty){
 }
 
 /* A float compare predicate, turned into the unsigned setcc condition that
- * matches ucomiss. NaN is assumed not to show up; the day it does, an isnan
- * guard goes here. */
+ * matches ucomiss. NaN is assumed not to show up, except in UNE, where the
+ * BIR_FCMP case reads the parity flag as well. */
 static int fcmp_cc(uint8_t p){
     switch(p){
     case BIR_FCMP_OEQ: case BIR_FCMP_UEQ: return XCC_E;
@@ -815,6 +815,9 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             eb(X,0x0F);eb(X,0x2E);modrm(X,3,X_XMM0,X_XMM1);                 /* ucomiss xmm0,xmm1 */
             int cc=fcmp_cc(I->subop);
             eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX);         /* setcc al */
+            if (I->subop==BIR_FCMP_UNE){                    /* NaN sets ZF and PF */
+                eb(X,0x0F);eb(X,0x9A);modrm(X,3,0,X_RCX);                   /* setp cl */
+                eb(X,0x08);modrm(X,3,X_RCX,X_RAX); }                        /* or al,cl */
             rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX);   /* movzx rax,al */
             st_val(X,X_RAX,ix); break; }
 
