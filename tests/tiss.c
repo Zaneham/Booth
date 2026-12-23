@@ -33,6 +33,26 @@ static void iss207(void)
 }
 TH_REG("iss", 207, "x86 unsigned divide keeps its sign bit", iss207)
 
+static void iss210(void)
+{
+    static const char *const want[7] = {
+        "add i32 %1, 2147483647", "mul i32 %1, -2147483648",
+        "xor i32 %1, 2147483647", "or i32 %1, 2147483647",
+        "and i32 %1, 2147483647", "sub i32 %1, 2147483647", "fmul f32 %1, 3e+"
+    };
+    static const char msg[] = "integer literal does not fit in 32 bits";
+    int nerr = 0;
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss210_big.py", obuf, TH_BUFSZ), 0);
+    for (const char *p = obuf; (p = strstr(p, msg)) != NULL; p++) nerr++;
+    CHEQ(nerr, 18);     /* three defaults and one per store */
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/iss210.py", obuf, TH_BUFSZ), 0);
+    for (int i = 0; i < 7; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    PASS();
+}
+TH_REG("iss", 210, "triton refuses int literals past 32 bits", iss210)
+
 /* tl.assume and tl.debug_barrier are hints. Sema refused both as unknown
  * intrinsics (E126). They compile now, and the compare an assume names is
  * never lowered, so no icmp reaches the IR. Bad argument counts are E134. */
