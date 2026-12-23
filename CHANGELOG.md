@@ -44,6 +44,12 @@ Booth — Changelog
   real if/else support is #193
   (SubQ, 2026-12-21)
 
+- #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
+  iterables the same as the builtin `range()`. Their scheduling keywords
+  (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are
+  ignored rather than read as the loop step
+  (Torch4084, 2026-12-21)
+
 - #205: In Triton, `tl.maximum`, `tl.minimum` and `tl.abs` keep an int an
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
