@@ -408,7 +408,7 @@ static void encode_flat_global(amd_module_t *A, const minst_t *mi, uint16_t hw_o
            Encoding: global=0xEE, scratch=0xED
            (PDF says OP[20:13] but AMD ISA XML has OP[21:14]) */
         uint8_t enc = is_scratch ? 0xED : 0xEE;
-        uint8_t sve = is_scratch ? 1 : 0;
+        uint8_t sve = (is_scratch && got_addr) ? 1 : 0;
 
         uint32_t dw0 = ((uint32_t)enc << 24) |
                        ((uint32_t)(hw_op & 0xFF) << 14) |

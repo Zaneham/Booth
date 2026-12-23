@@ -46,6 +46,10 @@ Booth — Changelog
   again
   (Zane Hambly, 2026-12-23)
 
+- #272: at gfx1200, scratch loads and stores with no address register
+  no longer add v0 to the offset
+  (Zane Hambly, 2026-12-23)
+
 ### Frontend
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
