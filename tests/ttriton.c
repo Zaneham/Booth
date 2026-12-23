@@ -250,6 +250,42 @@ static void tri14(void)
 }
 TH_REG("tri", 14, "lower matmul kloop", tri14)
 
+static void tri47(void)
+{
+    float a[8], b[8], c[16];
+    FILE *f;
+    size_t got;
+    int i, m, n, rc;
+
+    for (i = 0; i < 8; i++) { a[i] = (float)(i + 1); b[i] = (float)(10 * (i + 1)); }
+    for (i = 0; i < 16; i++) c[i] = -7.0f;
+    f = fopen("build/tka.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(a, sizeof(float), 8, f);
+    fclose(f);
+    f = fopen("build/tkb.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(b, sizeof(float), 8, f);
+    fclose(f);
+    f = fopen("build/tkc.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 16, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_matmul_k.py matmul_k --cpu --grid 1 --block 1 "
+                "in:build/tka.bin in:build/tkb.bin io:build/tkc.bin "
+                "i32:2 i32:2 i32:1 i32:4 i32:1 i32:4 i32:1");
+    CHEQ(rc, 0);
+    f = fopen("build/tkc.bin", "rb");
+    CHECK(f != NULL);
+    got = fread(c, sizeof(float), 16, f);
+    fclose(f);
+    CHEQ((int)got, 16);
+    for (m = 0; m < 4; m++) for (n = 0; n < 4; n++)
+        CHECK(c[m * 4 + n] == a[m * 2] * b[n] + a[m * 2 + 1] * b[4 + n]);
+    PASS();
+}
+TH_REG("tri", 47, "a ten-parameter kernel runs on the CPU", tri47)
+
 /* ============================================================
  * BIR Lowering
  * ============================================================ */

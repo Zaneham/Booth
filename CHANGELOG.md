@@ -21,6 +21,10 @@ Booth — Changelog
   names a block with the same number
   (Zane Hambly, 2026-12-23)
 
+- #283: `kath run --cpu` passes any number of kernel arguments, through
+  a small x86-64 trampoline
+  (Zane Hambly, 2026-12-23)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -149,6 +153,9 @@ Booth — Changelog
 - #253: a `dif` test family that builds each kernel several ways and
   checks they agree, and a DCE fix it found for `&&` in loop conditions
   with mem2reg off
+  (Zane Hambly, 2026-12-23)
+
+- #283: the comment count in `make rules` reports and no longer fails
   (Zane Hambly, 2026-12-23)
 
 ## Booth 0.6.1

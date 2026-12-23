@@ -69,7 +69,8 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/host/hgen.c \
           runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c
 
-OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o)
+ASMSRC  = src/exec/ce_x64.S
+OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o) $(ASMSRC:%.S=$(OBJDIR)/%.o)
 TARGET  = kath
 
 # The examples and the NVIDIA harness: compiled, never linked, so they meet the
@@ -84,6 +85,10 @@ $(TARGET): $(OBJECTS)
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) -c $< -o $@
 
 # ---- Test Suite ----
 TCFLAGS = -std=c99 -MMD -MP -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O0 -g \
