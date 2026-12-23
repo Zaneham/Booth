@@ -240,3 +240,60 @@ static void iss166(void)
     PASS();
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
+
+/* The Python spellings share the tl.* lowering, including the int path. */
+static void iss220(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220.py",
+                    obuf, TH_BUFSZ);
+
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    CHECK(strstr(obuf, "fmin ") != NULL);
+    CHECK(strstr(obuf, "fmax ") != NULL);
+    CHECK(strstr(obuf, "fabs ") != NULL);
+    rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220_int.py",
+                obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "sitofp") == NULL);
+    CHNE(strstr(obuf, "select i32 "), NULL);
+    CHNE(strstr(obuf, "icmp slt i32 "), NULL);
+    CHNE(strstr(obuf, "sub i32 0, "), NULL);
+    PASS();
+}
+TH_REG("iss", 220, "min, max and abs lower like tl. calls", iss220)
+
+/* Wrong arities must be refused instead of silently dropping arguments. */
+static void iss229(void)
+{
+    int rc = tt221("tests/iss229_min_arity.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "minimum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_max_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "maximum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_abs_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "abs takes one argument") != NULL);
+    PASS();
+}
+TH_REG("iss", 229, "min, max and abs check their argument counts", iss229)
+
+/* A builtin with no intrinsic id names itself in the diagnostic. */
+static void iss230(void)
+{
+    int rc = tt221("tests/iss230_len.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "builtin 'len' not yet lowered") != NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    PASS();
+}
+TH_REG("iss", 230, "a builtin with no id names itself", iss230)

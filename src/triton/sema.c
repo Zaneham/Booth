@@ -198,9 +198,12 @@ typedef struct { const char *name; uint8_t kind; uint32_t aux; }
 static const tn_builtin_t tn_py_builtins[] = {
     {"range", TN_SYM_INTRINSIC, 0},   /* aux=0 means "builtin range" */
     {"len",   TN_SYM_INTRINSIC, 0},
-    {"min",   TN_SYM_INTRINSIC, 0},
-    {"max",   TN_SYM_INTRINSIC, 0},
-    {"abs",   TN_SYM_INTRINSIC, 0},
+    /* min, max and abs are the tl.minimum, tl.maximum and tl.abs
+     * spellings the kernels actually write, so they take those ids and
+     * lower down the same path (#220). */
+    {"min",   TN_SYM_INTRINSIC, TN_TLI_MINIMUM},
+    {"max",   TN_SYM_INTRINSIC, TN_TLI_MAXIMUM},
+    {"abs",   TN_SYM_INTRINSIC, TN_TLI_ABS},
     {"int",   TN_SYM_TYPE,      0},
     {"float", TN_SYM_TYPE,      0},
     {"bool",  TN_SYM_TYPE,      0},
