@@ -137,6 +137,7 @@ static const tfam_t fam_order[] = {
     { "mtu", "tmtu.c",      "multiple translation units", 2 },
     { "rpi", "trpi.c",      "shipped-bug regressions",  2 },
     { "iss", "tiss.c",      "named after an issue",     2 },
+    { "dif", "tdif.c",      "built several ways",       2 },
 };
 
 #define NFAM ((int)(sizeof(fam_order) / sizeof(fam_order[0])))

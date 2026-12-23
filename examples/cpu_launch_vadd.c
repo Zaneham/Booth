@@ -37,7 +37,7 @@ int main(void)
     int ok = 1;
     for (int i = 0; i < N; i++) {
         float want = (float)i + (float)(10 * i);
-        printf("out[%d] = %g (expect %g)\n", i, out[i], want);
+        printf("out[%d] = %g (expect %g)\n", i, (double)out[i], (double)want);
         if (out[i] != want) ok = 0;
     }
     printf(ok ? "OK: Triton vector_add ran on the CPU.\n"

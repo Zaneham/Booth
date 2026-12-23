@@ -187,40 +187,31 @@ static void compact(opt_t *S)
     for (uint32_t i = 0; i < old_num_insts; i++)
         S->inst_renum[i] = OPT_UNDEF;
 
-    uint32_t new_idx = S->base_inst;
-    for (uint32_t bi = 0; bi < S->num_blocks; bi++) {
-        uint32_t abs_b = S->base_block + bi;
-        const bir_block_t *B = &M->blocks[abs_b];
-        for (uint32_t j = 0; j < B->num_insts; j++) {
-            uint32_t ii = B->first_inst + j;
-            if ((S->dead[ii / 32] >> (ii % 32)) & 1) continue;
-            S->inst_renum[ii] = new_idx++;
+    uint32_t end = S->base_inst + S->num_insts;
+    uint32_t wr = S->base_inst;
+    for (uint32_t ii = S->base_inst; ii < end && ii < old_num_insts; ii++) {
+        if ((S->dead[ii / 32] >> (ii % 32)) & 1) continue;
+        S->inst_renum[ii] = wr;
+        if (wr != ii) {
+            M->insts[wr] = M->insts[ii];
+            M->inst_lines[wr] = M->inst_lines[ii];
         }
+        wr++;
     }
 
-    uint32_t new_total = new_idx - S->base_inst;
+    uint32_t new_total = wr - S->base_inst;
 
-    /* Compact in-place: write cursor <= read cursor since we only
-     * remove instructions, so no scratch buffer needed. */
-    uint32_t wr = S->base_inst;
     for (uint32_t bi = 0; bi < S->num_blocks; bi++) {
-        uint32_t abs_b = S->base_block + bi;
-        const bir_block_t *B = &M->blocks[abs_b];
-        uint32_t block_start = wr;
+        bir_block_t *B = &M->blocks[S->base_block + bi];
+        uint32_t first = S->base_inst, live = 0;
         for (uint32_t j = 0; j < B->num_insts; j++) {
             uint32_t ii = B->first_inst + j;
-            if ((S->dead[ii / 32] >> (ii % 32)) & 1) continue;
-            if (wr != ii) {
-                M->insts[wr] = M->insts[ii];
-                /* The line table is indexed by instruction position, so it
-                 * has to move with them or every line past the first dead
-                 * instruction points at the wrong source. */
-                M->inst_lines[wr] = M->inst_lines[ii];
-            }
-            wr++;
+            if (ii >= old_num_insts || S->inst_renum[ii] == OPT_UNDEF) continue;
+            if (live == 0) first = S->inst_renum[ii];
+            live++;
         }
-        M->blocks[abs_b].first_inst = block_start;
-        M->blocks[abs_b].num_insts = wr - block_start;
+        B->first_inst = first;
+        B->num_insts = live;
     }
 
     F->total_insts = new_total;

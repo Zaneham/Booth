@@ -60,7 +60,7 @@ int main(void)
     printf("C =\n");
     for (int m = 0; m < M; m++) {
         printf(" ");
-        for (int n = 0; n < N; n++) printf(" %8.3f", c[m * N + n]);
+        for (int n = 0; n < N; n++) printf(" %8.3f", (double)c[m * N + n]);
         printf("\n");
     }
     printf(ok ? "OK: Triton matmul ran on the CPU, matches host reference.\n"

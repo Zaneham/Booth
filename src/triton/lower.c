@@ -390,20 +390,28 @@ static int l_bop_float(int bop)
     }
 }
 
-/* Value-level binop: dispatch ptr+int -> GEP, float -> FADD..., int ->
- * ADD... Shared by x op y, x op= y and the per-element tile path. As in
- * Python, `/` is a float divide whatever goes in and `//` rounds down. */
+/* Value-level binop: ptr+int -> GEP, float -> FADD..., int -> ADD... Shared
+ * by l_binop, the per-element tile path and `x op= y`. As in Python, `/` is
+ * a float divide whatever goes in and `//` rounds down. */
 static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
 {
     if (lhs == BIR_VAL_NONE || rhs == BIR_VAL_NONE) return BIR_VAL_NONE;
     uint32_t lt = l_val_type(L, lhs), rt = l_val_type(L, rhs);
     int lk = l_type_kind(L, lt), rk = l_type_kind(L, rt);
 
-    if (bop == TN_BOP_ADD && (lk == BIR_TYPE_PTR || rk == BIR_TYPE_PTR)) {
+    if (lk == BIR_TYPE_PTR || rk == BIR_TYPE_PTR) {
         uint32_t base = (lk == BIR_TYPE_PTR) ? lhs : rhs;
         uint32_t idx  = (lk == BIR_TYPE_PTR) ? rhs : lhs;
         uint32_t bt   = (lk == BIR_TYPE_PTR) ? lt  : rt;
         if (!l_is_int(L, idx)) return BIR_VAL_NONE;
+        if (bop == TN_BOP_SUB && lk == BIR_TYPE_PTR) {
+            /* ptr - n is ptr + (-n), so n is scaled like any other offset */
+            uint32_t neg = l_emit(L, BIR_SUB, L->t_i32, 0);
+            l_op(L, neg, l_const_i32(L, 0)); l_op(L, neg, idx);
+            idx = neg;
+        } else if (bop != TN_BOP_ADD) {
+            return BIR_VAL_NONE;
+        }
         uint32_t inst = l_emit(L, BIR_GEP, bt, 0);
         l_op(L, inst, base); l_op(L, inst, idx);
         return inst;
@@ -429,6 +437,15 @@ static uint32_t l_emit_binop(tn_lower_t *L, int bop, uint32_t lhs, uint32_t rhs)
     return inst;
 }
 
+static void l_bop_err(tn_lower_t *L, uint32_t node, uint32_t a, uint32_t b)
+{
+    int ptr = l_type_kind(L, l_val_type(L, a)) == BIR_TYPE_PTR ||
+              l_type_kind(L, l_val_type(L, b)) == BIR_TYPE_PTR;
+    l_err(L, 132, l_tok(L, node),
+          ptr ? "a pointer only takes + or - with an int offset"
+              : "binop not yet lowered");
+}
+
 static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
 {
     const tn_node_t *n = &L->parser->nodes[node_idx];
@@ -436,7 +453,7 @@ static uint32_t l_binop(tn_lower_t *L, uint32_t node_idx)
     uint32_t rhs = l_expr(L, l_kid(L, node_idx, 1));
     uint32_t r = l_emit_binop(L, (int)n->flags, lhs, rhs);
     if (r == BIR_VAL_NONE && lhs != BIR_VAL_NONE && rhs != BIR_VAL_NONE)
-        l_err(L, 132, l_tok(L, node_idx), "binop not yet lowered");
+        l_bop_err(L, node_idx, lhs, rhs);
     return r;
 }
 
@@ -1027,6 +1044,16 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
                    : l_const_i32(L, 0);
     }
 
+    case TN_TLI_ASSUME:     /* hint: the condition is never lowered */
+        if (nk != 2)
+            l_err(L, 134, l_tok(L, call_idx), "tl.assume takes one condition");
+        return BIR_VAL_NONE;
+
+    case TN_TLI_DEBUG_BARRIER:
+        if (nk != 1)
+            l_err(L, 134, l_tok(L, call_idx), "tl.debug_barrier takes no arguments");
+        return BIR_VAL_NONE;
+
     default: {
         /* Everything else is not yet lowered. The diagnostic includes
          * the intrinsic name so the missing one is clear. */
@@ -1550,9 +1577,7 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         uint32_t rhs_val = l_expr(L, rhs_idx);
         if (old_val == BIR_VAL_NONE || rhs_val == BIR_VAL_NONE) break;
 
-        /* Map TN_AUG_* onto TN_BOP_* to reuse l_emit_binop.
-         * The codes line up for the common arithmetic ops because the
-         * enums share the same order. */
+        /* Map TN_AUG_* onto TN_BOP_* to reuse l_emit_binop. */
         int bop = -1;
         switch (n->flags) {
         case TN_AUG_ADD:  bop = TN_BOP_ADD;  break;
@@ -1575,7 +1600,7 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
 
         uint32_t inst = l_emit_binop(L, bop, old_val, rhs_val);
         if (inst == BIR_VAL_NONE) {
-            l_err(L, 132, l_tok(L, node_idx), "binop not yet lowered");
+            l_bop_err(L, node_idx, old_val, rhs_val);
             break;
         }
 

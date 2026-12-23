@@ -2676,6 +2676,13 @@ static void sapld(const nv_minst_t *I)
     safire(w, &x, 0u);
 }
 
+static int sabkvia(uint32_t via)
+{
+    for (uint32_t i = 0; i < sast.cf.nbk; i++)
+        if (sast.cf.bk[i].via == via) return 1;
+    return 0;
+}
+
 static void sactl(const nv_minst_t *I)
 {
     lt_nrw_t x;
@@ -2687,6 +2694,9 @@ static void sactl(const nv_minst_t *I)
     if (I->op == (uint16_t)NV_BRA_PRED) p = saprd(&I->ops[0]);
     lb = (int32_t)satgt(I->op == (uint16_t)NV_BRA_PRED ? &I->ops[1]
                                                        : &I->ops[0]);
+    if (I->op == (uint16_t)NV_BRA && sast.cf.cur + 1u == (uint32_t)lb &&
+        sast.cf.rd[sast.cf.cur] == (uint16_t)LT_NV_NOIX &&
+        sast.cf.back[sast.cf.cur] == 0u && !sabkvia(sast.cf.cur)) return;
     sast.gate = (uint8_t)LT_NV_PT;
     sabrk(sast.cf.cur, 1u, p);
     sadrn();

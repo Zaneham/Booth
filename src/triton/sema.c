@@ -71,6 +71,8 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"static_print",    TN_TLI_STATIC_PRINT,  0},
     {"device_assert",   TN_TLI_DEVICE_ASSERT, 0},
     {"device_print",    TN_TLI_DEVICE_PRINT,  0},
+    {"assume",          TN_TLI_ASSUME,        0},
+    {"debug_barrier",   TN_TLI_DEBUG_BARRIER, 0},
 
     /* The constexpr marker is technically a type but listed here
      * because it shows up wherever a parameter annotation would. */
@@ -1150,6 +1152,13 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
         tn_shape_t b = s_infer_expr(S, s_kid(S, call_idx, 2));
         return s_broadcast(a, b);
     }
+
+    case TN_TLI_ASSUME:     /* the condition is checked, then dropped */
+        if (nk >= 2) (void)s_infer_expr(S, s_kid(S, call_idx, 1));
+        return s_scalar(0);
+
+    case TN_TLI_DEBUG_BARRIER:
+        return s_scalar(0);
 
     case TN_TLI_CDIV:
         return s_scalar(TN_TLI_INT32);

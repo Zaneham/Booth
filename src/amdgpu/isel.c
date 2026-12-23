@@ -1,6 +1,8 @@
 #include "amdgpu.h"
 #include "backend.h"
 #include "barracuda.h"
+#include "bir_wide.h"
+#include <stdio.h>
 #include <string.h>
 
 /*
@@ -1268,7 +1270,7 @@ static void isel_conversion(uint32_t idx, const bir_inst_t *I, int div)
         };
         for (int mi = 0; mi < (int)(sizeof m1 / sizeof m1[0]); mi++) {
             if (m1[mi].bo == I->op) {
-                emit1(m1[mi].ao, mop_vreg_v((uint16_t)vr), ensure_vgpr(src));
+                emit1((uint16_t)m1[mi].ao, mop_vreg_v((uint16_t)vr), ensure_vgpr(src));
                 break;
             }
         }
@@ -2381,7 +2383,7 @@ static void isel_mfrg(const bir_inst_t *I)
     }
     uint16_t mop = mfma_op_tab[I->subop];
     const amd_mfma_t *sh = amd_mfsh(mop);
-    if (!sh || amd_mfop(sh, S.amd->target) == MFMA_NONE) {
+    if (!sh || amd_mfop(sh, (int)S.amd->target) == MFMA_NONE) {
         isel_refuse("this MFMA shape on this CDNA target"); return;
     }
     S.mf->uses_mfma = 1;
@@ -2544,12 +2546,36 @@ static void scan_kernel_needs(const bir_func_t *F)
 
 /* ---- Main Instruction Selection Loop ---- */
 
+static int amd_w64(const bir_func_t *F)
+{
+    char what[64];
+    uint32_t glue = 0;
+
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &S.bir->blocks[F->first_block + b];
+        for (uint32_t k = 0; k < B->num_insts; k++) {
+            uint32_t i = B->first_inst + k;
+            int op = S.bir->insts[i].op;
+            if (!bir_wtch(S.bir, i)) continue;
+            if (op == BIR_ZEXT || op == BIR_TRUNC || op == BIR_SHL
+                || op == BIR_LSHR || op == BIR_OR) { glue++; continue; }
+            if (op == BIR_PARAM) snprintf(what, sizeof what, "a 64-bit integer parameter");
+            else snprintf(what, sizeof what, "%s on a 64-bit integer", bir_op_name(op));
+            isel_refuse(what);
+            return 1;
+        }
+    }
+    if (glue > 0) isel_refuse("a 64-bit integer");
+    return glue > 0;
+}
+
 static void isel_function(uint32_t fi)
 {
     const bir_module_t *M = S.bir;
     amd_module_t *A = S.amd;
     const bir_func_t *F = &M->funcs[fi];
 
+    (void)amd_w64(F);
     S.func_idx = fi;
     S.func_first_inst = (F->num_blocks > 0) ? M->blocks[F->first_block].first_inst : 0;
     S.func_first_block = F->first_block;
