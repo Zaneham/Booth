@@ -35,6 +35,11 @@ Booth — Changelog
 
 ### Backends
 
+- #67: on AMD, the constants -1 to -16 reach the binary as themselves. They
+  came out one too high, and -1 as 64, so `a & -5` ran as `a & -4` while the
+  listing still said -5
+  (Amrendra Singh, 2026-12-23)
+
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
