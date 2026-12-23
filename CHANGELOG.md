@@ -164,6 +164,11 @@ Booth — Changelog
 - #283: the comment count in `make rules` reports and no longer fails
   (Zane Hambly, 2026-12-23)
 
+- #295: Latimer finally joins the CI! Every test kernel is built as hsaco
+  for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
+  and each is run on Latimer's translator and under its emulator
+  (Zane Hambly, 2026-12-24)
+
 ## Booth 0.6.1
 
 ### Backends
