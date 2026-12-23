@@ -154,6 +154,13 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+- #281: Comparing two ints of different widths converts both to the type C
+  compares them in, so `int < int64_t` builds for AMD instead of being
+  refused. The other targets built it with the operands as they were and
+  the sign of the left one, which could give the wrong answer. `-1 < 1u` is
+  false now, as in C
+  (tlmreact, 2026-12-23)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and

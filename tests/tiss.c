@@ -240,3 +240,18 @@ static void iss166(void)
     PASS();
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
+
+/* Every compare in the kernel but the last is true, and each one goes wrong
+ * if a side is cut to 32 bits, or widened or compared under the wrong sign. */
+static void iss281(void)
+{
+    int32_t o[8];
+
+    CHECK(is_obj("tests/iss281.cu", "mixw", "", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 511);
+    CHECK(is_obj("tests/iss281.cu", "mixw", "-fwide", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 511);
+    CHEQ(th_run(BC_BIN " --amdgpu --gfx942 tests/iss281.cu -o build/iss.s", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 281, "ints of mixed width compare as C does", iss281)
