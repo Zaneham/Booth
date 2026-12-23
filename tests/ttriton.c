@@ -856,7 +856,7 @@ static void tri46(void)
 }
 TH_REG("tri", 46, "an if refuses as an if, not as a for", tri46)
 
-static void tri47(void)
+static void tri48(void)
 {
     int rc = tt_run("--triton --ir tests/tri_vadd.py");
     CHEQ(rc, 0);
@@ -866,9 +866,9 @@ static void tri47(void)
     CHECK(strstr(obuf, "ignored") == NULL);
     PASS();
 }
-TH_REG("tri", 47, "mask= guards tl.load and tl.store", tri47)
+TH_REG("tri", 48, "mask= guards tl.load and tl.store", tri48)
 
-static void tri48(void)
+static void tri49(void)
 {
     float x[16], o[16];
     FILE *f;
@@ -896,9 +896,9 @@ static void tri48(void)
     for (i = 11; i < 16; i++) CHECK(o[i] == -1.0f);
     PASS();
 }
-TH_REG("tri", 48, "masked-off lanes read other= or zero", tri48)
+TH_REG("tri", 49, "masked-off lanes read other= or zero", tri49)
 
-static void tri49(void)
+static void tri50(void)
 {
     int rc = tt_run("--triton --ir tests/tri_mmask.py");
     CHEQ(rc, 0);
@@ -910,4 +910,4 @@ static void tri49(void)
     CHEQ(rc, 0);
     PASS();
 }
-TH_REG("tri", 49, "mask= on 2-D tiles guards each element", tri49)
+TH_REG("tri", 50, "mask= on 2-D tiles guards each element", tri50)
