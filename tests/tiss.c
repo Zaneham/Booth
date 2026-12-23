@@ -156,3 +156,31 @@ static void iss252(void)
     PASS();
 }
 TH_REG("iss", 252, "i64 split into i32 pairs, same answers", iss252)
+
+/* tl.range and tl.static_range are the scheduled spellings of range, and
+ * used to stop sema as unknown intrinsics (E126). Five kernels, so five
+ * loops: plain, a positional step, scheduling keywords, step= as a
+ * keyword, and static_range. A keyword counted as a positional arg is
+ * read as the step and the loop vanishes, so the hinted kernel is the
+ * trap, and step= has to stay a bound. */
+static void iss216(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir tests/iss216.py", obuf, TH_BUFSZ);
+    int phis = 0, cmps = 0, sevens = 0;
+
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E126") == NULL);
+    for (const char *p = obuf; (p = strstr(p, "phi i32 ")) != NULL; p++) phis++;
+    for (const char *p = obuf; (p = strstr(p, "icmp slt i32 ")) != NULL; p++) cmps++;
+    for (const char *p = obuf; (p = strstr(p, ", 7\n")) != NULL; p++) sevens++;
+    CHEQ(phis, 5);
+    CHEQ(cmps, 5);
+    CHEQ(sevens, 1);
+    CHECK(strstr(obuf, "store f32 1, ") != NULL);
+    CHECK(strstr(obuf, "store f32 2, ") != NULL);
+    CHECK(strstr(obuf, "store f32 3, ") != NULL);
+    CHECK(strstr(obuf, "store f32 4, ") != NULL);
+    CHECK(strstr(obuf, "store f32 5, ") != NULL);
+    PASS();
+}
+TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
