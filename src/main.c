@@ -145,7 +145,8 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     if (!cfg->no_dce)     bir_dce(bir);
     if (cfg->wide >= 0 ? cfg->wide
         : (be_active() != NULL && (be_active()->feats & BE_F_WIDE) != 0)) {
-        rc = bir_wide(bir);
+        rc = bir_wide(bir, be_active() != NULL
+                           && (be_active()->feats & BE_F_WIDE) != 0);
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
         if (!cfg->no_dce)   bir_dce(bir);
