@@ -69,6 +69,14 @@ Booth — Changelog
 
 ### Frontend
 
+- #220: In Triton, the `min`, `max` and `abs` builtins lower to
+  `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
+  "intrinsic tl.?". They were in the builtin table with no intrinsic id,
+  so the lowerer saw id 0 and named the missing intrinsic `?`. A builtin
+  that still has no id (`len`) now reports its own spelling instead of
+  `tl.?`
+  (Goldloli, 2026-12-21)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused

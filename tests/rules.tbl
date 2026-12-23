@@ -6,4 +6,4 @@ alloc    96     allocation calls
 fnptr    24     function pointers
 long     147    functions over 60 lines
 comment  8000   comment lines
-snprintf 83     snprintf calls whose return is discarded
+snprintf 84     snprintf calls whose return is discarded
