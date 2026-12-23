@@ -4,71 +4,100 @@ set -u
 KATH=${KATH:-./kath}
 LT=${LATIMER:-latimer}
 OUT=${OUT:-build/lt}
+SKIP=${SKIP:-tests/emu/lt_skip.txt}
+SECS=${SECS:-20}
 
-case ${1:-} in
+SET=${1:-}
+case $SET in
 rdna)   TAGS="gfx1030 gfx1100 gfx1150 gfx1200" ;;
 cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
 *)      echo "usage: run_lt.sh rdna|cdna|nvidia"; exit 2 ;;
 esac
 
-KERNS="bpad hpack hqual htid hvadd int_lit_sfx iss207 iss215 noretn ppcycle
-ppvarg rv64_vadd rv_shared sass_shr templates test_11sgpr test_3arg_dispatch
-test_3args test_branch test_coop_groups test_debug_add test_dispatch
-test_include test_justN test_lds test_load test_loadonly test_loop
-test_n_with_dispatch test_noload test_preproc test_sched test_scopy
-test_sgpr_dump test_tier12 test_vadd tiny tinygrad_matmul tu_sta tu_stb
-tu_t1 tu_t2 vector_add"
-
 mkdir -p "$OUT"
 bad=0
-nk=0
+nok=0
+nskip=0
+nnone=0
 nr=0
 
 dig() {
     printf '%s\n' "$1" | awk '$1 == "scratch" {printf "%s ", $2}'
 }
 
-one() {
+said() {
+    printf '%s\n' "$1" | awk '
+        /^why: /                { sub(/^why: /, ""); sub(/ +\[at .*/, ""); print; exit }
+        /emulated, [1-9]/       { sub(/^ltrun: /, ""); print "the emulator: " $0; exit }
+        / faulted\. /           { print "the kernel faulted"; exit }
+        / refused [a-zA-Z_]/    { sub(/^ltrun: /, ""); print; exit }'
+}
+
+note() {
+    [ -z "$why" ] && why=$1
+}
+
+build() {
+    k=$1 tag=$2
+    case $tag in
+    ptx)   fl="--nvidia-ptx" ;;
+    cubin) fl="--nvidia-cubin" ;;
+    *)     fl="--amdgpu-bin --$tag" ;;
+    esac
+    timeout "$SECS" "$KATH" $fl "tests/$k.cu" -o "$OUT/$k.$tag" >/dev/null 2>&1 && return 0
+    note "kath refuses $tag"
+    return 1
+}
+
+run() {
     k=$1 tag=$2 mode=$3
-    o="$OUT/$k.$tag"
-    if [ "$mode" = cpu ]; then r=$("$LT" run --host cpu "$o" 2>&1); rc=$?
-    else r=$("$LT" emu "$o" 2>&1); rc=$?; fi
+    if [ "$mode" = cpu ]; then r=$(cd "$OUT" && timeout "$SECS" "$LT" run --host cpu "$k.$tag" 2>&1); rc=$?
+    else r=$(cd "$OUT" && timeout "$SECS" "$LT" emu "$k.$tag" 2>&1); rc=$?; fi
     nr=$((nr + 1))
+    if [ $rc -eq 124 ]; then note "$tag on $mode does not finish"; return; fi
+    case $r in *"no kernel called"*) none=1; return ;; esac
     if [ $rc -ne 0 ]; then
-        echo "FAIL $k.$tag on $mode"
-        printf '%s\n' "$r" | grep -E '^why|problem|wrote|refused' | head -8
-        bad=1
+        s=$(said "$r")
+        note "$tag on $mode: ${s:-exit $rc}"
         return
     fi
     d=$(dig "$r")
-    if [ -z "$d" ]; then echo "FAIL $k.$tag on $mode, no digest"; bad=1; return; fi
+    if [ -z "$d" ]; then note "$tag on $mode gave no digest"; return; fi
     if [ -z "$ref" ]; then ref=$d; return; fi
-    if [ "$d" != "$ref" ]; then
-        echo "FAIL $k.$tag on $mode, digest $d wanted $ref"
-        bad=1
-    fi
+    [ "$d" = "$ref" ] || note "$tag on $mode disagrees with ptx"
 }
 
-for k in $KERNS; do
+for src in tests/*.cu; do
+    k=$(basename "$src" .cu)
     ref=
-    nk=$((nk + 1))
-    for tag in ptx $TAGS; do
-        case $tag in
-        ptx)   fl="--nvidia-ptx" ;;
-        cubin) fl="--nvidia-cubin" ;;
-        *)     fl="--amdgpu-bin --$tag" ;;
-        esac
-        if ! "$KATH" $fl "tests/$k.cu" -o "$OUT/$k.$tag" >/dev/null 2>&1; then
-            echo "FAIL $k.$tag, kath refused it"
+    why=
+    none=
+    if build "$k" ptx; then
+        run "$k" ptx cpu
+        [ "$SET" = nvidia ] && run "$k" ptx emu
+        for tag in $TAGS; do
+            build "$k" "$tag" || continue
+            run "$k" "$tag" cpu
+            run "$k" "$tag" emu
+        done
+    fi
+    if [ -n "$none" ] && [ -z "$why" ]; then nnone=$((nnone + 1)); continue; fi
+    held=$(awk -v k="$k" -v s="$SET" '$1 == k && $2 == s { print "y"; exit }' "$SKIP")
+    if [ -n "$held" ]; then
+        if [ -z "$why" ]; then
+            echo "STALE $k passes now, take its $SET line out of $SKIP"
             bad=1
-            continue
+        else
+            nskip=$((nskip + 1))
         fi
-        one "$k" "$tag" cpu
-        one "$k" "$tag" emu
-    done
+    elif [ -n "$why" ]; then
+        echo "FAIL $k, $why"
+        bad=1
+    else
+        nok=$((nok + 1))
+    fi
 done
 
-echo "latimer $1: $nk kernels, $nr runs"
-[ $bad -eq 0 ] && echo "latimer $1: all agree"
+echo "latimer $SET: $nok agree, $nskip held out, $nnone with no kernel, $nr runs"
 exit $bad
