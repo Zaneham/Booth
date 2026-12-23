@@ -94,7 +94,11 @@ static void tmppath(char *buf, size_t n, const char *base, const char *ext)
 /* target name -> the backend flag that selects it and the artefact extension. */
 static const char *t_flag(const char *target)
 {
+#if defined(__riscv) && __riscv_xlen == 64
+    if (streq(target, "cpu"))   return "--rv64";
+#else
     if (streq(target, "cpu"))   return "--cpu";
+#endif
     if (streq(target, "nvptx")) return "--nvidia-ptx";
     return NULL;
 }

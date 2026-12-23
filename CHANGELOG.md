@@ -25,6 +25,9 @@ Booth — Changelog
   a small x86-64 trampoline
   (Zane Hambly, 2026-12-23)
 
+- #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
+  (Zane Hambly, 2026-12-24)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -59,6 +62,10 @@ Booth — Changelog
   hidden dispatch fields. Its kernarg buffer now matches the emitter's
   offsets
   (jay23606, 2026-12-21)
+
+- #303: RV64 kernels with a frame over 2 KB no longer move the stack pointer
+  the wrong way
+  (Zane Hambly, 2026-12-24)
 
 ### Frontend
 
