@@ -38,6 +38,10 @@ Booth — Changelog
   parameters are refused for now
   (Zane Hambly, 2026-12-23)
 
+- #271: on AMD, 64-bit kernel parameters and 64-bit pointer indices compile
+  again
+  (Zane Hambly, 2026-12-23)
+
 ### Frontend
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
