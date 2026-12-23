@@ -54,6 +54,12 @@ Booth — Changelog
   no longer add v0 to the offset
   (Zane Hambly, 2026-12-23)
 
+- #282: on AMD, a pointer kept on the stack gets its buffer's base back when
+  it is loaded, instead of addressing from zero. At `-O0` that was every
+  pointer parameter. A slot that may hold pointers to different buffers, or
+  a pointer and a null, is refused
+  (tlmreact, 2026-12-23)
+
 - #230: the saxpy example's launcher laid out its kernel arguments wrongly.
   It read `n` at byte 20, where the emitter puts it at 24, and left out the
   hidden dispatch fields. Its kernarg buffer now matches the emitter's

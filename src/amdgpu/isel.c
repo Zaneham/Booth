@@ -34,6 +34,15 @@ static struct {
     uint32_t        scratch_offset;
     uint8_t         has_scratch;    /* BIR pre-scan: function uses alloca */
 
+    /* Which SGPR pair the pointers in the frame were stored with */
+    #define AMD_MAX_PSLOT 4096
+    struct {
+        uint32_t lo, hi;        /* frame bytes, hi exclusive */
+        uint16_t base;          /* 0xFFFF = none, or more than one */
+        uint16_t read;          /* a load already took this base */
+    } pslot[AMD_MAX_PSLOT];
+    uint32_t        npslot;
+
     /* LDS (shared memory) offset tracking */
     uint32_t        lds_offset;
 
@@ -1290,6 +1299,114 @@ static void isel_conversion(uint32_t idx, const bir_inst_t *I, int div)
     }
 }
 
+/* ---- Pointers in Scratch ----
+ *
+ * A pointer is an offset in a VGPR and a base in an SGPR pair, and only the
+ * offset goes to scratch. The pair is reserved for the whole kernel, so the
+ * load can have it back as long as every store it might see used the same
+ * one. A slot that has met two buffers can't say which it holds, and gets
+ * refused when somebody reads it. */
+
+static void isel_refuse(const char *what);
+
+static uint32_t val_type(uint32_t v)
+{
+    uint32_t i = BIR_VAL_INDEX(v);
+    if (v == BIR_VAL_NONE) return 0xFFFFFFFF;
+    if (BIR_VAL_IS_CONST(v))
+        return i < S.bir->num_consts ? S.bir->consts[i].type : 0xFFFFFFFF;
+    return i < S.bir->num_insts ? S.bir->insts[i].type : 0xFFFFFFFF;
+}
+
+/* Frame bytes an address can reach: what it points at if the offset is
+ * known, its alloca if not, and the whole frame if we lose the trail. */
+static void ps_rng(uint32_t addr, uint32_t *lo, uint32_t *hi)
+{
+    const bir_module_t *M = S.bir;
+    uint32_t v = addr;
+
+    *lo = 0;
+    *hi = 0xFFFFFFFF;
+    KA_GUARD(g, 64);
+    while (g--) {
+        if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) return;
+        if (KA_CHK(v, M->num_insts)) return;
+        const bir_inst_t *I = &M->insts[v];
+        int32_t off = S.amd->val_scroff[v];
+        if (off >= 0 && (v == addr || I->op == BIR_ALLOCA)) {
+            *lo = (uint32_t)off;
+            *hi = *lo + pointee_size(I->type);
+            return;
+        }
+        if (I->op != BIR_GEP && I->op != BIR_BITCAST) return;
+        v = get_op(I, 0);
+    }
+}
+
+static void ps_add(uint32_t lo, uint32_t hi, uint16_t base, uint16_t read)
+{
+    if (S.npslot >= AMD_MAX_PSLOT) {
+        amd_cap("pointers on the stack", (unsigned)AMD_MAX_PSLOT);
+        return;
+    }
+    S.pslot[S.npslot].lo   = lo;
+    S.pslot[S.npslot].hi   = hi;
+    S.pslot[S.npslot].base = base;
+    S.pslot[S.npslot].read = read;
+    S.npslot++;
+}
+
+static void ps_put(uint32_t val, uint32_t addr, uint32_t aty)
+{
+    uint32_t lo, hi;
+    uint16_t base = 0xFFFF;
+    int had = 0, late = 0;
+    int kind = bir_type_kind(val_type(val));
+
+    /* A null has no base, and a whole struct might have any pointer in it */
+    if (kind == BIR_TYPE_PTR) {
+        if (!BIR_VAL_IS_CONST(val)) base = S.amd->val_sbase[val];
+    } else if (kind != BIR_TYPE_STRUCT && kind != BIR_TYPE_ARRAY &&
+               (aty >= S.bir->num_types ||
+                bir_type_kind(S.bir->types[aty].inner) != BIR_TYPE_PTR)) {
+        return;
+    }
+
+    ps_rng(addr, &lo, &hi);
+    for (uint32_t i = 0; i < S.npslot; i++) {
+        if (S.pslot[i].hi <= lo || hi <= S.pslot[i].lo) continue;
+        if (S.pslot[i].lo == lo && S.pslot[i].hi == hi) had = 1;
+        if (S.pslot[i].base == base) continue;
+        late |= S.pslot[i].read;
+        S.pslot[i].base = 0xFFFF;
+    }
+    if (!had) ps_add(lo, hi, base, 0);
+    /* That load is already emitted, and a loop can take it past this store */
+    if (late) isel_refuse("a stack slot holding pointers to different buffers");
+}
+
+static uint16_t ps_get(uint32_t addr)
+{
+    uint32_t lo, hi;
+    uint16_t base = 0xFFFF;
+    int had = 0, hits = 0, bad = 0;
+
+    ps_rng(addr, &lo, &hi);
+    for (uint32_t i = 0; i < S.npslot; i++) {
+        if (S.pslot[i].hi <= lo || hi <= S.pslot[i].lo) continue;
+        if (S.pslot[i].lo == lo && S.pslot[i].hi == hi) had = 1;
+        if (hits++ && S.pslot[i].base != base) bad = 1;
+        base = S.pslot[i].base;
+        S.pslot[i].read = 1;
+    }
+    if (bad || base == 0xFFFF) {
+        isel_refuse("reading a pointer off the stack when its buffer isn't known");
+        return 0xFFFF;
+    }
+    if (!had) ps_add(lo, hi, base, 1);
+    return base;
+}
+
 static void isel_load(uint32_t idx, const bir_inst_t *I, int div)
 {
     /* ops[0] = address */
@@ -1352,6 +1469,10 @@ static void isel_load(uint32_t idx, const bir_inst_t *I, int div)
             emit_minst(AMD_SCRATCH_LOAD_DWORD, 1, 3, ops, 0);
         }
         emit_wait_vm();
+        if (bir_type_kind(I->type) == BIR_TYPE_PTR &&
+            get_addrspace(I->type) != BIR_AS_PRIVATE &&
+            get_addrspace(I->type) != BIR_AS_SHARED)
+            S.amd->val_sbase[idx] = ps_get(I->operands[0]);
         break;
     }
     default:
@@ -1415,6 +1536,7 @@ static void isel_store(const bir_inst_t *I, int div)
             ops[3] = mop_imm(0);
             emit_minst(AMD_SCRATCH_STORE_DWORD, 0, 4, ops, 0);
         }
+        ps_put(I->operands[0], I->operands[1], ptr_type);
         break;
     }
     default:
@@ -2348,8 +2470,6 @@ static const uint16_t mfma_op_tab[] = {
 #define MF_A  240u   /* up to 4,   4-aligned */
 #define MF_B  244u   /* up to 4,   4-aligned */
 
-static void isel_refuse(const char *what);
-
 static void mf_ldst(int store, uint32_t ptr_val, uint16_t phys, int32_t off)
 {
     uint16_t sbase = 0xFFFF;
@@ -2611,6 +2731,7 @@ static void isel_function(uint32_t fi)
     S.num_params = F->num_params;
     S.is_kernel = (F->cuda_flags & CUDA_GLOBAL) ? 1 : 0;
     S.scratch_offset = 0;
+    S.npslot = 0;
     S.lds_offset = 0;
     S.hkrarg = F->num_params * 8;
     S.div_depth = 0;

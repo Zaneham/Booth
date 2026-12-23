@@ -240,3 +240,36 @@ static void iss166(void)
     PASS();
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
+
+/* Scratch only ever got a pointer's offset, and the load that read it back
+ * addressed from zero. keep() loads from in and stores to out and touches
+ * nothing else, so its two SGPR pairs must differ. In iss282_bad.cu a slot
+ * sees two buffers, and no single pair is right. */
+static void iss282(void)
+{
+    static const char *const cfg[4] = {
+        "--gfx942", "--gfx942 -O0", "--gfx1200", "--gfx1200 -O0"
+    };
+    char cmd[256];
+
+    for (int i = 0; i < 4; i++) {
+        const char *ld, *st;
+
+        snprintf(cmd, sizeof cmd, "%s --amdgpu %s tests/iss282.cu", BC_BIN, cfg[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "no SGPR base") == NULL);
+        ld = strstr(obuf, "global_load_dword");
+        st = strstr(obuf, "global_store_dword");
+        CHECK(ld != NULL && st != NULL);
+        ld = strstr(ld, "s[");
+        st = strstr(st, "s[");
+        CHECK(ld != NULL && st != NULL);
+        CHNE(strncmp(ld, st, 6), 0);
+    }
+
+    CHNE(th_run(BC_BIN " --amdgpu --gfx942 tests/iss282_bad.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "reading a pointer off the stack") != NULL);
+    CHECK(strstr(obuf, "a stack slot holding pointers to different buffers") != NULL);
+    PASS();
+}
+TH_REG("iss", 282, "amdgpu: a pointer in scratch keeps its base", iss282)

@@ -1,0 +1,5 @@
+# Options for iss282_bad.cu. See test_diag.opt for the format.
+#
+# One stack slot, pointers to two buffers. AMD wants the base in an SGPR pair
+# it has to name up front, so it refuses. PTX has 64-bit addresses.
+xfail --amdgpu  a stack slot with pointers to two buffers has no one base
