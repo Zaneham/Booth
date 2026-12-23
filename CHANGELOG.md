@@ -9,6 +9,10 @@ Booth — Changelog
   times a kernel at each one
   (Zane Hambly, 2026-12-19)
 
+- #258: `kath run` names its temporary object with the process id, so two
+  runs on the same machine no longer write to the same file
+  (jay23606, 2026-12-22)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
