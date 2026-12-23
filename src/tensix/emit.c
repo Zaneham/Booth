@@ -534,6 +534,12 @@ static uint32_t sync_word(uint16_t op, int a, int b, int c)
     return encode_inst(&I);
 }
 
+/* per TT-ISA BH/TensixCoprocessor/SETC16.md: opcode 0xB2, CfgIndex[16:23], NewValue[0:15] */
+static uint32_t cfg_word(uint32_t idx, uint32_t val)
+{
+    return (0xB2u << 24) | ((idx & 0xFFu) << 16) | (val & 0xFFFFu);
+}
+
 static int wr_word(FILE *fp, uint32_t w)
 {
     uint8_t b[4];
@@ -564,8 +570,12 @@ static int emit_stream(tt_module_t *tt, const char *path, uint32_t (*xform)(uint
     /* SemaphoreMask is an 8-bit mask, not an index: sem 0 = 0x1 (input tile
      * available), sem 1 = 0x2 (output tile produced). Init both, max 1. */
     if (!wr_word(fp, xform(sync_word(TT_SEMINIT, 0x3, 0, 1)))) goto io; /* init sem 0 and 1 */
-    if (!wr_word(fp, xform(sync_word(TT_SEMWAIT, 0x1, 1, 0)))) goto io; /* wait input sem */
-    n += 2;
+    /* per TT-ISA BH/TensixCoprocessor/SFPLOAD.md the Dst address adds
+     * DEST_TARGET_REG_CFG_MATH_Offset, thread config index 1 in cfg_defines.h */
+    /* per TT-ISA BH/TensixCoprocessor/STALLWAIT.md block bit B8 is the SFPU; 0 would mean B6 only */
+    if (!wr_word(fp, xform(cfg_word(1u, 0u)))
+        || !wr_word(fp, xform(sync_word(TT_SEMWAIT, 0x1, 1, 0x100)))) goto io; /* wait input sem */
+    n += 3;
 
     for (i = 0; i < tt->num_minsts; i++) {
         const tt_minst_t *I = &tt->minsts[i];
