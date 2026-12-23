@@ -1382,6 +1382,26 @@ CUDA equivalent: `__all_sync`.
 
 ---
 
+### `lane_id`
+
+This lane's index in the warp.
+
+```
+%r = lane_id
+```
+
+| Field | Value |
+|-------|-------|
+| Operands | none |
+| Result | `i32` (0 to warp size - 1) |
+| subop | unused |
+
+Always divergent. Not the same as `thread_id.x`, which carries on past the end of a warp. AMD lowers it to `v_mbcnt_lo_u32_b32`, followed by `v_mbcnt_hi_u32_b32` on wave64; NVIDIA reads `%laneid`; the CPU backends run one lane at a time, so it is 0.
+
+HIP equivalent: `__lane_id`.
+
+---
+
 ## Miscellaneous
 
 ### `call`

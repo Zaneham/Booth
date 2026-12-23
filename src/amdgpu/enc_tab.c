@@ -122,6 +122,8 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
 
     /* VOP3 — GFX11: prefix=0x35, 10-bit opcodes */
     [AMD_V_BCNT_U32_B32]     = { AMD_FMT_VOP3, 0x31E,"v_bcnt_u32_b32"     },
+    [AMD_V_MBCNT_LO_U32_B32] = { AMD_FMT_VOP3, 0x31F,"v_mbcnt_lo_u32_b32" },
+    [AMD_V_MBCNT_HI_U32_B32] = { AMD_FMT_VOP3, 0x320,"v_mbcnt_hi_u32_b32" },
     [AMD_V_MAD_U32_U24]      = { AMD_FMT_VOP3, 0x20B,"v_mad_u32_u24"      },
     [AMD_V_BFE_I32]          = { AMD_FMT_VOP3, 0x211,"v_bfe_i32"          },
     [AMD_V_BFE_U32]          = { AMD_FMT_VOP3, 0x210,"v_bfe_u32"          },
@@ -339,6 +341,8 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
 
     /* VOP3 — GFX10: prefix=0x34, 10-bit opcodes all renumbered */
     [AMD_V_BCNT_U32_B32]     = { AMD_FMT_VOP3, 0x364,"v_bcnt_u32_b32"     },
+    [AMD_V_MBCNT_LO_U32_B32] = { AMD_FMT_VOP3, 0x365,"v_mbcnt_lo_u32_b32" },
+    [AMD_V_MBCNT_HI_U32_B32] = { AMD_FMT_VOP3, 0x366,"v_mbcnt_hi_u32_b32" },
     /* per RDNA2 t.83: VOP3A V_MAD_U32_U24 = 323 */
     [AMD_V_MAD_U32_U24]      = { AMD_FMT_VOP3, 0x143,"v_mad_u32_u24"      },
     /* per RDNA2 t.83: VOP3A V_BFE_I32 = 329 */
@@ -548,6 +552,8 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
 
     /* VOP3 — prefix 0x34 (not 0x35), VDST at [15:8] (handled in encode.c) */
     [AMD_V_BCNT_U32_B32]     = { AMD_FMT_VOP3, 0x28B,"v_bcnt_u32_b32"     },
+    [AMD_V_MBCNT_LO_U32_B32] = { AMD_FMT_VOP3, 0x28C,"v_mbcnt_lo_u32_b32" },
+    [AMD_V_MBCNT_HI_U32_B32] = { AMD_FMT_VOP3, 0x28D,"v_mbcnt_hi_u32_b32" },
     [AMD_V_MAD_U32_U24]      = { AMD_FMT_VOP3, 0x1C3,"v_mad_u32_u24"      },
     [AMD_V_BFE_I32]          = { AMD_FMT_VOP3, 0x1C9,"v_bfe_i32"          },
     [AMD_V_BFE_U32]          = { AMD_FMT_VOP3, 0x1C8,"v_bfe_u32"          },
