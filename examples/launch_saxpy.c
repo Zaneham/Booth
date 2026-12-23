@@ -20,8 +20,9 @@
 
 /* kernarg layout, matching what emit.c writes: explicit args on an 8-byte
  * stride (n at 24, not the 20 that natural C alignment would give), then
- * the hidden dispatch args from np*8 = 32. The runtime fills the hidden
- * fields; they just need room in the buffer. */
+ * the hidden dispatch args from np*8 = 32. bc_dispatch copies the buffer
+ * as it is, so the launcher sets the hidden grid and block fields itself
+ * (see below). */
 typedef struct {
     void     *y;                    /* 0  */
     void     *x;                    /* 8  */
@@ -95,6 +96,12 @@ int main(int argc, char *argv[])
     args.n = N;
 
     uint32_t num_blocks = (N + BLOCK - 1) / BLOCK;
+    args.hidden_block_count_x = num_blocks;
+    args.hidden_block_count_y = 1;
+    args.hidden_block_count_z = 1;
+    args.hidden_group_size_x  = BLOCK;
+    args.hidden_group_size_y  = 1;
+    args.hidden_group_size_z  = 1;
     printf("  dispatch: %u blocks x %d threads\n", num_blocks, BLOCK);
 
     rc = bc_dispatch(&dev, &kern, num_blocks, 1, 1, BLOCK, 1, 1,
