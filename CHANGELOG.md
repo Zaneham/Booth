@@ -62,6 +62,12 @@ Booth — Changelog
 
 ### Frontend
 
+- #299: In Triton, a `for` loop with a run-time step follows the sign of the
+  step. A negative step counts down to `stop`, and a zero step runs zero
+  times. Before, the test always counted up, so a loop with a negative step
+  did not run as written
+  (jay23606, 2026-12-23)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused
