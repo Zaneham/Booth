@@ -154,6 +154,10 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+- #302: `mask=` on `tl.load` and `tl.store` is honoured, on one-lane kernels
+  and on 2-D tiles, with `other=` or zero for the lanes left out
+  (Zane Hambly, 2026-12-24)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
