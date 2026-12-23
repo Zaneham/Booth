@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { WD_PLN, WD_RES, WD_BIN, WD_SHF, WD_SEL, WD_PHI, WD_EXT, WD_TRN,
-       WD_CMP, WD_LD, WD_ST };
+       WD_CMP, WD_LD, WD_ST, WD_GEP };
 
 typedef struct {
     bir_module_t *M;
@@ -19,7 +19,7 @@ typedef struct {
     uint32_t      n, cur, cap, line;
     uint32_t      tv, t1, t32, t64;
     uint32_t      z0, k1, k31, k32, w32;
-    int           dry, bad, chg;
+    int           dry, bad, chg, ix;
 } wd_t;
 
 static int wd_iw(const bir_module_t *M, uint32_t ty)
@@ -58,6 +58,7 @@ static uint32_t wd_half(wd_t *W, uint32_t v, int top)
         return BIR_MAKE_CONST(bir_const_int(M, W->t32, (int64_t)(int32_t)(uint32_t)x));
     }
     if (v >= W->n) return v;
+    if (W->lo == NULL) return BIR_VAL_NONE;
     r = top ? W->hi[v] : W->lo[v];
     if (r == BIR_VAL_NONE && !W->dry) W->bad = 1;
     return r;
@@ -90,7 +91,7 @@ static uint32_t wd_em(wd_t *W, int op, int sub, uint32_t ty, int n,
 
 static void wd_set(wd_t *W, uint32_t i, uint32_t l, uint32_t h)
 {
-    if (!W->dry) return;
+    if (!W->dry || W->lo == NULL) return;
     W->lo[i] = l;
     W->hi[i] = h;
 }
@@ -197,6 +198,9 @@ static int wd_kind(wd_t *W, bir_inst_t *I)
         break;
     case BIR_STORE:
         if (n == 2 && wd_wv(W, a) && wd_isp(W, b)) return WD_ST;
+        break;
+    case BIR_GEP:
+        if (W->ix && wd_anyw(W, I, 0)) return WD_GEP;
         break;
     default:
         break;
@@ -510,41 +514,47 @@ static uint32_t wd_walk(wd_t *W, int dry)
     W->dry = dry;
     W->cur = 0;
     for (uint32_t i = 0; i < W->n; i++) {
-        if (dry) W->pos[i] = W->cur;
+        if (dry) { if (W->pos != NULL) W->pos[i] = W->cur; }
         else if (W->cur != W->pos[i]) W->bad = 1;
         wd_exp(W, i);
     }
-    if (dry) W->pos[W->n] = W->cur;
+    if (dry && W->pos != NULL) W->pos[W->n] = W->cur;
     return W->cur;
 }
 
-int bir_wide(bir_module_t *M)
+static int wd_body(wd_t *W, uint32_t tot)
+{
+    for (uint32_t i = 0; i <= W->n; i++) W->lo[i] = W->hi[i] = BIR_VAL_NONE;
+    if (wd_walk(W, 1) != tot || W->bad || !wd_alis(W)) return BC_ERR_VERIFY;
+    W->cap = tot;
+    if (wd_walk(W, 0) != tot || W->bad) return BC_ERR_VERIFY;
+    wd_done(W, tot);
+    return bir_vchk(W->M);
+}
+
+int bir_wide(bir_module_t *M, int ix32)
 {
     wd_t W;
-    uint32_t tot;
-    int rc = BC_ERR_OVERFLOW;
+    uint32_t tot, *buf;
+    size_t n1;
+    int rc;
 
     if (M == NULL || M->num_insts == 0) return BC_OK;
     wd_init(&W, M);
-    W.lo  = malloc(((size_t)W.n + 1) * sizeof(uint32_t));
-    W.hi  = malloc(((size_t)W.n + 1) * sizeof(uint32_t));
-    W.pos = malloc(((size_t)W.n + 1) * sizeof(uint32_t));
-    if (W.lo == NULL || W.hi == NULL || W.pos == NULL) goto out;
-    for (uint32_t i = 0; i <= W.n; i++) W.lo[i] = W.hi[i] = BIR_VAL_NONE;
-
+    W.ix = ix32;
     tot = wd_walk(&W, 1);
-    if (!W.chg) { rc = BC_OK; goto out; }
-    if (tot > BIR_MAX_INSTS) { bir_pfull(M, BIR_P_INSTS); goto out; }
-    if (W.bad || !wd_alis(&W)) { rc = BC_ERR_VERIFY; goto out; }
+    if (!W.chg) return BC_OK;
+    if (tot > BIR_MAX_INSTS) { bir_pfull(M, BIR_P_INSTS); return BC_ERR_OVERFLOW; }
 
-    W.cap = tot;
-    W.out = malloc((size_t)tot * sizeof(bir_inst_t));
-    W.oln = malloc((size_t)tot * sizeof(uint32_t));
-    if (W.out == NULL || W.oln == NULL) goto out;
-    if (wd_walk(&W, 0) != tot || W.bad) { rc = BC_ERR_VERIFY; goto out; }
-    wd_done(&W, tot);
-    rc = bir_vchk(M);
-out:
-    free(W.lo); free(W.hi); free(W.pos); free(W.out); free(W.oln);
+    n1 = (size_t)W.n + 1;
+    buf = malloc((3 * n1 + (size_t)tot * 9) * sizeof(uint32_t));
+    if (buf == NULL) return BC_ERR_OVERFLOW;
+    W.lo  = buf;
+    W.hi  = buf + n1;
+    W.pos = buf + 2 * n1;
+    W.oln = buf + 3 * n1;
+    W.out = (bir_inst_t *)(void *)(buf + 3 * n1 + tot);
+    rc = wd_body(&W, tot);
+    free(buf);
     return rc;
 }

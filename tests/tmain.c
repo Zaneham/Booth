@@ -99,6 +99,7 @@ static const tfam_t fam_order[] = {
 
     { "dce", "tdce.c",      "dead code elimination",    2 },
     { "cfd", "tcfold.c",    "constant folding",         2 },
+    { "cse", "tcse.c",      "common subexpressions",    2 },
     { "str", "tstruct.c",   "structurisation",          2 },
     { "ins", "tinsert.c",   "insertion points",         2 },
     { "sro", "tsroa.c",     "scalar replacement",       2 },

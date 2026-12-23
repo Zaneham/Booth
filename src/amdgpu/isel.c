@@ -1970,7 +1970,7 @@ static void isel_param(uint32_t idx, const bir_inst_t *I)
         int width = bir_type_width(I->type);
         int is_ptr = (bir_type_kind(I->type) == BIR_TYPE_PTR);
 
-        if (width > 32 || is_ptr) {
+        if (is_ptr || (width > 32 && bir_type_kind(I->type) != BIR_TYPE_INT)) {
             /* 64-bit pointer: load into a physical SGPR pair for saddr.
                These live outside the vreg world — real registers, real problems. */
             uint16_t base_sgpr = S.next_param_sgpr;
@@ -2012,6 +2012,7 @@ static void isel_param(uint32_t idx, const bir_inst_t *I)
             emit_wait_smem();
 
             uint32_t vr = map_bir_val(idx, 0);
+            if (width == 64) S.amd->val_sbase[idx] = base_sgpr;
             emit1(AMD_S_MOV_B32, mop_vreg_s((uint16_t)vr),
                   mop_sgpr(base_sgpr));
         }
@@ -2546,10 +2547,34 @@ static void scan_kernel_needs(const bir_func_t *F)
 
 /* ---- Main Instruction Selection Loop ---- */
 
+static int amd_p64(uint32_t v)
+{
+    const bir_inst_t *I;
+    if (BIR_VAL_IS_CONST(v) || v >= S.bir->num_insts) return 0;
+    I = &S.bir->insts[v];
+    return I->op == BIR_PARAM && bir_type_kind(I->type) == BIR_TYPE_INT
+        && bir_type_width(I->type) == 64;
+}
+
+static int amd_ph(uint32_t v)
+{
+    const bir_inst_t *I;
+    uint32_t c;
+    if (BIR_VAL_IS_CONST(v) || v >= S.bir->num_insts) return 0;
+    I = &S.bir->insts[v];
+    if (I->op != BIR_LSHR || I->num_operands != 2 || !amd_p64(I->operands[0])) return 0;
+    if (!BIR_VAL_IS_CONST(I->operands[1])) return 0;
+    c = BIR_VAL_INDEX(I->operands[1]);
+    return c < S.bir->num_consts && S.bir->consts[c].kind == BIR_CONST_INT
+        && S.bir->consts[c].d.ival == 32;
+}
+
 static int amd_w64(const bir_func_t *F)
 {
     char what[64];
     uint32_t glue = 0;
+    int nw;
+    int kern = (F->cuda_flags & CUDA_GLOBAL) != 0;
 
     for (uint32_t b = 0; b < F->num_blocks; b++) {
         const bir_block_t *B = &S.bir->blocks[F->first_block + b];
@@ -2557,10 +2582,14 @@ static int amd_w64(const bir_func_t *F)
             uint32_t i = B->first_inst + k;
             int op = S.bir->insts[i].op;
             if (!bir_wtch(S.bir, i)) continue;
+            if (kern && (amd_p64(i) || amd_ph(i))) continue;
+            if (kern && op == BIR_TRUNC && (amd_p64(S.bir->insts[i].operands[0])
+                                            || amd_ph(S.bir->insts[i].operands[0]))) continue;
             if (op == BIR_ZEXT || op == BIR_TRUNC || op == BIR_SHL
                 || op == BIR_LSHR || op == BIR_OR) { glue++; continue; }
-            if (op == BIR_PARAM) snprintf(what, sizeof what, "a 64-bit integer parameter");
-            else snprintf(what, sizeof what, "%s on a 64-bit integer", bir_op_name(op));
+            if (op == BIR_PARAM) nw = snprintf(what, sizeof what, "a 64-bit integer parameter");
+            else nw = snprintf(what, sizeof what, "%s on a 64-bit integer", bir_op_name(op));
+            if (nw < 0) what[0] = 0;
             isel_refuse(what);
             return 1;
         }
@@ -2769,6 +2798,12 @@ static void isel_function(uint32_t fi)
             case BIR_FMAX: case BIR_FMIN:
             case BIR_AND: case BIR_OR: case BIR_XOR:
             case BIR_SHL: case BIR_LSHR: case BIR_ASHR:
+                if (S.is_kernel && amd_ph(idx)) {
+                    uint32_t hv = map_bir_val(idx, 0);
+                    emit1(AMD_S_MOV_B32, mop_vreg_s((uint16_t)hv),
+                          mop_sgpr((uint16_t)(S.amd->val_sbase[I->operands[0]] + 1)));
+                    break;
+                }
                 isel_arith(idx, I, div);
                 break;
 

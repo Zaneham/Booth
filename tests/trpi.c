@@ -1799,6 +1799,20 @@ static int ecnt(const char *hay, const char *ndl)
     return c;
 }
 
+static int rpi_errx(const char *src, const char *stem, const char *flags)
+{
+    char cmd[512], cu[128];
+    FILE *f;
+
+    snprintf(cu, sizeof cu, "build/%s.cu", stem);
+    f = fopen(cu, "w");
+    if (!f) return -1;
+    fputs(src, f);
+    fclose(f);
+    snprintf(cmd, sizeof cmd, "%s --ir %s %s", BC_BIN, flags, cu);
+    return th_run(cmd, obuf, (int)sizeof obuf);
+}
+
 static int rpi_err(const char *src, const char *stem)
 {
     char cmd[512], cu[128];
@@ -5079,10 +5093,10 @@ TH_REG("rpi", 223, "bfloat1622float2 widens both lanes", rpi223)
 
 static void rpi224(void)
 {
-    int rc = rpi_err(
+    int rc = rpi_errx(
         "__global__ void k(const __nv_bfloat162 *b, __nv_bfloat16 *o) {\n"
         "  o[0] = __low2bfloat16(b[0]);\n"
-        "  o[1] = __high2bfloat16(b[0]); }\n", "rpi224");
+        "  o[1] = __high2bfloat16(b[0]); }\n", "rpi224", "-fno-cse");
 
     CHEQ(rc, 0);
     CHNE(strstr(obuf, "%4 = gep ptr<global, bf16>, %3, 0"), NULL);
