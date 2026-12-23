@@ -81,6 +81,7 @@ The binary is `kath` (after Kathleen but if she picked Australia or New Zealand 
 - **[Feature status](docs/features.md)** — what compiles today, and what doesn't yet
 - **[Mainframe curios](docs/mainframe.md)** — ABEND dumps, SNAP, SYSPRINT, TDF
 - **[Validated hardware](docs/hardware.md)** — the silicon it's been tested on, and the test suite
+- **[Benchmark](docs/BENCHMARK.md)** — `kath bench` timings on the GPU and the CPU
 - **[Roadmap](docs/roadmap.md)** — where it's headed
 - **[Contributing](CONTRIBUTING.md)** — style, naming, and where to help (PRs in any language welcome)
 
