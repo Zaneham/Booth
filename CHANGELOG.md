@@ -17,6 +17,10 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
+  names a block with the same number
+  (Zane Hambly, 2026-12-23)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend

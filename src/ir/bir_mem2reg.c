@@ -195,6 +195,9 @@ static int get_succs(const m2r_t *S, uint32_t bi, uint32_t *out)
 
 /* ---- Step 1: Identify Promotable Allocas ---- */
 
+static int m2iblk(uint16_t op, uint8_t j);
+static int m2xblk(uint16_t op, uint32_t j);
+
 static void step1_find_promotable(m2r_t *S)
 {
     bir_module_t *M = S->M;
@@ -242,6 +245,7 @@ static void step1_find_promotable(m2r_t *S)
                  && (start + j) < M->num_extra_ops; j++) {
                 uint32_t ref = M->extra_operands[start + j];
                 if (BIR_VAL_IS_CONST(ref) || ref == BIR_VAL_NONE) continue;
+                if (m2xblk(I->op, j)) continue;
                 uint32_t ri = BIR_VAL_INDEX(ref);
                 if (ri >= S->base_inst && ri < end
                     && M->insts[ri].op == BIR_ALLOCA) {
@@ -254,6 +258,7 @@ static void step1_find_promotable(m2r_t *S)
             for (uint8_t j = 0; j < nops && j < BIR_OPERANDS_INLINE; j++) {
                 uint32_t ref = I->operands[j];
                 if (BIR_VAL_IS_CONST(ref) || ref == BIR_VAL_NONE) continue;
+                if (m2iblk(I->op, j)) continue;
                 uint32_t ri = BIR_VAL_INDEX(ref);
                 if (ri >= S->base_inst && ri < end
                     && M->insts[ri].op == BIR_ALLOCA) {
