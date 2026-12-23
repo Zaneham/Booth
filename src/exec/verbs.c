@@ -12,10 +12,14 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <process.h>
 #define DEVNULL "nul"
+#define GETPID  _getpid
 #else
+#include <unistd.h>
 #include <sys/wait.h>
 #define DEVNULL "/dev/null"
+#define GETPID  getpid
 #endif
 
 #define MAXPASS 24
@@ -86,9 +90,12 @@ static const char *tmpdir(void)
 
 static unsigned g_seq;
 
+/* The counter only numbers runs inside one process. The pid keeps two
+ * kath processes on the same machine from picking the same temp name. */
 static void tmppath(char *buf, size_t n, const char *base, const char *ext)
 {
-    snprintf(buf, n, "%s/kath_%s_%u.%s", tmpdir(), base, ++g_seq, ext);
+    snprintf(buf, n, "%s/kath_%s_%lu_%u.%s", tmpdir(),
+             base, (unsigned long)GETPID(), ++g_seq, ext);
 }
 
 /* target name -> the backend flag that selects it and the artefact extension. */
