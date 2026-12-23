@@ -69,7 +69,7 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/host/hgen.c \
           runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c
 
-ASMSRC  = src/exec/ce_x64.S
+ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S
 OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o) $(ASMSRC:%.S=$(OBJDIR)/%.o)
 TARGET  = kath
 
