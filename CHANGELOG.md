@@ -165,8 +165,8 @@ Booth — Changelog
   (Zane Hambly, 2026-12-23)
 
 - #295: Latimer finally joins the CI! 43 test kernels are built as hsaco
-  for gfx1100 and gfx1200, as PTX and as a cubin, and each is run on
-  Latimer's translator and under its emulator
+  for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
+  and each is run on Latimer's translator and under its emulator
   (Zane Hambly, 2026-12-24)
 
 ## Booth 0.6.1

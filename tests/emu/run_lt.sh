@@ -5,6 +5,13 @@ KATH=${KATH:-./kath}
 LT=${LATIMER:-latimer}
 OUT=${OUT:-build/lt}
 
+case ${1:-} in
+rdna)   TAGS="gfx1030 gfx1100 gfx1150 gfx1200" ;;
+cdna)   TAGS="gfx90a gfx942" ;;
+nvidia) TAGS="cubin" ;;
+*)      echo "usage: run_lt.sh rdna|cdna|nvidia"; exit 2 ;;
+esac
+
 KERNS="bpad hpack hqual htid hvadd int_lit_sfx iss207 iss215 noretn ppcycle
 ppvarg rv64_vadd rv_shared sass_shr templates test_11sgpr test_3arg_dispatch
 test_3args test_branch test_coop_groups test_debug_add test_dispatch
@@ -24,7 +31,6 @@ dig() {
 
 one() {
     k=$1 tag=$2 mode=$3
-    shift 3
     o="$OUT/$k.$tag"
     if [ "$mode" = cpu ]; then r=$("$LT" run --host cpu "$o" 2>&1); rc=$?
     else r=$("$LT" emu "$o" 2>&1); rc=$?; fi
@@ -47,12 +53,11 @@ one() {
 for k in $KERNS; do
     ref=
     nk=$((nk + 1))
-    for tag in gfx1100.hsaco gfx1200.hsaco ptx cubin; do
+    for tag in ptx $TAGS; do
         case $tag in
-        gfx1100.hsaco) fl="--amdgpu-bin" ;;
-        gfx1200.hsaco) fl="--amdgpu-bin --gfx1200" ;;
-        ptx)           fl="--nvidia-ptx" ;;
-        cubin)         fl="--nvidia-cubin" ;;
+        ptx)   fl="--nvidia-ptx" ;;
+        cubin) fl="--nvidia-cubin" ;;
+        *)     fl="--amdgpu-bin --$tag" ;;
         esac
         if ! "$KATH" $fl "tests/$k.cu" -o "$OUT/$k.$tag" >/dev/null 2>&1; then
             echo "FAIL $k.$tag, kath refused it"
@@ -64,6 +69,6 @@ for k in $KERNS; do
     done
 done
 
-echo "latimer: $nk kernels, $nr runs"
-[ $bad -eq 0 ] && echo "latimer: all agree"
+echo "latimer $1: $nk kernels, $nr runs"
+[ $bad -eq 0 ] && echo "latimer $1: all agree"
 exit $bad
