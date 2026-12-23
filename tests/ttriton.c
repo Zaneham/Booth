@@ -682,7 +682,7 @@ static int tt_cnt(const char *s, const char *pat)
 
 static void tri37(void)
 {
-    int rc = tt_run("--triton --ir tests/tri_unop.py");
+    int rc = tt_run("--triton --ir -fno-cse tests/tri_unop.py");
     CHEQ(rc, 0);
     CHECK(strstr(obuf, "fsub f32 0, ") != NULL);
     CHECK(strstr(obuf, "sub i32 0, ") == NULL);

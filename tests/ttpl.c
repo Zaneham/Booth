@@ -360,7 +360,7 @@ static void tpl22(void)
                "__global__ void k(int *d, const int *a)"
                " { d[threadIdx.x] = a[threadIdx.x] * scale; }\n"
                "void go(int *d, const int *a){ k<><<<1,32>>>(d, a); }\n",
-               "--ir"), 0);
+               "--ir -fno-cse"), 0);
     CHNE(strstr(obuf, "mul i32 %6, 7"), NULL);
     CHEQ(strstr(obuf, "mul i32 %6, 0"), NULL);
     PASS();
