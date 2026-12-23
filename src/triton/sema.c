@@ -1225,6 +1225,7 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
         break;
     }
 
+    case TN_NK_KEYWORD:
     case TN_NK_UNOP: {
         if (nk < 1) { result = s_scalar(0); break; }
         result = s_infer_expr(S, s_kid(S, node_idx, 0));
@@ -1255,6 +1256,8 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
         if (S->node_sym_kind[callee] == TN_SYM_INTRINSIC) {
             result = s_call_shape(S, node_idx,
                                   (int)S->node_sym_aux[callee]);
+            for (uint32_t i = 1; i < nk; i++)
+                (void)s_infer_expr(S, s_kid(S, node_idx, i));
         } else {
             for (uint32_t i = 1; i < nk; i++) {
                 (void)s_infer_expr(S, s_kid(S, node_idx, i));
