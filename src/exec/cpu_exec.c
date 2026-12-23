@@ -243,9 +243,9 @@ static void ce_unload(void *dev, void *kern)
 }
 
 #if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
-typedef void (*ce_fn_t)(long long, long long, long long, long long, long long, long long,
-                        float, float, float, float, float, float, float, float)
-    __attribute__((sysv_abi));
+#define CE_MAXA 64
+void ce_tramp(void *entry, const long long *iv, const float *fv,
+              const long long *sv, long long ns) __attribute__((sysv_abi));
 #endif
 
 static int ce_run(void *dev, const void *kern, const rt_dim_t *dim,
@@ -254,34 +254,27 @@ static int ce_run(void *dev, const void *kern, const rt_dim_t *dim,
     (void)dev;
 #if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
     const ce_kern_t *K = (const ce_kern_t *)kern;
-    long long iv[6]; float fv[8];
+    long long iv[6], sv[CE_MAXA + 1]; float fv[8];
     for (int i = 0; i < 6; i++) iv[i] = 0;
     for (int i = 0; i < 8; i++) fv[i] = 0.0f;
-    int ni = 0, nf = 0;
+    int ni = 0, nf = 0, ns = 0;
 
+    if (nargs > CE_MAXA) return RT_EUNSUP;
     for (uint32_t i = 0; i < nargs; i++) {
-        if (args[i].klass == RT_K_FLT) {
-            if (nf >= 8) return RT_EUNSUP;
-            float f = 0.0f; memcpy(&f, args[i].p, 4); fv[nf++] = f;
-        } else if (args[i].size >= 8) {
-            if (ni >= 6) return RT_EUNSUP;
-            uint64_t v = 0; memcpy(&v, args[i].p, 8); iv[ni++] = (long long)v;
-        } else {
-            if (ni >= 6) return RT_EUNSUP;
-            uint32_t v = 0; memcpy(&v, args[i].p, 4); iv[ni++] = (long long)(uint64_t)v;
-        }
+        uint64_t v = 0;
+        int flt = (args[i].klass == RT_K_FLT);
+        memcpy(&v, args[i].p, (!flt && args[i].size >= 8) ? 8 : 4);
+        if (flt && nf < 8) memcpy(&fv[nf++], &v, 4);
+        else if (!flt && ni < 6) iv[ni++] = (long long)v;
+        else sv[ns++] = (long long)v;
     }
 
     uint64_t nthreads = (uint64_t)dim->grid[0] * dim->grid[1] * dim->grid[2]
                       * dim->block[0] * dim->block[1] * dim->block[2];
-    if (ni >= 6) return RT_EUNSUP;
-    iv[ni++] = (long long)nthreads;
+    if (ni < 6) iv[ni++] = (long long)nthreads;
+    else sv[ns++] = (long long)nthreads;
 
-    ce_fn_t fn;
-    void *ep = K->exec + K->entry;
-    memcpy(&fn, &ep, sizeof fn);
-    fn(iv[0], iv[1], iv[2], iv[3], iv[4], iv[5],
-       fv[0], fv[1], fv[2], fv[3], fv[4], fv[5], fv[6], fv[7]);
+    ce_tramp(K->exec + K->entry, iv, fv, sv, ns);
     return RT_OK;
 #else
     (void)kern; (void)dim; (void)args; (void)nargs;
