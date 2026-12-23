@@ -23,6 +23,32 @@ static int is_run(const char *src, const char *args, int32_t out[8])
     return got == 8;
 }
 
+/* Lanes 0-1 are `/` on ints, 2-3 `//` on floats, 4-5 `/=` then `//=`, and
+ * lane 7 is the only NaN that `!=` gets to see. A true division is a float,
+ * so iss191_bad.py cannot index, count or cdiv with one. */
+static void iss191(void)
+{
+    static const float want[8] = { 0.0f, 0.25f, -1.0f, -1.0f, -2.0f, -1.0f, 0.0f, 1.0f };
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss191.py", "pydiv", o));
+    CHEQ(memcmp(o, want, sizeof want), 0);
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/iss191.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "fcmp une f32") != NULL);
+    CHECK(strstr(obuf, "alloca ptr<private, [4 x f32]>") != NULL);
+    CHECK(strstr(obuf, "store f32 1.5, ") != NULL);
+    CHECK(strstr(obuf, "sdiv") == NULL);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss191_bad.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "iss191_bad.py:8:") != NULL);
+    CHECK(strstr(obuf, "tl.cdiv arguments must be ints") != NULL);
+    CHECK(strstr(obuf, "range() arguments must be ints") != NULL);
+    CHECK(strstr(obuf, "tile binop not yet lowered") != NULL);
+    PASS();
+}
+TH_REG("iss", 191, "Triton /, // and != follow Python", iss191)
+
 static void iss207(void)
 {
     int32_t o[8];
@@ -204,3 +230,13 @@ static void iss216(void)
     PASS();
 }
 TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
+
+/* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
+ * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
+ * if they drift, so this compiles it and expects success. */
+static void iss166(void)
+{
+    CHEQ(th_run("gcc -std=c99 -fsyntax-only -Iruntime/include tests/launch_saxpy_layout.c", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)

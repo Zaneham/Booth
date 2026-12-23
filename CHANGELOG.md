@@ -21,6 +21,10 @@ Booth — Changelog
   names a block with the same number
   (Zane Hambly, 2026-12-23)
 
+- #283: `kath run --cpu` passes any number of kernel arguments, through
+  a small x86-64 trampoline
+  (Zane Hambly, 2026-12-23)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -50,6 +54,12 @@ Booth — Changelog
   no longer add v0 to the offset
   (Zane Hambly, 2026-12-23)
 
+- #230: the saxpy example's launcher laid out its kernel arguments wrongly.
+  It read `n` at byte 20, where the emitter puts it at 24, and left out the
+  hidden dispatch fields. Its kernarg buffer now matches the emitter's
+  offsets
+  (jay23606, 2026-12-21)
+
 ### Frontend
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
@@ -57,6 +67,14 @@ Booth — Changelog
   `tl.assume` still checks its condition, and a wrong argument count is refused
   with E134
   (Dan, 2026-12-22)
+
+- #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
+  and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
+  convert an int operand first. Since `/` always gives a float now, using one
+  as a pointer offset, a `range()` bound or a `tl.cdiv` argument is refused;
+  use `//` there. The NVIDIA backend still has no unordered compare, so
+  `x != x` stays false for a NaN on that target
+  (Claniel, 2026-12-22)
 
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
@@ -141,6 +159,9 @@ Booth — Changelog
 - #253: a `dif` test family that builds each kernel several ways and
   checks they agree, and a DCE fix it found for `&&` in loop conditions
   with mem2reg off
+  (Zane Hambly, 2026-12-23)
+
+- #283: the comment count in `make rules` reports and no longer fails
   (Zane Hambly, 2026-12-23)
 
 ## Booth 0.6.1
