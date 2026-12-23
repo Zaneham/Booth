@@ -1520,6 +1520,27 @@ static int l_for_bounds(tn_lower_t *L, uint32_t iter,
            *step != BIR_VAL_NONE;
 }
 
+/* The loop keeps going while k has not reached stop in the direction of
+ * the step: k < stop when step > 0, k > stop when step < 0. A step of 0
+ * has no direction, so the loop runs zero times rather than spinning. */
+static uint32_t l_for_test(tn_lower_t *L, uint32_t k, uint32_t stop, uint32_t step)
+{
+    uint32_t zero = l_const_i32(L, 0);
+    uint32_t up = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, up, step); l_op(L, up, zero);
+    uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT);
+    l_op(L, lt, k); l_op(L, lt, stop);
+    uint32_t gt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, gt, k); l_op(L, gt, stop);
+    uint32_t dir = l_emit(L, BIR_SELECT, L->t_i32, 0);
+    l_op(L, dir, up); l_op(L, dir, lt); l_op(L, dir, gt);
+    uint32_t nz = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_NE);
+    l_op(L, nz, step); l_op(L, nz, zero);
+    uint32_t r = l_emit(L, BIR_AND, L->t_i32, 0);
+    l_op(L, r, dir); l_op(L, r, nz);
+    return r;
+}
+
 /* Lower `for k in range(start, stop, step)` or the `tl.range(...)` /
  * `tl.static_range(...)` spellings as a counted loop.
  *
@@ -1558,7 +1579,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     L->cur_block = head;
     uint32_t kphi = l_emit(L, BIR_PHI, L->t_i32, 0);
     l_op(L, kphi, pre); l_op(L, kphi, start);                       /* [preheader: start] */
-    uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); l_op(L,cond,kphi); l_op(L,cond,stop);
+    uint32_t cond = l_for_test(L, kphi, stop, step);
     uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0); l_op(L,brc,cond);  /* [0]=cond */
 
     uint32_t bodyb = l_new_block(L, "for.body"); l_op(L, brc, bodyb);                   /* [1]=true */
