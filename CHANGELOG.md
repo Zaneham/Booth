@@ -35,6 +35,10 @@ Booth — Changelog
 
 ### Backends
 
+- #67: HIP's `__lane_id()` gives a thread's index within its warp, on AMD,
+  NVIDIA and the CPU backends
+  (Amrendra Singh, 2026-12-23)
+
 - #67: on AMD, the constants -1 to -16 reach the binary as themselves. They
   came out one too high, and -1 as 64, so `a & -5` ran as `a & -4` while the
   listing still said -5

@@ -194,6 +194,8 @@ typedef enum {
 
     /* -- VOP3: vector three-input -- */
     AMD_V_BCNT_U32_B32, /* popcount(src0) + src1, so pass 0 for a plain count */
+    AMD_V_MBCNT_LO_U32_B32, /* popcount(src0 & lanes below this one) + src1 */
+    AMD_V_MBCNT_HI_U32_B32, /* the same for lanes 32 to 63 */
     AMD_V_MAD_U32_U24,
     AMD_V_BFE_I32,
     AMD_V_BFE_U32,

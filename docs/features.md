@@ -24,6 +24,7 @@ The following CUDA features compile to working GFX9/GFX10/GFX11/GFX12 machine co
 - Atomic operations: `atomicAdd`, `atomicSub`, `atomicMin`, `atomicMax`, `atomicExch`, `atomicCAS`, `atomicAnd`, `atomicOr`, `atomicXor`
 - Warp intrinsics: `__shfl_sync`, `__shfl_up_sync`, `__shfl_down_sync`, `__shfl_xor_sync`
 - Warp votes: `__ballot_sync`, `__any_sync`, `__all_sync`
+- Lane index: `__lane_id()` (HIP)
 - Vector types: `float2`, `float3`, `float4`, `int2`, `int3`, `int4` with `.x`/`.y`/`.z`/`.w` access
 - Half precision: `__half`, `__float2half()`, `__half2float()`, `__nv_bfloat16`
 - `__launch_bounds__` (parsed, propagated, enforces VGPR caps)
