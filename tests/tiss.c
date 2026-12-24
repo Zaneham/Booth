@@ -49,6 +49,26 @@ static void iss191(void)
 }
 TH_REG("iss", 191, "Triton /, // and != follow Python", iss191)
 
+/* break, continue, r[0] = 5.0 and a loop that counts down all compiled and
+ * did nothing, and a step of 0 never stopped. */
+static void iss192(void)
+{
+    static const char *const want[] = {
+        "break not yet lowered", "continue not yet lowered",
+        "assignment target kind not yet lowered"
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_ignored.py",
+                    obuf, TH_BUFSZ);
+    int n = 0;
+
+    CHNE(rc, 0);
+    for (int i = 0; i < 3; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    for (const char *p = obuf; (p = strstr(p, "zero or negative step")) != NULL; p++) n++;
+    CHEQ(n, 2);
+    PASS();
+}
+TH_REG("iss", 192, "Triton refuses what it used to ignore", iss192)
+
 static void iss207(void)
 {
     int32_t o[8];
@@ -155,6 +175,23 @@ static void iss215(void)
 }
 TH_REG("iss", 215, "x86 32-bit add, sub and mul wrap", iss215)
 
+/* tl.arange(1, 5) started at 0. In the tile path i is 1, 2, so the grid
+ * holds 11, 12, 21, 22. */
+static void iss242(void)
+{
+    static const char *const want[] = {
+        "add i32 1, %", "add i32 2, %", "store i32 11, ", "store i32 12, ",
+        "store i32 21, ", "store i32 22, "
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_arange_start.py",
+                    obuf, TH_BUFSZ);
+
+    CHEQ(rc, 0);
+    for (int i = 0; i < 6; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    PASS();
+}
+TH_REG("iss", 242, "Triton arange counts from its start", iss242)
+
 static void iss246(void)
 {
     static const int32_t want[4] = { 2, 0x12345678, 8, 2 };
@@ -240,3 +277,60 @@ static void iss166(void)
     PASS();
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
+
+/* The Python spellings share the tl.* lowering, including the int path. */
+static void iss220(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220.py",
+                    obuf, TH_BUFSZ);
+
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    CHECK(strstr(obuf, "fmin ") != NULL);
+    CHECK(strstr(obuf, "fmax ") != NULL);
+    CHECK(strstr(obuf, "fabs ") != NULL);
+    rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220_int.py",
+                obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "sitofp") == NULL);
+    CHNE(strstr(obuf, "select i32 "), NULL);
+    CHNE(strstr(obuf, "icmp slt i32 "), NULL);
+    CHNE(strstr(obuf, "sub i32 0, "), NULL);
+    PASS();
+}
+TH_REG("iss", 220, "min, max and abs lower like tl. calls", iss220)
+
+/* Wrong arities must be refused instead of silently dropping arguments. */
+static void iss229(void)
+{
+    int rc = tt221("tests/iss229_min_arity.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "minimum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_max_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "maximum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_abs_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "abs takes one argument") != NULL);
+    PASS();
+}
+TH_REG("iss", 229, "min, max and abs check their argument counts", iss229)
+
+/* A builtin with no intrinsic id names itself in the diagnostic. */
+static void iss230(void)
+{
+    int rc = tt221("tests/iss230_len.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "builtin 'len' not yet lowered") != NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    PASS();
+}
+TH_REG("iss", 230, "a builtin with no id names itself", iss230)

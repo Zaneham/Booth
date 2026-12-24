@@ -198,9 +198,12 @@ typedef struct { const char *name; uint8_t kind; uint32_t aux; }
 static const tn_builtin_t tn_py_builtins[] = {
     {"range", TN_SYM_INTRINSIC, 0},   /* aux=0 means "builtin range" */
     {"len",   TN_SYM_INTRINSIC, 0},
-    {"min",   TN_SYM_INTRINSIC, 0},
-    {"max",   TN_SYM_INTRINSIC, 0},
-    {"abs",   TN_SYM_INTRINSIC, 0},
+    /* min, max and abs are the tl.minimum, tl.maximum and tl.abs
+     * spellings the kernels actually write, so they take those ids and
+     * lower down the same path (#220). */
+    {"min",   TN_SYM_INTRINSIC, TN_TLI_MINIMUM},
+    {"max",   TN_SYM_INTRINSIC, TN_TLI_MAXIMUM},
+    {"abs",   TN_SYM_INTRINSIC, TN_TLI_ABS},
     {"int",   TN_SYM_TYPE,      0},
     {"float", TN_SYM_TYPE,      0},
     {"bool",  TN_SYM_TYPE,      0},
@@ -1225,6 +1228,7 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
         break;
     }
 
+    case TN_NK_KEYWORD:
     case TN_NK_UNOP: {
         if (nk < 1) { result = s_scalar(0); break; }
         result = s_infer_expr(S, s_kid(S, node_idx, 0));
@@ -1255,6 +1259,8 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
         if (S->node_sym_kind[callee] == TN_SYM_INTRINSIC) {
             result = s_call_shape(S, node_idx,
                                   (int)S->node_sym_aux[callee]);
+            for (uint32_t i = 1; i < nk; i++)
+                (void)s_infer_expr(S, s_kid(S, node_idx, i));
         } else {
             for (uint32_t i = 1; i < nk; i++) {
                 (void)s_infer_expr(S, s_kid(S, node_idx, i));

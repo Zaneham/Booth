@@ -1,0 +1,41 @@
+name: Latimer
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  latimer:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - set: rdna
+            name: AMD RDNA (gfx1030, gfx1100, gfx1150, gfx1200)
+          - set: cdna
+            name: AMD CDNA (gfx90a, gfx942)
+          - set: nvidia
+            name: NVIDIA (PTX and cubin, sm_89)
+    env:
+      LT_VER: 0.1.3
+      LT_SHA: bc89ba68b7b9b275e41bd4572e0b53d468540189a595ff5d2ec064c48228f8fb
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Booth
+        run: make
+
+      - name: Fetch Latimer
+        run: |
+          tar="latimer-$LT_VER-linux-x86_64.tar.gz"
+          curl -fsSL -O "https://github.com/Zaneham/Latimer/releases/download/v$LT_VER/$tar"
+          echo "$LT_SHA  $tar" | sha256sum -c -
+          tar xzf "$tar"
+          echo "$PWD/latimer-$LT_VER-linux-x86_64" >> "$GITHUB_PATH"
+
+      - name: Kernels on the translator and the emulator
+        run: sh tests/emu/run_lt.sh ${{ matrix.set }}
