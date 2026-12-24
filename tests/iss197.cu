@@ -1,10 +1,12 @@
 /* #197: a short-circuit condition is a phi of i1 that the branch then
  * tests again. One kernel so the CPU backend's single-kernel object
  * carries both spellings; the stores let the run check the answers did
- * not move. */
+ * not move. Only lane 0 runs, or the emulator reports every store as a
+ * race between the lanes. */
 
 __global__ void k(int *out, int n, int a, int b)
 {
+    if (threadIdx.x > 0) return;
     int i = 0;
     while (i < n && a > 0 && b > 0) {
         i += a + b;
