@@ -467,3 +467,39 @@ static void iss256(void)
     PASS();
 }
 TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
+
+/* Host code uses C++ the parser is not asked to understand, such as try and
+ * std::cout. Its body is skipped by brace matching and kept as source, while
+ * the kernels and a launch inside it still get compiled. */
+static void iss327(void)
+{
+    static char hbuf[1 << 16];
+    FILE *f;
+    size_t n;
+
+    CHEQ(th_run(BC_BIN " --parse tests/iss327.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "host_body") != NULL);
+    CHECK(strstr(obuf, "std::cout") != NULL);
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss327.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "func @fill(") != NULL);
+    CHECK(strstr(obuf, "func @twice(") != NULL);
+    CHECK(strstr(obuf, "func @mark(") != NULL);
+    CHECK(strstr(obuf, "store f32 7, ") != NULL);
+
+    CHEQ(th_run(BC_BIN " --cuda-host tests/iss327.cu -o build/iss327.cpp",
+                obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss327.cpp", "rb");
+    CHECK(f != NULL);
+    n = fread(hbuf, 1, sizeof hbuf - 1, f);
+    fclose(f);
+    hbuf[n] = '\0';
+    remove("build/iss327.cpp");
+    CHECK(strstr(hbuf, "std::cout << \"host marker\"") != NULL);
+    CHECK(strstr(hbuf, "try {") != NULL);
+    CHECK(strstr(hbuf, "catch (...)") != NULL);
+    CHECK(strstr(hbuf, "\"fill\"") != NULL);
+    CHECK(strstr(hbuf, "\"mark\"") != NULL);
+    PASS();
+}
+TH_REG("iss", 327, "host code is skipped, kernels still compile", iss327)
