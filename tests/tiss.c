@@ -278,6 +278,30 @@ static void iss166(void)
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
 
+/* A phi with four ways in needs a copy on each of them. */
+static void iss322(void)
+{
+    static const char *want[] = { ", 11\n", ", 22\n", ", 33\n", ", 44\n" };
+    static const char *flag[] = { "", "--ssa-ra " };
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss322.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int r = 44; switch (x){\n"
+          "case 3: r = 11; break;\n"
+          "case 5: r = 22; break;\n"
+          "case 7: r = 33; break; } o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int t = 0; t < 2; t++) {
+        char cmd[128];
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu %sbuild/iss322.cu", flag[t]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        for (int i = 0; i < 4; i++) CHNE(strstr(bout, want[i]), NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 322, "#322 amd copies every way into a phi", iss322)
+
 /* The Python spellings share the tl.* lowering, including the int path. */
 static void iss220(void)
 {
