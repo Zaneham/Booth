@@ -75,6 +75,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
   `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
   "intrinsic tl.?". They were in the builtin table with no intrinsic id,
