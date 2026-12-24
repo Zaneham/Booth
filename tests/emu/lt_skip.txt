@@ -37,6 +37,8 @@ htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 i1esc nvidia ptx on emu: the emulator: emulated, 9 problems
 int_lit_chk cdna gfx90a on cpu disagrees with ptx
 int_lit_chk rdna gfx1030 on cpu disagrees with ptx
+iss199 cdna gfx90a on cpu: the host back end refused licm
+iss199 rdna gfx1030 on cpu: the front end refused licm
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
 iss252 cdna gfx90a on cpu: W065 badexec   an exec push and pop do not pair
 iss252 nvidia ptx on emu: the emulator: emulated, 1 problem
