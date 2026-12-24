@@ -76,6 +76,13 @@ Booth — Changelog
   to the end of `.text`, which Latimer refused in files with more than one
   kernel
   (Zane Hambly, 2026-12-25)
+- #325: on NVIDIA, a byte held in a 16-bit register is masked before it is
+  widened, compared, divided, shifted right or tested, so
+  `(unsigned char)(t + 250)` is 2 and not 258. Casts between bytes or shorts
+  and 64-bit ints compile there too. On every backend a byte or short used
+  as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
+  `__ffs` or `__brev` is promoted to `int` first
+  (Dan, 2026-12-24)
 
 ### Tenstorrent
 

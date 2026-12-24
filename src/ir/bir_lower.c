@@ -5515,7 +5515,10 @@ static uint32_t prntf(lower_t *L, uint32_t node, uint32_t callee_n)
             if (got < 0) return BIR_VAL_NONE;
             nargs += got;
         } else {
-            args[nargs++] = lower_expr(L, an);
+            uint32_t at;
+            args[nargs] = lower_expr(L, an);
+            at = ref_type(L, args[nargs]);
+            iprom(L, &args[nargs++], &at, an);
         }
         an = ND(L, an)->next_sibling;
     }
@@ -7265,6 +7268,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         uint32_t base_v = lower_expr(L, base_n);
         uint32_t idx_v  = lower_expr(L, idx_n);
         uint32_t bt     = ref_type(L, base_v);
+        uint32_t it     = ref_type(L, idx_v);
+        iprom(L, &idx_v, &it, idx_n);
         uint32_t et     = ptr_inner(L, bt);
         if (!et) et = bir_type_int(L->M, 32);
 
@@ -8013,6 +8018,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 uint32_t an = ND(L, callee_n)->next_sibling;
                 uint32_t a0 = lower_expr(L, an);
                 uint32_t at = ref_type(L, a0);
+                iprom(L, &a0, &at, an);
                 uint32_t t32 = bir_type_int(L->M, 32);
                 uint32_t rt = (btab[bi].op == BIR_BREV) ? at : t32;
                 uint32_t inst = emit(L, btab[bi].op, rt, 1, 0);
@@ -9777,6 +9783,8 @@ static uint32_t lower_lvalue(lower_t *L, uint32_t node)
         uint32_t base_v = lower_expr(L, base_n);
         uint32_t idx_v  = lower_expr(L, idx_n);
         uint32_t bt     = ref_type(L, base_v);
+        uint32_t it     = ref_type(L, idx_v);
+        iprom(L, &idx_v, &it, idx_n);
 
         /* Array decay: ptr(T[N]) → ptr(T) for correct GEP stride */
         uint32_t gep_t = bt;
