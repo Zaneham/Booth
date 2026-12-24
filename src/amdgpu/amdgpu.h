@@ -6,7 +6,8 @@
 
 /*
  * AMDGPU backend for Booth.
- * Targets CDNA 2/3 (gfx90a/gfx942), RDNA 2 (gfx1030), RDNA 3 (gfx1100), RDNA 4 (gfx1200).
+ * Targets CDNA 2/3 (gfx90a/gfx942), RDNA 1/2/3/4
+ * (gfx1010/gfx1030/gfx1100/gfx1200).
  * Compiles BIR SSA to AMDGCN machine IR, then emits assembly text
  * or binary ELF code objects (.hsaco).
  * Built with the quiet confidence of someone who reads ISA manuals for fun.
@@ -43,6 +44,7 @@
 #define ELFOSABI_AMDGPU_HSA      64
 #define EF_AMDGPU_MACH_AMDGCN_GFX90A   0x3F
 #define EF_AMDGPU_MACH_AMDGCN_GFX942   0x4C
+#define EF_AMDGPU_MACH_AMDGCN_GFX1010  0x33
 #define EF_AMDGPU_MACH_AMDGCN_GFX1030  0x36
 #define EF_AMDGPU_MACH_AMDGCN_GFX1100  0x41
 #define EF_AMDGPU_MACH_AMDGCN_GFX1200  0x48

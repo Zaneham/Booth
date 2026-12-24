@@ -2,6 +2,8 @@
 
 #include "tharns.h"
 #include <stdint.h>
+#include "amdgpu.h"
+#include "encode.h"
 
 static char obuf[TH_BUFSZ];
 
@@ -641,3 +643,70 @@ static void iss325(void)
     PASS();
 }
 TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
+
+/* RDNA 1 shares GFX10's encodings for everything Booth emits, but the three
+ * parts carry their own ELF machine ids. Check the flags reach the assembly
+ * and the code object, and that the table dispatch does not fall through to
+ * GFX11, whose renumbered opcodes would assemble into a different machine. */
+static void iss332(void)
+{
+    static const char *const names[] = { "gfx1010", "gfx1011", "gfx1012" };
+    static const uint32_t machs[] = { 0x33, 0x34, 0x35 };
+    char cmd[256], path[64];
+    unsigned char eh[52];
+    FILE *f;
+
+    for (int i = 0; i < 3; i++) {
+        snprintf(cmd, sizeof cmd, "%s --amdgpu --%s tests/vector_add.cu "
+                 "-o build/iss332.s", BC_BIN, names[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        f = fopen("build/iss332.s", "rb");
+        CHECK(f != NULL);
+        size_t n = fread(obuf, 1, TH_BUFSZ - 1, f);
+        fclose(f);
+        obuf[n] = '\0';
+        snprintf(path, sizeof path, "amdgcn-amd-amdhsa--%s", names[i]);
+        CHNE(strstr(obuf, path), NULL);
+
+        snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --%s tests/vector_add.cu "
+                 "-o build/iss332.hsaco", BC_BIN, names[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        f = fopen("build/iss332.hsaco", "rb");
+        CHECK(f != NULL);
+        CHECK(fread(eh, 1, sizeof eh, f) == sizeof eh);
+        fclose(f);
+        CHEQ(eh[0], 0x7F); CHEQ(eh[1], 'E'); CHEQ(eh[2], 'L'); CHEQ(eh[3], 'F');
+        CHEQ((uint32_t)eh[48] | ((uint32_t)eh[49] << 8) |
+             ((uint32_t)eh[50] << 16) | ((uint32_t)eh[51] << 24), machs[i]);
+    }
+
+    CHEQ(th_run(BC_BIN " --ir --amdgpu --gfx1010 tests/test_warp_size.cu",
+                obuf, TH_BUFSZ), 0);
+    CHNE(strstr(obuf, "store i32 32"), NULL);
+
+    amd_module_t *A = calloc(1, sizeof *A);
+    CHECK(A != NULL);
+    A->target = AMD_TARGET_GFX1010;
+    A->mfuncs[0].first_block = 0;
+    A->mfuncs[0].num_blocks  = 1;
+    A->num_mfuncs = 1;
+    A->mblocks[0].first_inst = 0;
+    A->mblocks[0].num_insts  = 1;
+    A->num_mblocks = 1;
+    A->num_minsts = 1;
+    minst_t *mi = &A->minsts[0];
+    mi->op = AMD_S_ANDN2_B32;
+    mi->num_defs = 1;
+    mi->num_uses = 2;
+    mi->operands[0].kind = MOP_SGPR; mi->operands[0].reg_num = 7;
+    mi->operands[1].kind = MOP_SGPR; mi->operands[1].reg_num = 2;
+    mi->operands[2].kind = MOP_SGPR; mi->operands[2].reg_num = 3;
+    encode_function(A, 0);
+    uint32_t w;
+    memcpy(&w, A->code, 4);
+    /* 0x14 is GFX10's s_andn2_b32; GFX11 keeps it at 0x22. */
+    CHEQX(w, 0x8A070302u);
+    free(A);
+    PASS();
+}
+TH_REG("iss", 332, "RDNA 1 uses GFX10 codes with its own ELF ids", iss332)

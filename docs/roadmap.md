@@ -74,7 +74,7 @@ device-call inlining, and divergence-aware SSA register allocation on AMD.
 BIR is target-independent and the backends are cleanly separated, so a new
 target is an `isel` and an `emit`.
 
-- **AMD RDNA 2/3/4** — done, native binaries. `--amdgpu-bin`
+- **AMD RDNA 1/2/3/4** — done, native binaries. `--amdgpu-bin`
 - **NVIDIA PTX** — done, validated on an RTX 4060 Ti. `--nvidia-ptx`
 - **Tenstorrent Metalium** — done, C++ for Blackhole. `--tensix`
 - **Tenstorrent RV32IM** — done, native ELF for Wormhole baby cores, with the
