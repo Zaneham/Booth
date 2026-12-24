@@ -37,7 +37,8 @@ UNAME_S := $(shell uname -s 2>/dev/null)
 OBJDIR  := build/$(UNAME_S)
 
 HOSTRT   = $(OBJDIR)/runtime/host/cuda/nv_rt.o \
-           $(OBJDIR)/runtime/host/cuda/lf_gpu.o
+           $(OBJDIR)/runtime/host/cuda/lf_gpu.o \
+           $(OBJDIR)/runtime/host/kfd/kfd_rt.o
 DL_LIB   =
 ifeq ($(UNAME_S),Linux)
   HOSTRT += $(OBJDIR)/runtime/host/hsa/bc_runtime.o
@@ -67,7 +68,8 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/triton/lex.c src/triton/parse.c src/triton/sema.c src/triton/lower.c \
           src/exec/execs.c src/exec/cpu_exec.c src/exec/booth_run.c src/exec/verbs.c \
           src/host/hgen.c \
-          runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c
+          runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c \
+          runtime/host/kfd/kfd_rt.c
 
 ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S
 OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o) $(ASMSRC:%.S=$(OBJDIR)/%.o)

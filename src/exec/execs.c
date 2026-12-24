@@ -4,13 +4,16 @@
 #include "exec.h"
 #include <string.h>
 
-/* nvptx fails open() cleanly with no driver. AMD isn't behind rt_desc_t yet. */
+/* Every target fails open() cleanly with no driver; probing picks the first
+ * one that answers. AMD talks straight to the kernel's KFD interface. */
 extern const rt_desc_t cpu_rt_desc;
 extern const rt_desc_t nv_rt_desc;
+extern const rt_desc_t amd_rt_desc;
 
 const rt_desc_t * const rt_list[] = {
     &cpu_rt_desc,
     &nv_rt_desc,
+    &amd_rt_desc,
     NULL
 };
 

@@ -1,6 +1,7 @@
 /* quirky! */
 
 #include "tharns.h"
+#include "booth/kfd_rt.h"
 #include <stdint.h>
 
 static char obuf[TH_BUFSZ];
@@ -443,3 +444,32 @@ static void iss256(void)
     PASS();
 }
 TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
+
+/* #331: the KFD runtime's half that runs without a card. A Booth .hsaco is
+ * parsed, its segments laid out into an image, and an AQL packet filled. */
+static void iss331(void)
+{
+    static const char src[] = "__global__ void k(int *out, int n)\n{ out[threadIdx.x] = n + 1; }\n";
+    static uint8_t buf[1 << 20], img[1 << 20];
+    uint8_t pkt[64]; uint32_t grid[3] = { 2u, 1u, 1u }, block[3] = { 8u, 1u, 1u };
+    uint64_t u64; uint32_t u32; uint16_t u16; kfd_img_t im;
+    FILE *f; size_t n; int nz = 0;
+
+    f = fopen("build/iss331.cu", "wb"); CHNE(f, NULL); fwrite(src, 1, sizeof src - 1, f); CHEQ(fclose(f), 0);
+    CHEQ(th_run(BC_BIN " --amdgpu-bin build/iss331.cu -o build/iss331.hsaco", obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss331.hsaco", "rb"); CHNE(f, NULL); n = fread(buf, 1, sizeof buf, f); fclose(f); CHNE(n, 0);
+    CHEQ(kfd_img_parse(buf, n, "k", &im), KFD_RT_OK);
+    CHECK(im.kd_value > 0u && im.image_size > im.kd_value && im.nload >= 2u);
+    CHECK(im.kernarg_size >= 16u && im.kernarg_size <= 64u); CHEQ(im.group_size, 0u); CHEQ(im.private_size, 0u);
+    CHNE(kfd_img_parse(buf, n, "missing", &im), KFD_RT_OK);
+    CHEQ(kfd_img_parse(buf, n, "k", &im), KFD_RT_OK);
+    CHEQ(kfd_img_copy(img, (size_t)im.image_size, buf, n), KFD_RT_OK);
+    for (size_t i = 0; i < (size_t)im.image_size; i++) if (img[i]) nz++;
+    CHECK(nz > 0);
+    CHEQ(kfd_pkt_build(pkt, 0x1122334455667788ull, 0x1000ull, 32u, 64u, 8u, 0x2000ull, grid, block), KFD_RT_OK);
+    memcpy(&u16, pkt + 0, 2); CHEQ(u16, 0x1502u); memcpy(&u16, pkt + 2, 2); CHEQ(u16, 1u); memcpy(&u16, pkt + 4, 2); CHEQ(u16, 8u);
+    memcpy(&u32, pkt + 12, 4); CHEQ(u32, 16u); memcpy(&u32, pkt + 24, 4); CHEQ(u32, 8u); memcpy(&u32, pkt + 28, 4); CHEQ(u32, 64u);
+    memcpy(&u64, pkt + 32, 8); CHEQ(u64, 0x1122334455667788ull); memcpy(&u64, pkt + 40, 8); CHEQ(u64, 0x1000ull); memcpy(&u64, pkt + 56, 8); CHEQ(u64, 0x2000ull);
+    PASS();
+}
+TH_REG("iss", 331, "#331 KFD reads a hsaco and fills an AQL packet", iss331)
