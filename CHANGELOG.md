@@ -67,6 +67,12 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
 
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
