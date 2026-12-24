@@ -49,6 +49,26 @@ static void iss191(void)
 }
 TH_REG("iss", 191, "Triton /, // and != follow Python", iss191)
 
+/* break, continue, r[0] = 5.0 and a loop that counts down all compiled and
+ * did nothing, and a step of 0 never stopped. */
+static void iss192(void)
+{
+    static const char *const want[] = {
+        "break not yet lowered", "continue not yet lowered",
+        "assignment target kind not yet lowered"
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_ignored.py",
+                    obuf, TH_BUFSZ);
+    int n = 0;
+
+    CHNE(rc, 0);
+    for (int i = 0; i < 3; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    for (const char *p = obuf; (p = strstr(p, "zero or negative step")) != NULL; p++) n++;
+    CHEQ(n, 2);
+    PASS();
+}
+TH_REG("iss", 192, "Triton refuses what it used to ignore", iss192)
+
 static void iss207(void)
 {
     int32_t o[8];
@@ -188,6 +208,23 @@ static void iss215(void)
 }
 TH_REG("iss", 215, "x86 32-bit add, sub and mul wrap", iss215)
 
+/* tl.arange(1, 5) started at 0. In the tile path i is 1, 2, so the grid
+ * holds 11, 12, 21, 22. */
+static void iss242(void)
+{
+    static const char *const want[] = {
+        "add i32 1, %", "add i32 2, %", "store i32 11, ", "store i32 12, ",
+        "store i32 21, ", "store i32 22, "
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/tri_arange_start.py",
+                    obuf, TH_BUFSZ);
+
+    CHEQ(rc, 0);
+    for (int i = 0; i < 6; i++) CHECK(strstr(obuf, want[i]) != NULL);
+    PASS();
+}
+TH_REG("iss", 242, "Triton arange counts from its start", iss242)
+
 static void iss246(void)
 {
     static const int32_t want[4] = { 2, 0x12345678, 8, 2 };
@@ -273,3 +310,136 @@ static void iss166(void)
     PASS();
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
+
+/* The Python spellings share the tl.* lowering, including the int path. */
+static void iss220(void)
+{
+    int rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220.py",
+                    obuf, TH_BUFSZ);
+
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    CHECK(strstr(obuf, "fmin ") != NULL);
+    CHECK(strstr(obuf, "fmax ") != NULL);
+    CHECK(strstr(obuf, "fabs ") != NULL);
+    rc = th_run(BC_BIN " --triton --ir --no-cfold --no-dce tests/iss220_int.py",
+                obuf, TH_BUFSZ);
+    CHEQ(rc, 0);
+    CHECK(strstr(obuf, "E134") == NULL);
+    CHECK(strstr(obuf, "sitofp") == NULL);
+    CHNE(strstr(obuf, "select i32 "), NULL);
+    CHNE(strstr(obuf, "icmp slt i32 "), NULL);
+    CHNE(strstr(obuf, "sub i32 0, "), NULL);
+    PASS();
+}
+TH_REG("iss", 220, "min, max and abs lower like tl. calls", iss220)
+
+/* Wrong arities must be refused instead of silently dropping arguments. */
+static void iss229(void)
+{
+    int rc = tt221("tests/iss229_min_arity.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "minimum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_max_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "maximum takes two arguments") != NULL);
+    rc = tt221("tests/iss229_abs_arity.py");
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "abs takes one argument") != NULL);
+    PASS();
+}
+TH_REG("iss", 229, "min, max and abs check their argument counts", iss229)
+
+/* A builtin with no intrinsic id names itself in the diagnostic. */
+static void iss230(void)
+{
+    int rc = tt221("tests/iss230_len.py");
+
+    CHNE(rc, 0);
+    CHECK(strstr(obuf, "E134") != NULL);
+    CHECK(strstr(obuf, "builtin 'len' not yet lowered") != NULL);
+    CHECK(strstr(obuf, "tl.?") == NULL);
+    PASS();
+}
+TH_REG("iss", 230, "a builtin with no id names itself", iss230)
+
+/* #197: `while (a && b)` lowered to a phi of i1 that the branch tested
+ * again, which PTX spelled selp into 0/1 and then setp.ne back into a
+ * predicate. The pass now threads the branch through the phi, so the
+ * compare feeds br_cond directly, in BIR and in PTX. The kernel also runs,
+ * since a bad phi rewrite would show up as a wrong answer first. */
+static void iss197(void)
+{
+    static char ptx[TH_BUFSZ];
+    int32_t o[8];
+    FILE *f;
+    size_t n;
+
+    CHECK(is_obj("tests/iss197.cu", "k", "", "i32:10 i32:3 i32:2", o));
+    CHEQ(o[0], 8);
+    CHEQ(o[1], 1);
+    CHEQ(o[2], 0);
+    CHEQ(o[3], 10);
+    CHEQ(o[4], -1);
+    CHEQ(o[5], 4);
+
+    /* zero-trip &&, then || carried entirely by its left side */
+    CHECK(is_obj("tests/iss197.cu", "k", "", "i32:0 i32:5 i32:5", o));
+    CHEQ(o[0], 0);
+    CHEQ(o[1], 5);
+    CHEQ(o[2], 5);
+    CHEQ(o[3], 5);
+    CHEQ(o[4], 0);
+    CHEQ(o[5], 3);
+
+    CHEQ(th_run(BC_BIN " --ir --cpu tests/iss197.cu -o build/iss197.o",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "phi i1") == NULL);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss197.cu -o build/iss197.ptx",
+                obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss197.ptx", "rb");
+    CHECK(f != NULL);
+    n = fread(ptx, 1, sizeof ptx - 1, f);
+    fclose(f);
+    ptx[n] = '\0';
+    CHECK(strstr(ptx, "selp") == NULL);
+    CHECK(strstr(ptx, "setp.ne") == NULL);
+    PASS();
+}
+TH_REG("iss", 197, "branch on the compare, not a stored bool", iss197)
+
+/* A non-constant selector exercises dispatch rather than the constexpr path.
+   A default after the old limit and a case after that default must both live. */
+static void iss256(void)
+{
+    static char bout[1 << 16];
+    FILE *f = fopen("build/iss256.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int v; switch (x){\n", f);
+    for (int i = 0; i < 67; i++) {
+        if (i == 65) fputs("default: v = 7777; break;\n", f);
+        fprintf(f, "case %d: v = %d; break;\n", i, 1000 + i);
+    }
+    fputs("} o[0] = v; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss256.cu", bout, (int)sizeof bout), 0);
+    for (int i = 0; i < 67; i++) {
+        char edge[64], body[80];
+        snprintf(edge, sizeof edge, "[%d: switch.case.%d]", i, i);
+        snprintf(body, sizeof body, "switch.case.%d:\n    store i32 %d,", i, 1000 + i);
+        CHNE(strstr(bout, edge), NULL);
+        CHNE(strstr(bout, body), NULL);
+    }
+    CHNE(strstr(bout, "default switch.default"), NULL);
+    CHNE(strstr(bout, "switch.default:\n    store i32 7777,"), NULL);
+    CHEQ(strstr(bout, "undef"), NULL);
+    PASS();
+}
+TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)

@@ -1,5 +1,7 @@
 # BIR Instruction Set
 
+**This describes the IR as it was in February 2026 and is being rewritten. Trust `src/ir/bir.h` over anything here.**
+
 This is the complete instruction listing for the Booth Intermediate Representation. Each entry specifies the mnemonic, syntax, operand layout, subop encoding, result type, and operational semantics.
 
 Conventions used throughout this document:
