@@ -72,7 +72,18 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
+
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
 
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
   `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
@@ -127,6 +138,12 @@ Booth — Changelog
   masks such as `0xFFFFFFFF`, `axis=` and `tl.constexpr` defaults.
   `-2147483648` still lowers
   (jzps333, 2026-12-22)
+
+- #192: In Triton, `break`, `continue`, assigning to anything but a plain
+  name (`r[0] = 5.0`), and a `range()` whose constant step is zero or
+  negative are refused. They used to compile and do nothing, or loop forever
+  for a step of 0. `tl.arange(1, 5)` starts at 1 instead of 0
+  (kaanuunl, 2026-12-21)
 
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
