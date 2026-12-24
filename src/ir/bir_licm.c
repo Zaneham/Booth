@@ -421,6 +421,8 @@ static int incand(const lc_t *S, uint32_t x, uint32_t k)
 static int invar(lc_t *S, const bir_inst_t *I, uint32_t D, uint32_t pos,
                  uint32_t k)
 {
+    uint32_t at = S->M->blocks[S->bb + D].first_inst + pos;
+
     for (uint32_t j = 0, c = nops(I); j < c; j++) {
         uint32_t r, x, xb;
         if (notval(I->op, j)) continue;
@@ -431,7 +433,7 @@ static int invar(lc_t *S, const bir_inst_t *I, uint32_t D, uint32_t pos,
         if (!blkix(S, x, &xb)) return 0;
         if (S->inl[xb]) return 0;
         if (xb == D) {
-            if (x >= pos) return 0;
+            if (x >= at) return 0;
         } else if (!bdom(S, xb, D)) return 0;
     }
     return 1;

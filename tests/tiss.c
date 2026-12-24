@@ -21,6 +21,15 @@ static int bcnt(const char *ir, const char *label, const char *needle)
     return n;
 }
 
+/* Same as bcnt, but starting at `from` so a later function can be
+ * checked after an earlier one with the same block labels. */
+static int bcnt_from(const char *ir, const char *from, const char *label,
+                     const char *needle)
+{
+    const char *s = strstr(ir, from);
+    return s == NULL ? -1 : bcnt(s, label, needle);
+}
+
 static int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
@@ -213,9 +222,12 @@ static void iss199(void)
     CHEQ(th_run(BC_BIN " --ir tests/iss199.cu", obuf, TH_BUFSZ), 0);
     CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 0);
     CHEQ(bcnt(obuf, "\nentry:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nentry:\n", "= mul i32 %1, %2"), 1);
 
     CHEQ(th_run(BC_BIN " --ir -fno-licm tests/iss199.cu", obuf, TH_BUFSZ), 0);
     CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 1);
 
     CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:3 i32:5", a));
     CHECK(is_obj("tests/iss199.cu", "licm", "-fno-licm", "i32:3 i32:5", b));
