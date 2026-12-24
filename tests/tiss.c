@@ -387,3 +387,79 @@ static void iss230(void)
     PASS();
 }
 TH_REG("iss", 230, "a builtin with no id names itself", iss230)
+
+/* #197: `while (a && b)` lowered to a phi of i1 that the branch tested
+ * again, which PTX spelled selp into 0/1 and then setp.ne back into a
+ * predicate. The pass now threads the branch through the phi, so the
+ * compare feeds br_cond directly, in BIR and in PTX. The kernel also runs,
+ * since a bad phi rewrite would show up as a wrong answer first. */
+static void iss197(void)
+{
+    static char ptx[TH_BUFSZ];
+    int32_t o[8];
+    FILE *f;
+    size_t n;
+
+    CHECK(is_obj("tests/iss197.cu", "k", "", "i32:10 i32:3 i32:2", o));
+    CHEQ(o[0], 8);
+    CHEQ(o[1], 1);
+    CHEQ(o[2], 0);
+    CHEQ(o[3], 10);
+    CHEQ(o[4], -1);
+    CHEQ(o[5], 4);
+
+    /* zero-trip &&, then || carried entirely by its left side */
+    CHECK(is_obj("tests/iss197.cu", "k", "", "i32:0 i32:5 i32:5", o));
+    CHEQ(o[0], 0);
+    CHEQ(o[1], 5);
+    CHEQ(o[2], 5);
+    CHEQ(o[3], 5);
+    CHEQ(o[4], 0);
+    CHEQ(o[5], 3);
+
+    CHEQ(th_run(BC_BIN " --ir --cpu tests/iss197.cu -o build/iss197.o",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "phi i1") == NULL);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss197.cu -o build/iss197.ptx",
+                obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss197.ptx", "rb");
+    CHECK(f != NULL);
+    n = fread(ptx, 1, sizeof ptx - 1, f);
+    fclose(f);
+    ptx[n] = '\0';
+    CHECK(strstr(ptx, "selp") == NULL);
+    CHECK(strstr(ptx, "setp.ne") == NULL);
+    PASS();
+}
+TH_REG("iss", 197, "branch on the compare, not a stored bool", iss197)
+
+/* A non-constant selector exercises dispatch rather than the constexpr path.
+   A default after the old limit and a case after that default must both live. */
+static void iss256(void)
+{
+    static char bout[1 << 16];
+    FILE *f = fopen("build/iss256.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int v; switch (x){\n", f);
+    for (int i = 0; i < 67; i++) {
+        if (i == 65) fputs("default: v = 7777; break;\n", f);
+        fprintf(f, "case %d: v = %d; break;\n", i, 1000 + i);
+    }
+    fputs("} o[0] = v; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss256.cu", bout, (int)sizeof bout), 0);
+    for (int i = 0; i < 67; i++) {
+        char edge[64], body[80];
+        snprintf(edge, sizeof edge, "[%d: switch.case.%d]", i, i);
+        snprintf(body, sizeof body, "switch.case.%d:\n    store i32 %d,", i, 1000 + i);
+        CHNE(strstr(bout, edge), NULL);
+        CHNE(strstr(bout, body), NULL);
+    }
+    CHNE(strstr(bout, "default switch.default"), NULL);
+    CHNE(strstr(bout, "switch.default:\n    store i32 7777,"), NULL);
+    CHEQ(strstr(bout, "undef"), NULL);
+    PASS();
+}
+TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)

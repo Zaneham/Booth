@@ -24,6 +24,11 @@ Booth — Changelog
   loop exit, and a load also needs a loop that writes no memory
   (Torch4084, 2026-12-23)
 
+- #197: jump threading follows a branch through a `phi` of `i1` instead
+  of stopping at constants, so `while (a && b)` and `||` branch on the
+  compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
+  NVIDIA PTX gets the pass too (Torch4084, 2026-12-23)
+
 - #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
   names a block with the same number
   (Zane Hambly, 2026-12-23)
@@ -74,7 +79,18 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
+
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
 
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
   `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
