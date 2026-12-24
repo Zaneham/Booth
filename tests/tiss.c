@@ -99,6 +99,39 @@ static void iss210(void)
 }
 TH_REG("iss", 210, "triton refuses int literals past 32 bits", iss210)
 
+static void iss212(void)
+{
+    /* Folded i32s print as unsigned. The last eight constants are tile
+     * elements, which truncate even when the lanes are constants. */
+    static const int want[] = {
+        -4, 2, -3, -2, -4, 0, 2, -1, -4, -1, -2,
+        -3, -3, -2, -2, -1, 0, -2, -1
+    };
+    int rc = th_run(BC_BIN " --triton --ir tests/iss212.py", obuf, TH_BUFSZ);
+    const char *p = obuf;
+
+    CHEQ(rc, 0);
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        char val[40];
+        snprintf(val, sizeof val, "store i32 %u,", (unsigned)want[i]);
+        p = strstr(p, "store i32 ");
+        CHECK(p != NULL);
+        CHEQ(strncmp(p, val, strlen(val)), 0);
+        p += strlen(val);
+    }
+    p = strstr(p, "func @runtime_divmod(");
+    CHECK(p != NULL);
+    CHECK(strstr(p, "sdiv i32 %1, 2") != NULL);
+    CHECK(strstr(p, "srem i32 %1, 3") != NULL);
+    CHECK(strstr(p, "block_id.x") != NULL);
+    CHECK(strstr(p, "srem i32 4294967289, %1") != NULL);
+    CHECK(strstr(p, "srem i32 %1, 5") != NULL);
+    CHECK(strstr(p, "icmp") == NULL);
+    CHECK(strstr(p, "select") == NULL);
+    PASS();
+}
+TH_REG("iss", 212, "Triton floors // and % only on Python ints", iss212)
+
 /* tl.assume and tl.debug_barrier are hints. Sema refused both as unknown
  * intrinsics (E126). They compile now, and the compare an assume names is
  * never lowered, so no icmp reaches the IR. Bad argument counts are E134. */

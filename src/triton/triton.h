@@ -495,6 +495,7 @@ typedef struct {
      * produced. Resolves Name references back to the value their
      * declaring node generated. */
     uint32_t        node_val[TN_MAX_NODES];
+    uint8_t         pyint[TN_MAX_NODES];    /* built solely from Python ints */
 
     int             loopd;
     uint8_t         vald[TN_MAX_NODES];
