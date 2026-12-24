@@ -25,6 +25,9 @@ Booth — Changelog
   a small x86-64 trampoline
   (Zane Hambly, 2026-12-23)
 
+- #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
+  (Zane Hambly, 2026-12-24)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -60,12 +63,30 @@ Booth — Changelog
   offsets
   (jay23606, 2026-12-21)
 
+- #303: RV64 kernels with a frame over 2 KB no longer move the stack pointer
+  the wrong way
+  (Zane Hambly, 2026-12-24)
+
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
 
 - #256: CUDA switches keep cases and `default` past the 64th label. Large
   switches also keep their local variables when the control-flow graph
   exceeds mem2reg’s edge limit
   (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
+- #220: In Triton, the `min`, `max` and `abs` builtins lower to
+  `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
+  "intrinsic tl.?". They were in the builtin table with no intrinsic id,
+  so the lowerer saw id 0 and named the missing intrinsic `?`. A builtin
+  that still has no id (`len`) now reports its own spelling instead of
+  `tl.?`
+  (Goldloli, 2026-12-21)
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
@@ -113,6 +134,12 @@ Booth — Changelog
   `-2147483648` still lowers
   (jzps333, 2026-12-22)
 
+- #192: In Triton, `break`, `continue`, assigning to anything but a plain
+  name (`r[0] = 5.0`), and a `range()` whose constant step is zero or
+  negative are refused. They used to compile and do nothing, or loop forever
+  for a step of 0. `tl.arange(1, 5)` starts at 1 instead of 0
+  (kaanuunl, 2026-12-21)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits
@@ -159,6 +186,10 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+- #302: `mask=` on `tl.load` and `tl.store` is honoured, on one-lane kernels
+  and on 2-D tiles, with `other=` or zero for the lanes left out
+  (Zane Hambly, 2026-12-24)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
@@ -168,6 +199,11 @@ Booth — Changelog
 
 - #283: the comment count in `make rules` reports and no longer fails
   (Zane Hambly, 2026-12-23)
+
+- #295: Latimer finally joins the CI! Every test kernel is built as hsaco
+  for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
+  and each is run on Latimer's translator and under its emulator
+  (Zane Hambly, 2026-12-24)
 
 ## Booth 0.6.1
 
