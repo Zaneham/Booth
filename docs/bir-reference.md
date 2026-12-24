@@ -1,5 +1,7 @@
 # BIR: Booth Intermediate Representation
 
+**This describes the IR as it was in February 2026 and is being rewritten. Trust `src/ir/bir.h` over anything here.**
+
 BIR is the target-independent SSA intermediate representation at the core of the Booth compiler. It sits between semantic analysis and backend code generation, providing a typed, hardware-agnostic instruction set that captures GPU compute semantics without committing to any particular ISA.
 
 ```
