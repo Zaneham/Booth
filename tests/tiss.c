@@ -334,3 +334,33 @@ static void iss230(void)
     PASS();
 }
 TH_REG("iss", 230, "a builtin with no id names itself", iss230)
+
+/* A non-constant selector exercises dispatch rather than the constexpr path.
+   A default after the old limit and a case after that default must both live. */
+static void iss256(void)
+{
+    static char bout[1 << 16];
+    FILE *f = fopen("build/iss256.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int v; switch (x){\n", f);
+    for (int i = 0; i < 67; i++) {
+        if (i == 65) fputs("default: v = 7777; break;\n", f);
+        fprintf(f, "case %d: v = %d; break;\n", i, 1000 + i);
+    }
+    fputs("} o[0] = v; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss256.cu", bout, (int)sizeof bout), 0);
+    for (int i = 0; i < 67; i++) {
+        char edge[64], body[80];
+        snprintf(edge, sizeof edge, "[%d: switch.case.%d]", i, i);
+        snprintf(body, sizeof body, "switch.case.%d:\n    store i32 %d,", i, 1000 + i);
+        CHNE(strstr(bout, edge), NULL);
+        CHNE(strstr(bout, body), NULL);
+    }
+    CHNE(strstr(bout, "default switch.default"), NULL);
+    CHNE(strstr(bout, "switch.default:\n    store i32 7777,"), NULL);
+    CHEQ(strstr(bout, "undef"), NULL);
+    PASS();
+}
+TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
