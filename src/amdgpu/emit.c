@@ -9,7 +9,8 @@
 /*
  * AMDGPU emitter: phi elimination, register allocation, assembly printer,
  * and ELF code object writer.
- * Targets CDNA 2/3 (gfx90a/gfx942, Wave64), RDNA 2/3/4 (gfx1030/1100/1200, Wave32).
+ * Targets CDNA 2/3 (gfx90a/gfx942, Wave64), RDNA 1/2/3/4
+ * (gfx1010/gfx1030/gfx1100/gfx1200, Wave32).
  * Dependencies: libc, optimism, tea.
  */
 

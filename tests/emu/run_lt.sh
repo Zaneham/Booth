@@ -9,7 +9,7 @@ SECS=${SECS:-20}
 
 SET=${1:-}
 case $SET in
-rdna)   TAGS="gfx1030 gfx1100 gfx1150 gfx1200" ;;
+rdna)   TAGS="gfx1010 gfx1030 gfx1100 gfx1150 gfx1200" ;;
 cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
 *)      echo "usage: run_lt.sh rdna|cdna|nvidia"; exit 2 ;;
