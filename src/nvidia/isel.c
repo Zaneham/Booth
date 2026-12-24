@@ -1567,12 +1567,8 @@ static void is_swch(const bir_inst_t *I, uint32_t bir_bi)
     uint32_t dfl = get_op(I, 1);
     uint32_t k;
 
-    if (sw_phi(dfl, bir_bi)) {
-        nv_refuse("a switch whose successor takes a phi from the switch "
-                  "block, which needs an edge split this backend has no "
-                  "bridge for");
-        return;
-    }
+    /* The default edge is the last bra. Copies go right before it, where only
+       that edge gets to, so it needs no bridge. */
     for (k = 2; k + 1 < n; k += 2) {
         if (sw_phi(get_op(I, k + 1), bir_bi)) {
             nv_refuse("a switch whose successor takes a phi from the switch "
