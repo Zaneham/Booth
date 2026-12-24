@@ -335,6 +335,30 @@ static void iss230(void)
 }
 TH_REG("iss", 230, "a builtin with no id names itself", iss230)
 
+/* A switch has no continue of its own, the loop around it has. */
+static void iss321(void)
+{
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss321.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int n){ int r = 0;\n"
+          "for (int i = 0; i < n; i++) { switch (i) {\n"
+          "case 0: r += 1; break;\n"
+          "case 1: switch (r) { case 9: continue; default: break; } break;\n"
+          "case 2: continue; } r += 10; }\n"
+          "o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss321.cu", bout, (int)sizeof bout), 0);
+    CHEQ(strstr(bout, "br entry"), NULL);
+    const char *inc = strstr(bout, "\nfor.inc");
+    CHNE(inc, NULL);
+    /* Both continues and the end of the body carry r in. */
+    CHNE(strstr(inc, "[switch.case.2: %3], [switch.case.0: %3]"), NULL);
+    PASS();
+}
+TH_REG("iss", 321, "#321 continue inside a switch", iss321)
+
 /* #197: `while (a && b)` lowered to a phi of i1 that the branch tested
  * again, which PTX spelled selp into 0/1 and then setp.ne back into a
  * predicate. The pass now threads the branch through the phi, so the
