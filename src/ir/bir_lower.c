@@ -6988,6 +6988,52 @@ static int tpure(const lower_t *L, uint32_t node)
     return wn == 0;
 }
 
+/* The type both arms of a ternary meet in, or 0 when there is nothing to
+ * convert. Narrow integers promote to int, as C has it. */
+static uint32_t tcom(lower_t *L, uint32_t a, uint32_t b)
+{
+    uint32_t i32 = bir_type_int(L->M, 32);
+    int af = is_float_type(L, a), bf = is_float_type(L, b), aw, bw;
+
+    if (!scalr(L, a) || !scalr(L, b)) return 0;
+    if (is_i1(L, a) && is_i1(L, b)) return 0;
+    if (af != bf) return af ? a : b;
+    aw = L->M->types[a].width;
+    bw = L->M->types[b].width;
+    if (!af && aw < 32 && bw < 32) return i32;
+    if (aw == bw) return 0;
+    return aw > bw ? a : b;
+}
+
+static uint32_t tarm(lower_t *L, uint32_t v, uint32_t t, uint32_t n)
+{
+    int u = is_i1(L, ref_type(L, v)) || node_is_unsigned(L, n);
+
+    return t ? coerce_to(L, v, t, u) : v;
+}
+
+static uint32_t brto(lower_t *L, uint32_t b)
+{
+    uint32_t j = emit(L, BIR_BR, bir_type_void(L->M), 1, 0);
+
+    set_op(L, j, 0, b);
+    return j;
+}
+
+/* The first arm is closed before the type of the second is known, so its
+ * conversion goes into a block of its own behind the branch br. */
+static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
+                      uint32_t br, uint32_t jb)
+{
+    uint32_t b = new_block(L, "tern.conv");
+
+    set_op(L, br, 0, b);
+    set_block(L, b);
+    v = tarm(L, v, t, n);
+    brto(L, jb);
+    return v;
+}
+
 static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
                       uint32_t els_n)
 {
@@ -6996,7 +7042,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     uint32_t tb = new_block(L, "tern.then");
     uint32_t eb = new_block(L, "tern.else");
     uint32_t jb = new_block(L, "tern.end");
-    uint32_t br, j, tv, ev, tp = 0, ep = 0, phi, rt;
+    uint32_t br, tj = 0, tv, ev, tp = 0, ep = 0, phi, rt, ct = 0;
     int tr = 0, er = 0;
 
     br = emit(L, BIR_BR_COND, vd, 4, 0);
@@ -7008,8 +7054,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     set_block(L, tb);
     tv = lower_expr(L, thn_n);
     if (!block_terminated(L)) {
-        j = emit(L, BIR_BR, vd, 1, 0);
-        set_op(L, j, 0, jb);
+        tj = brto(L, jb);
         tp = L->cur_block;
         tr = 1;
     }
@@ -7017,10 +7062,17 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     set_block(L, eb);
     ev = lower_expr(L, els_n);
     if (!block_terminated(L)) {
-        j = emit(L, BIR_BR, vd, 1, 0);
-        set_op(L, j, 0, jb);
+        if (tr && tv != BIR_VAL_NONE && ev != BIR_VAL_NONE) {
+            ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
+            ev = tarm(L, ev, ct, els_n);
+        }
+        brto(L, jb);
         ep = L->cur_block;
         er = 1;
+    }
+    if (ct && ref_type(L, tv) != ct) {
+        tv = tconv(L, tv, ct, thn_n, tj, jb);
+        tp = L->cur_block;
     }
 
     set_block(L, jb);
@@ -7691,7 +7743,11 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         uint32_t cond = lower_expr(L, cond_n);
         uint32_t tv   = lower_expr(L, then_n);
         uint32_t ev   = lower_expr(L, else_n);
-        uint32_t rt   = ref_type(L, tv);
+        uint32_t rt   = tcom(L, ref_type(L, tv), ref_type(L, ev));
+
+        tv = tarm(L, tv, rt, then_n);
+        ev = tarm(L, ev, rt, else_n);
+        rt = ref_type(L, tv);
 
         uint32_t inst = emit(L, BIR_SELECT, rt, 3, 0);
         set_op(L, inst, 0, cond);
