@@ -452,6 +452,21 @@ static int phadd(cs_t *S, bir_inst_t *P, uint32_t blk, uint32_t val)
     return 1;
 }
 
+/* Extra-operand room phadd would need to append one pair to every phi at
+ * the head of `blk`. Conservative: an inline append costs nothing but is
+ * counted anyway, so a refusal is a missed threading, never a half one. */
+static uint32_t phneed(const bir_module_t *M, uint32_t blk)
+{
+    const bir_block_t *B = &M->blocks[blk];
+    uint32_t need = 0;
+    for (uint32_t i = 0; i < B->num_insts; i++) {
+        const bir_inst_t *X = &M->insts[B->first_inst + i];
+        if (X->op != BIR_PHI) break;
+        need += nops(X) + 2;
+    }
+    return need;
+}
+
 static void phdel(bir_module_t *M, bir_inst_t *P, uint32_t blk)
 {
     uint32_t c = nops(P), w = 0;
@@ -513,6 +528,70 @@ static int jt_one(cs_t *S, uint32_t am, bir_inst_t *P, uint32_t pb, uint32_t v)
     return 1;
 }
 
+/* The value a predecessor feeds the phi is a real bool (a compare), not a
+ * constant. pb can branch on it directly instead of materialising 0/1 for
+ * the phi to test again: pb's `br am` becomes `br_cond v, t, f`, and each
+ * target's phis take from pb what they took from am. Only an unconditional
+ * pb qualifies: a conditional edge would gain a second edge to a target
+ * that already has one, which a (block, value) phi cannot tell apart. */
+static int jt_bool(cs_t *S, uint32_t am, bir_inst_t *P, uint32_t pb, uint32_t v)
+{
+    bir_module_t *M = S->M;
+    bir_inst_t *Q = P + 1;
+    uint32_t t = Q->operands[1], f = Q->operands[2];
+    uint32_t need;
+
+    if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) return 0;
+    if (pb < S->bb || pb >= S->bb + S->nb) return 0;
+    bir_block_t *Bp = &M->blocks[pb];
+    if (Bp->num_insts == 0) return 0;
+    bir_inst_t *E = &M->insts[Bp->first_inst + Bp->num_insts - 1];
+    if (E->op != BIR_BR || E->operands[0] != am) return 0;
+    if (t == am || f == am) return 0;
+
+    /* every target phi must know what to take from am, and the module
+       must have room for the entries this will add */
+    for (uint32_t i = 0; i < M->blocks[t].num_insts; i++) {
+        const bir_inst_t *X = &M->insts[M->blocks[t].first_inst + i];
+        if (X->op != BIR_PHI) break;
+        if (phin(M, X, am) == BIR_VAL_NONE) return 0;
+    }
+    need = phneed(M, t);
+    if (f != t) {
+        for (uint32_t i = 0; i < M->blocks[f].num_insts; i++) {
+            const bir_inst_t *X = &M->insts[M->blocks[f].first_inst + i];
+            if (X->op != BIR_PHI) break;
+            if (phin(M, X, am) == BIR_VAL_NONE) return 0;
+        }
+        need += phneed(M, f);
+    }
+    if (M->num_extra_ops + need > BIR_MAX_EXTRA_OPS) return 0;
+
+    if (t == f) {
+        E->operands[0] = t;
+    } else {
+        E->op = BIR_BR_COND;
+        E->operands[0] = v;
+        E->operands[1] = t;
+        E->operands[2] = f;
+        E->num_operands = 3;
+    }
+    for (uint32_t i = 0; i < M->blocks[t].num_insts; i++) {
+        bir_inst_t *X = &M->insts[M->blocks[t].first_inst + i];
+        if (X->op != BIR_PHI) break;
+        (void)phadd(S, X, pb, phin(M, X, am));
+    }
+    if (f != t) {
+        for (uint32_t i = 0; i < M->blocks[f].num_insts; i++) {
+            bir_inst_t *X = &M->insts[M->blocks[f].first_inst + i];
+            if (X->op != BIR_PHI) break;
+            (void)phadd(S, X, pb, phin(M, X, am));
+        }
+    }
+    phdel(M, P, pb);
+    return 1;
+}
+
 static int jt_func(cs_t *S)
 {
     bir_module_t *M = S->M;
@@ -531,8 +610,10 @@ static int jt_func(cs_t *S)
         KA_GUARD(g, nops(P) / 2);
         for (uint32_t j = 0; j + 1 < nops(P) && g--; ) {
             uint32_t pb = bir_oper(M, P, j), v = bir_oper(M, P, j + 1);
-            if (pb >= S->bb && pb < S->bb + S->nb && pb != am && BIR_VAL_IS_CONST(v)
-                && jt_one(S, am, P, pb, v)) { done++; continue; }
+            if (pb >= S->bb && pb < S->bb + S->nb && pb != am) {
+                if (BIR_VAL_IS_CONST(v) && jt_one(S, am, P, pb, v)) { done++; continue; }
+                if (jt_bool(S, am, P, pb, v)) { done++; continue; }
+            }
             j += 2;
         }
     }

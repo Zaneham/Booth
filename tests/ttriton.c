@@ -9,7 +9,7 @@
 
 #include "tharns.h"
 
-static char obuf[TH_BUFSZ];
+static char obuf[16 * TH_BUFSZ];
 
 /* ---- Helpers ---- */
 
@@ -20,7 +20,7 @@ static int tt_run(const char *args)
 {
     char cmd[TH_BUFSZ];
     snprintf(cmd, TH_BUFSZ, BC_BIN " %s", args);
-    return th_run(cmd, obuf, TH_BUFSZ);
+    return th_run(cmd, obuf, (int)sizeof obuf);
 }
 
 /* ============================================================
@@ -250,6 +250,42 @@ static void tri14(void)
 }
 TH_REG("tri", 14, "lower matmul kloop", tri14)
 
+static void tri47(void)
+{
+    float a[8], b[8], c[16];
+    FILE *f;
+    size_t got;
+    int i, m, n, rc;
+
+    for (i = 0; i < 8; i++) { a[i] = (float)(i + 1); b[i] = (float)(10 * (i + 1)); }
+    for (i = 0; i < 16; i++) c[i] = -7.0f;
+    f = fopen("build/tka.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(a, sizeof(float), 8, f);
+    fclose(f);
+    f = fopen("build/tkb.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(b, sizeof(float), 8, f);
+    fclose(f);
+    f = fopen("build/tkc.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 16, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_matmul_k.py matmul_k --cpu --grid 1 --block 1 "
+                "in:build/tka.bin in:build/tkb.bin io:build/tkc.bin "
+                "i32:2 i32:2 i32:1 i32:4 i32:1 i32:4 i32:1");
+    CHEQ(rc, 0);
+    f = fopen("build/tkc.bin", "rb");
+    CHECK(f != NULL);
+    got = fread(c, sizeof(float), 16, f);
+    fclose(f);
+    CHEQ((int)got, 16);
+    for (m = 0; m < 4; m++) for (n = 0; n < 4; n++)
+        CHECK(c[m * 4 + n] == a[m * 2] * b[n] + a[m * 2 + 1] * b[4 + n]);
+    PASS();
+}
+TH_REG("tri", 47, "a ten-parameter kernel runs on the CPU", tri47)
+
 /* ============================================================
  * BIR Lowering
  * ============================================================ */
@@ -286,12 +322,6 @@ TH_REG("tri", 16, "lower simple arith", tri16)
 
 static void tri17(void)
 {
-    /* The lowerer emits the icmp for the mask, but DCE removes it
-     * downstream because mask= is currently warned-and-ignored on
-     * tl.load and so the mask value has no surviving use. What
-     * does survive is everything reachable from the final store:
-     * the program_id, the thread_id, the offset arithmetic, the
-     * two loads, the fadd, and the store. Test those. */
     int rc = tt_run("--triton --ir tests/tri_vadd.py");
     CHEQ(rc, 0);
     CHECK(strstr(obuf, "block_id") != NULL);
@@ -825,3 +855,59 @@ static void tri46(void)
     PASS();
 }
 TH_REG("tri", 46, "an if refuses as an if, not as a for", tri46)
+
+static void tri48(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_vadd.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 2);
+    CHEQ(tt_cnt(obuf, "\nmask.store:"), 1);
+    CHEQ(tt_cnt(obuf, "phi f32"), 2);
+    CHECK(strstr(obuf, "ignored") == NULL);
+    PASS();
+}
+TH_REG("tri", 48, "mask= guards tl.load and tl.store", tri48)
+
+static void tri49(void)
+{
+    float x[16], o[16];
+    FILE *f;
+    size_t got;
+    int i, rc;
+
+    for (i = 0; i < 16; i++) { x[i] = (float)(i + 1); o[i] = -7.0f; }
+    f = fopen("build/tmx.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(x, sizeof(float), 16, f);
+    fclose(f);
+    f = fopen("build/tmo.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(o, sizeof(float), 16, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_mask.py mask_other --cpu --grid 2 --block 8 "
+                "in:build/tmx.bin io:build/tmo.bin i32:11 i32:8");
+    CHEQ(rc, 0);
+    f = fopen("build/tmo.bin", "rb");
+    CHECK(f != NULL);
+    got = fread(o, sizeof(float), 16, f);
+    fclose(f);
+    CHEQ((int)got, 16);
+    for (i = 0; i < 11; i++) CHECK(o[i] == 2.0f * (float)(i + 1));
+    for (i = 11; i < 16; i++) CHECK(o[i] == -1.0f);
+    PASS();
+}
+TH_REG("tri", 49, "masked-off lanes read other= or zero", tri49)
+
+static void tri50(void)
+{
+    int rc = tt_run("--triton --ir tests/tri_mmask.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 16);
+    CHEQ(tt_cnt(obuf, "\nmask.store:"), 16);
+    rc = tt_run("--triton --nvidia-ptx tests/tri_mmask.py -o build/tmm.ptx");
+    CHEQ(rc, 0);
+    rc = tt_run("--triton --amdgpu-bin tests/tri_mmask.py -o build/tmm.hsaco");
+    CHEQ(rc, 0);
+    PASS();
+}
+TH_REG("tri", 50, "mask= on 2-D tiles guards each element", tri50)

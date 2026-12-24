@@ -180,7 +180,8 @@ static int get_succs(const m2r_t *S, uint32_t bi, uint32_t *out)
             uint32_t ct = I->operands[1];
             if (ct >= 2) {
                 out[n++] = S->M->extra_operands[st + 1];
-                for (uint32_t j = 3; j < ct && n < M2R_MAX_PREDS; j += 2)
+                if (ct / 2 > M2R_MAX_PREDS) return -1;
+                for (uint32_t j = 3; j < ct; j += 2)
                     out[n++] = S->M->extra_operands[st + j];
             }
         } else {
@@ -194,6 +195,9 @@ static int get_succs(const m2r_t *S, uint32_t bi, uint32_t *out)
 }
 
 /* ---- Step 1: Identify Promotable Allocas ---- */
+
+static int m2iblk(uint16_t op, uint8_t j);
+static int m2xblk(uint16_t op, uint32_t j);
 
 static void step1_find_promotable(m2r_t *S)
 {
@@ -242,6 +246,7 @@ static void step1_find_promotable(m2r_t *S)
                  && (start + j) < M->num_extra_ops; j++) {
                 uint32_t ref = M->extra_operands[start + j];
                 if (BIR_VAL_IS_CONST(ref) || ref == BIR_VAL_NONE) continue;
+                if (m2xblk(I->op, j)) continue;
                 uint32_t ri = BIR_VAL_INDEX(ref);
                 if (ri >= S->base_inst && ri < end
                     && M->insts[ri].op == BIR_ALLOCA) {
@@ -254,6 +259,7 @@ static void step1_find_promotable(m2r_t *S)
             for (uint8_t j = 0; j < nops && j < BIR_OPERANDS_INLINE; j++) {
                 uint32_t ref = I->operands[j];
                 if (BIR_VAL_IS_CONST(ref) || ref == BIR_VAL_NONE) continue;
+                if (m2iblk(I->op, j)) continue;
                 uint32_t ri = BIR_VAL_INDEX(ref);
                 if (ri >= S->base_inst && ri < end
                     && M->insts[ri].op == BIR_ALLOCA) {
@@ -268,26 +274,30 @@ static void step1_find_promotable(m2r_t *S)
 
 /* ---- Step 2: Build Predecessor Lists ---- */
 
-static void step2_build_preds(m2r_t *S)
+static int step2_build_preds(m2r_t *S)
 {
     memset(S->npreds, 0, S->num_blocks * sizeof(S->npreds[0]));
 
     for (uint32_t bi = 0; bi < S->num_blocks; bi++) {
         uint32_t succs[M2R_MAX_PREDS];
         int ns = get_succs(S, bi, succs);
+        if (ns < 0) return 0;
         for (int si = 0; si < ns; si++) {
             uint32_t s = succs[si] - S->base_block;
-            if (s < S->num_blocks && S->npreds[s] < M2R_MAX_PREDS) {
+            if (s < S->num_blocks) {
                 /* Avoid duplicate predecessors */
                 int dup = 0;
                 for (uint8_t k = 0; k < S->npreds[s]; k++) {
                     if (S->preds[s][k] == bi) { dup = 1; break; }
                 }
-                if (!dup)
+                if (!dup) {
+                    if (S->npreds[s] >= M2R_MAX_PREDS) return 0;
                     S->preds[s][S->npreds[s]++] = bi;
+                }
             }
         }
     }
+    return 1;
 }
 
 /* ---- Step 3: Compute Dominator Tree (Cooper-Harvey-Kennedy) ---- */
@@ -923,7 +933,8 @@ static int m2r_run_func(m2r_t *S, uint32_t fi)
     step1_find_promotable(S);
     if (S->num_promote == 0) return 0;
 
-    step2_build_preds(S);
+    /* Keep the original loads and stores if the full CFG does not fit. */
+    if (!step2_build_preds(S)) return 0;
     step3_compute_dominators(S);
     step4_compute_df(S);
     step5_insert_phis(S);

@@ -20,6 +20,22 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #197: jump threading follows a branch through a `phi` of `i1` instead
+  of stopping at constants, so `while (a && b)` and `||` branch on the
+  compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
+  NVIDIA PTX gets the pass too (Torch4084, 2026-12-23)
+
+- #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
+  names a block with the same number
+  (Zane Hambly, 2026-12-23)
+
+- #283: `kath run --cpu` passes any number of kernel arguments, through
+  a small x86-64 trampoline
+  (Zane Hambly, 2026-12-23)
+
+- #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
+  (Zane Hambly, 2026-12-24)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend
@@ -45,7 +61,40 @@ Booth — Changelog
   again
   (Zane Hambly, 2026-12-23)
 
+- #272: at gfx1200, scratch loads and stores with no address register
+  no longer add v0 to the offset
+  (Zane Hambly, 2026-12-23)
+
+- #230: the saxpy example's launcher laid out its kernel arguments wrongly.
+  It read `n` at byte 20, where the emitter puts it at 24, and left out the
+  hidden dispatch fields. Its kernarg buffer now matches the emitter's
+  offsets
+  (jay23606, 2026-12-21)
+
+- #303: RV64 kernels with a frame over 2 KB no longer move the stack pointer
+  the wrong way
+  (Zane Hambly, 2026-12-24)
+
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
+
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
+- #220: In Triton, the `min`, `max` and `abs` builtins lower to
+  `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
+  "intrinsic tl.?". They were in the builtin table with no intrinsic id,
+  so the lowerer saw id 0 and named the missing intrinsic `?`. A builtin
+  that still has no id (`len`) now reports its own spelling instead of
+  `tl.?`
+  (Goldloli, 2026-12-21)
 
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
@@ -53,11 +102,24 @@ Booth — Changelog
   with E134
   (Dan, 2026-12-22)
 
+- #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
+  and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
+  convert an int operand first. Since `/` always gives a float now, using one
+  as a pointer offset, a `range()` bound or a `tl.cdiv` argument is refused;
+  use `//` there. The NVIDIA backend still has no unordered compare, so
+  `x != x` stays false for a NaN on that target
+  (Claniel, 2026-12-22)
+
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
   as an `if`/`else` whose iterable must be `range()`. It still does not lower;
   real if/else support is #193
   (SubQ, 2026-12-21)
+
+- #227: In Triton, `//` rounds down and `%` follows the divisor's sign for
+  integer literals, folded `tl.constexpr` values and their integer expressions.
+  Runtime scalars and tile elements still truncate
+  (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
 
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
@@ -76,6 +138,19 @@ Booth — Changelog
   `p += n` had the same problem. `x *= n` on a float converts an int `n`, as
   `x * n` does since #190, and pointer arithmetic Triton has no meaning for,
   such as `ptr * 2` or `ptr - ptr`, is refused with E132
+  (kaanuunl, 2026-12-21)
+
+- #210: In Triton, an integer literal used as a value is refused with E030
+  when it does not fit in 32 bits, instead of being cut to its low half, so
+  `offs + 3000000000` no longer adds a negative number. That includes bit
+  masks such as `0xFFFFFFFF`, `axis=` and `tl.constexpr` defaults.
+  `-2147483648` still lowers
+  (jzps333, 2026-12-22)
+
+- #192: In Triton, `break`, `continue`, assigning to anything but a plain
+  name (`r[0] = 5.0`), and a `range()` whose constant step is zero or
+  negative are refused. They used to compile and do nothing, or loop forever
+  for a step of 0. `tl.arange(1, 5)` starts at 1 instead of 0
   (kaanuunl, 2026-12-21)
 
 - #190: In Triton, an int operand of a float operation is converted with
@@ -124,12 +199,24 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+- #302: `mask=` on `tl.load` and `tl.store` is honoured, on one-lane kernels
+  and on 2-D tiles, with `other=` or zero for the lanes left out
+  (Zane Hambly, 2026-12-24)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
   checks they agree, and a DCE fix it found for `&&` in loop conditions
   with mem2reg off
   (Zane Hambly, 2026-12-23)
+
+- #283: the comment count in `make rules` reports and no longer fails
+  (Zane Hambly, 2026-12-23)
+
+- #295: Latimer finally joins the CI! Every test kernel is built as hsaco
+  for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
+  and each is run on Latimer's translator and under its emulator
+  (Zane Hambly, 2026-12-24)
 
 ## Booth 0.6.1
 

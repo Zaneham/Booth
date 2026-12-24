@@ -41,6 +41,25 @@ static int rd64(const unsigned char *b, size_t n, size_t o, uint64_t *v)
     uint64_t t; memcpy(&t, b + o, 8); *v = t; return 1;
 }
 
+#if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
+#define CE_MACH 62
+#define CE_NI   6
+#define CE_FTOI 0
+#define CE_SEXT 0
+void ce_tramp(void *entry, const long long *iv, const float *fv,
+              const long long *sv, long long ns) __attribute__((sysv_abi));
+#elif defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double)
+#define CE_MACH 243
+#define CE_NI   8
+#define CE_FTOI 1
+#define CE_SEXT 1
+void ce_tramp(void *entry, const long long *iv, const float *fv,
+              const long long *sv, long long ns);
+#else
+#define CE_MACH 62
+#endif
+#define CE_MAXA 64
+
 /* ---- executable pages ---- */
 
 static unsigned char *ce_map(const unsigned char *code, size_t n)
@@ -148,7 +167,7 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
     if (!(b[0] == 0x7f && b[1] == 'E' && b[2] == 'L' && b[3] == 'F')
         || b[4] != 2 || b[5] != 1) { free(b); return RT_EINPUT; }
     uint16_t machine = 0; rd16(b, n, 18, &machine);
-    if (machine != 62) { free(b); return RT_EUNSUP; }   /* x86-64 only */
+    if (machine != CE_MACH) { free(b); return RT_EUNSUP; }
 
     uint64_t shoff = 0; uint16_t shentsz = 0, shnum = 0, shstrndx = 0;
     if (!rd64(b, n, 0x28, &shoff) || !rd16(b, n, 0x3a, &shentsz)
@@ -210,7 +229,7 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
         rd64(b, n, ro + 0, &roff); rd64(b, n, ro + 8, &rinfo); rd64(b, n, ro + 16, &add);
         uint32_t rtype = (uint32_t)(rinfo & 0xffffffffu);
         uint32_t rsym  = (uint32_t)(rinfo >> 32);
-        if (rtype != 4 && rtype != 2) { ce_unmap(exec, text_sz); free(b); return RT_EUNSUP; }
+        if (CE_MACH != 62 || (rtype != 4 && rtype != 2)) { ce_unmap(exec, text_sz); free(b); return RT_EUNSUP; }
         size_t sso = sym_off + (size_t)rsym * 24;
         uint32_t stn = 0; rd32(b, n, sso + 0, &stn);
         const char *snm = (str_off + stn < n) ? (const char *)(b + str_off + stn) : "";
@@ -227,6 +246,7 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
 
     free(b);
     if (!ce_protect(exec, text_sz)) { ce_unmap(exec, text_sz); return RT_EDRV; }
+    __builtin___clear_cache((char *)exec, (char *)exec + text_sz);
 
     K->exec = exec;
     K->size = text_sz;
@@ -242,46 +262,36 @@ static void ce_unload(void *dev, void *kern)
     K->exec = NULL;
 }
 
-#if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
-typedef void (*ce_fn_t)(long long, long long, long long, long long, long long, long long,
-                        float, float, float, float, float, float, float, float)
-    __attribute__((sysv_abi));
-#endif
 
 static int ce_run(void *dev, const void *kern, const rt_dim_t *dim,
                   const rt_arg_t *args, uint32_t nargs)
 {
     (void)dev;
-#if defined(__x86_64__) || defined(__amd64__) || defined(_M_X64)
+#if defined(CE_NI)
     const ce_kern_t *K = (const ce_kern_t *)kern;
-    long long iv[6]; float fv[8];
-    for (int i = 0; i < 6; i++) iv[i] = 0;
+    long long iv[CE_NI], sv[CE_MAXA + 1]; float fv[8];
+    for (int i = 0; i < CE_NI; i++) iv[i] = 0;
     for (int i = 0; i < 8; i++) fv[i] = 0.0f;
-    int ni = 0, nf = 0;
+    int ni = 0, nf = 0, ns = 0;
 
+    if (nargs > CE_MAXA) return RT_EUNSUP;
     for (uint32_t i = 0; i < nargs; i++) {
-        if (args[i].klass == RT_K_FLT) {
-            if (nf >= 8) return RT_EUNSUP;
-            float f = 0.0f; memcpy(&f, args[i].p, 4); fv[nf++] = f;
-        } else if (args[i].size >= 8) {
-            if (ni >= 6) return RT_EUNSUP;
-            uint64_t v = 0; memcpy(&v, args[i].p, 8); iv[ni++] = (long long)v;
-        } else {
-            if (ni >= 6) return RT_EUNSUP;
-            uint32_t v = 0; memcpy(&v, args[i].p, 4); iv[ni++] = (long long)(uint64_t)v;
-        }
+        uint64_t v = 0;
+        int flt = (args[i].klass == RT_K_FLT);
+        int wide = (!flt && args[i].size >= 8);
+        memcpy(&v, args[i].p, wide ? 8 : 4);
+        if (CE_SEXT && !flt && !wide) v = (uint64_t)(int64_t)(int32_t)(uint32_t)v;
+        if (flt && nf < 8) memcpy(&fv[nf++], &v, 4);
+        else if ((!flt || CE_FTOI) && ni < CE_NI) iv[ni++] = (long long)v;
+        else sv[ns++] = (long long)v;
     }
 
     uint64_t nthreads = (uint64_t)dim->grid[0] * dim->grid[1] * dim->grid[2]
                       * dim->block[0] * dim->block[1] * dim->block[2];
-    if (ni >= 6) return RT_EUNSUP;
-    iv[ni++] = (long long)nthreads;
+    if (ni < CE_NI) iv[ni++] = (long long)nthreads;
+    else sv[ns++] = (long long)nthreads;
 
-    ce_fn_t fn;
-    void *ep = K->exec + K->entry;
-    memcpy(&fn, &ep, sizeof fn);
-    fn(iv[0], iv[1], iv[2], iv[3], iv[4], iv[5],
-       fv[0], fv[1], fv[2], fv[3], fv[4], fv[5], fv[6], fv[7]);
+    ce_tramp(K->exec + K->entry, iv, fv, sv, ns);
     return RT_OK;
 #else
     (void)kern; (void)dim; (void)args; (void)nargs;
