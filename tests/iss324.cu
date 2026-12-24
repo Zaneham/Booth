@@ -1,27 +1,26 @@
-/* #324: both arms of ?: are converted to their common type. bump() writes
+/* #324: both arms of ?: are converted to their common type. add() writes
  * through a pointer, so its ternaries lower to branches and a phi. */
 
-__device__ int bump(int *p) { *p += 1; return *p; }
+__device__ int add(int *p) { *p += 1; return *p; }
 
 template <typename T>
 __device__ T pick(int c, T a) { return c ? 0 : a; }
 
-__global__ void k(int *out, int c, int z)
+__global__ void k(int *out, int z)
 {
-    unsigned char a = (unsigned char)(z + 200);
-    signed char b = (signed char)(z - 1);
-    unsigned short u = (unsigned short)(z + 60000);
-    short s = (short)(z - 5);
-    float f = 2.5f + z;
-    int n = 0;
+    int x = z + threadIdx.x, c = x & 1, n = 0, r;
+    unsigned char a = (unsigned char)(200 + (x & 7));
+    signed char b = (signed char)(x - 100);
+    unsigned short u = (unsigned short)(60000 + x);
+    float f = x + 2.5f;
 
-    if (threadIdx.x != 0) return;
-    out[0] = c ? u : s;
-    out[1] = c ? a : b;
-    out[2] = (int)((c ? s : 5u) >> 1);
-    out[3] = (int)(2 * (c ? 3 : f));
-    out[4] = c ? (z < 1) : 7;
-    out[5] = c ? a : bump(&n);
-    out[6] = (int)(2 * (c ? bump(&n) : f));
-    out[7] = (int)(2 * pick(c, f));
+    r  = (c ? a : b) + 100;                         /* 8 bits */
+    r += (c ? u : b) << 4;
+    r += (int)((c ? b : 5u) >> 24) << 2;            /* unsigned */
+    r += (int)(2 * (c ? 3 : f)) << 8;
+    r += (c ? (x < 1) : 7) << 12;
+    r += (c ? a : add(&n)) << 16;
+    r += (int)(2 * (c ? add(&n) : f)) << 3;
+    r += (int)(2 * pick(c, f)) << 5;
+    out[threadIdx.x] = r;
 }
