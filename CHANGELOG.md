@@ -62,15 +62,8 @@ Booth — Changelog
 
 ### Tenstorrent
 
-- #306: `SEMWAIT` in the Tensix kernel stream blocks the SFPU; its block mask
-  was 0, which means the Matrix Unit only
-  (Zane Hambly, 2026-12-24)
-
-- #306: the Tensix kernel stream sets the Dst offset with a `SETC16`
-  (Zane Hambly, 2026-12-24)
-
-- #306: the Tensix kernel stream no longer runs `SEMINIT`, which wiped any
-  post that arrived before it
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
   (Zane Hambly, 2026-12-24)
 
 ### Frontend
