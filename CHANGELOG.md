@@ -216,6 +216,14 @@ Booth — Changelog
   and on 2-D tiles, with `other=` or zero for the lanes left out
   (Zane Hambly, 2026-12-24)
 
+- #352: `if`, `elif` and `else` lower in Triton kernels, on scalars and
+  around 2-D tiles, including a `return` from one arm. A test known at
+  compile time, such as `if K > 2` on a `tl.constexpr`, picks its arm and
+  takes no branch. A tile as the test, a `return` inside a loop and a name
+  whose arms disagree on type are refused. So is a parameter that a loop
+  reassigns, which used to lose the value from one pass to the next
+  (Kaan, 2026-12-26)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and

@@ -473,6 +473,17 @@ typedef struct {
     uint32_t elem[TN_TILE_MAX];
 } tn_tile_t;
 
+/* What a name held before an arm of an if rebound it. */
+#define TN_MAX_BINDS 1024
+
+typedef struct {
+    uint32_t decl;
+    uint32_t val;
+    int32_t  tile;
+    uint8_t  pyint;
+    uint8_t  vald;
+} tn_bind_t;
+
 typedef struct {
     const tn_parse_t *parser;
     const tn_sema_t  *sema;
@@ -481,6 +492,7 @@ typedef struct {
     uint32_t        cur_func;       /* BIR function index in flight */
     uint32_t        cur_block;      /* BIR block index in flight */
     uint32_t        cur_param_base; /* index of first BIR_PARAM in current func */
+    uint32_t        cur_def;        /* FuncDef node being lowered */
 
     /* Constexpr ABI compaction. A tl.constexpr param with a default
      * value is folded into literals at lowering time and dropped from
@@ -499,6 +511,13 @@ typedef struct {
 
     int             loopd;
     uint8_t         vald[TN_MAX_NODES];
+
+    /* Names rebound inside the if being lowered. The entries of the arm in
+     * flight start at bind_lo, and each name is noted once per arm. */
+    int             ifd;
+    uint32_t        bind_lo;
+    uint32_t        n_binds;
+    tn_bind_t       binds[TN_MAX_BINDS];
 
     /* Rank-2 (and rank-1) tiles in a kernel that uses tl.dot are
      * materialised and fully unrolled: each tile is an array of
