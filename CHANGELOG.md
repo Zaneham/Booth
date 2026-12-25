@@ -72,6 +72,11 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #344: an AMD kernel's symbol is the size of its own code instead of running
+  to the end of `.text`, which Latimer refused in files with more than one
+  kernel
+  (Zane Hambly, 2026-12-25)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
