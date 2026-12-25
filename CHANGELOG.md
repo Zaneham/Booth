@@ -85,6 +85,10 @@ Booth — Changelog
   exceeds mem2reg’s edge limit
   (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
 
+- #321: `continue` inside a `switch` goes on with the loop around it. It
+  jumped to the start of the function
+  (Raahil Russell, 2026-12-24)
+
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
   `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
   "intrinsic tl.?". They were in the builtin table with no intrinsic id,
