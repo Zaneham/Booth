@@ -162,6 +162,11 @@ Booth — Changelog
   unchanged
   (lumpenop, 2026-12-19)
 
+- #343: `a op= b` is worked out in the type `a op b` has and then converted
+  to the type of `a`. `b` was converted first, so `i *= 1.5f` multiplied by
+  1, and `>>=` on an `unsigned char` of 200 shifted in ones
+  (Raahil Russell, 2026-12-24)
+
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
   the submodule builds instead of stopping at E126. A name `tl.math` does not
