@@ -4454,9 +4454,9 @@ static int icmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
     return lw == rw ? lu || ru : lw > rw ? lu : ru;
 }
 
-static uint32_t bin_val(lower_t *L, uint32_t node, int op,
-                        uint32_t lhs, uint32_t lhs_n,
-                        uint32_t rhs, uint32_t rhs_n)
+static uint32_t bin_vu(lower_t *L, uint32_t node, int op, int uns,
+                       uint32_t lhs, uint32_t lhs_n,
+                       uint32_t rhs, uint32_t rhs_n)
 {
     uint32_t lt = ref_type(L, lhs), rt = ref_type(L, rhs);
 
@@ -4493,7 +4493,7 @@ static uint32_t bin_val(lower_t *L, uint32_t node, int op,
         }
     }
     int fp  = is_float_type(L, res_t);
-    int opc = bin_op_code(op, fp, node_is_unsigned(L, node));
+    int opc = bin_op_code(op, fp, uns);
     if (opc < 0) {
         lower_error(L, node, BC_E102);
         return lhs;
@@ -4508,6 +4508,27 @@ static uint32_t bin_val(lower_t *L, uint32_t node, int op,
     set_op(L, inst, 0, lhs);
     set_op(L, inst, 1, rhs);
     return BIR_MAKE_VAL(inst);
+}
+
+static uint32_t bin_val(lower_t *L, uint32_t node, int op,
+                        uint32_t lhs, uint32_t lhs_n,
+                        uint32_t rhs, uint32_t rhs_n)
+{
+    return bin_vu(L, node, op, node_is_unsigned(L, node),
+                  lhs, lhs_n, rhs, rhs_n);
+}
+
+/* Is a op b unsigned, once both sides are promoted? */
+static int opuns(const lower_t *L, int op, uint32_t lt, uint32_t lhs_n,
+                 uint32_t rt, uint32_t rhs_n)
+{
+    int lw = lt < L->M->num_types ? L->M->types[lt].width : 0;
+    int rw = rt < L->M->num_types ? L->M->types[rt].width : 0;
+    int lu = lw >= 32 && node_is_unsigned(L, lhs_n);
+    int ru = rw >= 32 && node_is_unsigned(L, rhs_n);
+
+    if (op == TOK_SHL || op == TOK_SHR || (lw > rw && lw > 32)) return lu;
+    return rw > lw && rw > 32 ? ru : lu || ru;
 }
 
 /* ---- Aggregate operands ---- */
@@ -7478,19 +7499,18 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t rhs = lower_expr(L, rhs_n);
 
             if (ptr_t(L, et)) return pstep(L, node, base, ptr, et, old, rhs);
-            if (base != TOK_SHL && base != TOK_SHR)
-                rhs = stfit(L, rhs, et, rhs_n);
-            int fp   = is_float_type(L, et);
-            int opc  = bin_op_code(base, fp, node_is_unsigned(L, node));
 
-            uint32_t res = emit(L, (uint16_t)opc, et, 2, 0);
-            set_op(L, res, 0, BIR_MAKE_VAL(old));
-            set_op(L, res, 1, rhs);
+            /* a op= b is a = a op b. The operands convert as for any binary
+             * operator, and only the result is converted to the type of a. */
+            int uns = opuns(L, base, et, lhs_n, ref_type(L, rhs), rhs_n);
+            uint32_t res = bin_vu(L, node, base, uns, BIR_MAKE_VAL(old),
+                                  lhs_n, rhs, rhs_n);
+            res = stfit(L, res, et, lhs_n);
 
             uint32_t st = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
-            set_op(L, st, 0, BIR_MAKE_VAL(res));
+            set_op(L, st, 0, res);
             set_op(L, st, 1, ptr);
-            return BIR_MAKE_VAL(res);
+            return res;
         }
 
         /* Comparison */
