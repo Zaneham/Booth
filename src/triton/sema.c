@@ -1336,6 +1336,10 @@ static void s_infer_stmt(tn_sema_t *S, uint32_t node_idx)
         if (nk >= 2) {
             tn_shape_t v = s_infer_expr(S, s_kid(S, node_idx, 1));
             s_set_shape(S, node_idx, v);
+            /* Names resolve to the first Assign, so a rebind updates it. */
+            uint32_t tgt = s_kid(S, node_idx, 0);
+            if (P->nodes[tgt].kind == TN_NK_NAME)
+                s_set_shape(S, S->node_sym_aux[tgt], v);
         }
         return;
 

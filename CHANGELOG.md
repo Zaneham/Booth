@@ -159,6 +159,13 @@ Booth — Changelog
   ints used to run a float op on the int's bits
   (kaanuunl, 2026-12-19)
 
+- #187: In Triton, assigning a tile to a name again rebinds it, so
+  `acc = acc + tl.dot(a, b)` stores the sum instead of zeros, in a loop too.
+  Reading a `tl.zeros` or `tl.full` tile gives its values; `acc * 2.0` used
+  to multiply the address. A tile that would have to be carried round a loop
+  and did not start from one of those is refused with E141
+  (TheNetherWatcher, 2026-12-22)
+
 - #203: In Triton, `-x` on a float lowers to `fsub` instead of an integer
   subtract on its bits, so `-2.5` is `-2.5` again, and `~mask` flips the
   mask rather than all 32 bits, so `tl.where(~mask, ...)` picks the other
