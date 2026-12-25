@@ -6728,3 +6728,76 @@ static void rpi333(void)
     PASS();
 }
 TH_REG("rpi", 333, "#237 no bra to the next instruction", rpi333)
+
+/* The head of a kernel that writes a 2x4 tile at p. g counts 0 to 7. */
+#define RPI_REB "import triton\nimport triton.language as tl\n\n@triton.jit\n" \
+    "def k(out_ptr, n, M: tl.constexpr = 2, N: tl.constexpr = 4):\n" \
+    "    r = tl.arange(0, M)\n" \
+    "    c = tl.arange(0, N)\n" \
+    "    g = r[:, None] * 4 + c[None, :]\n" \
+    "    p = out_ptr + g\n" \
+    "    f = g * 1.0\n"
+
+/* #187. A tile assigned to a name twice stayed on the first one, and reading
+ * a tl.zeros tile used its addresses. */
+static void rpi339(void)
+{
+    static const struct { const char *src; float want[8]; } t[] = {
+        { RPI_REB
+          "    acc = tl.zeros((M, N), dtype=tl.float32)\n"
+          "    acc = acc + tl.dot(f, tl.full((N, N), 1.0, dtype=tl.float32))\n"
+          "    tl.store(p, acc)\n",
+          { 6, 6, 6, 6, 22, 22, 22, 22 } },
+        { RPI_REB
+          "    acc = tl.full((M, N), 5.0, dtype=tl.float32)\n"
+          "    v = acc * 2.0\n"
+          "    tl.store(p, v)\n",
+          { 10, 10, 10, 10, 10, 10, 10, 10 } },
+        { RPI_REB
+          "    acc = tl.zeros((M, N), dtype=tl.float32)\n"
+          "    for q in range(0, n):\n"
+          "        acc = acc + f\n"
+          "        acc += f\n"
+          "    acc = acc * 2.0\n"
+          "    tl.store(p, acc)\n",
+          { 0, 12, 24, 36, 48, 60, 72, 84 } },
+        { RPI_REB
+          "    acc = tl.full((M, N), 5.0, dtype=tl.float32)\n"
+          "    old = acc\n"
+          "    acc += f\n"
+          "    v = old * 10.0 + acc\n"
+          "    tl.store(p, v)\n",
+          { 55, 56, 57, 58, 59, 60, 61, 62 } },
+        { RPI_REB
+          "    r = r[:, None]\n"
+          "    v = r * 10.0 + c[None, :]\n"
+          "    tl.store(p, v)\n",
+          { 0, 1, 2, 3, 10, 11, 12, 13 } }
+    };
+    int32_t o[8];
+
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        float got[8];
+        CHNE(scratch("rpi339.py", t[i].src), NULL);
+        CHEQ(th_run(BC_BIN " --triton --cpu build/rpi339.py -o build/rpi339.o",
+                    obuf, (int)sizeof obuf), 0);
+        CHECK(rpi_run("build/rpi339.o", "k", "i32:3", o));
+        memcpy(got, o, sizeof got);
+        for (int j = 0; j < 8; j++) CHECK(got[j] == t[i].want[j]);
+    }
+    PASS();
+}
+TH_REG("rpi", 339, "#187 a reassigned Triton tile is the new one", rpi339)
+
+/* A tile with no scratch behind it cannot go round a loop yet, so it says so */
+static void rpi340(void)
+{
+    CHNE(scratch("rpi340.py", RPI_REB
+        "    for q in range(0, n):\n"
+        "        f = f + 1.0\n"
+        "    tl.store(p, f)\n"), NULL);
+    CHNE(th_run(BC_BIN " --triton --ir build/rpi340.py", obuf, (int)sizeof obuf), 0);
+    CHNE(strstr(obuf, "E141"), NULL);
+    PASS();
+}
+TH_REG("rpi", 340, "#187 a loop-carried Triton tile refuses", rpi340)
