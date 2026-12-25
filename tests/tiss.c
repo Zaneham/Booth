@@ -519,6 +519,32 @@ static void iss197(void)
 }
 TH_REG("iss", 197, "branch on the compare, not a stored bool", iss197)
 
+static void iss343(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    static const int32_t want[8] = {
+        1050496258, 1050496426, 1050496534, 1050496670,
+        1071468299, 1071468467, 1071468575, 1071468743
+    };
+    FILE *f = fopen("build/iss343u.cu", "w");
+    int32_t o[8];
+
+    /* An unsigned b makes the divide unsigned. */
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int z) {\n"
+          "int i = z + threadIdx.x - 9; i /= 3u; o[threadIdx.x] = i; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("tests/iss343.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], want[j]);
+        CHECK(is_obj("build/iss343u.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], (int32_t)((uint32_t)(j - 9) / 3u));
+    }
+    PASS();
+}
+TH_REG("iss", 343, "a op= b is a = a op b, then converted", iss343)
+
 /* A non-constant selector exercises dispatch rather than the constexpr path.
    A default after the old limit and a case after that default must both live. */
 static void iss256(void)
