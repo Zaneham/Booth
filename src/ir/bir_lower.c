@@ -10741,6 +10741,9 @@ static void lower_stmt(lower_t *L, uint32_t node)
         int old_loop = L->loop_depth;
         if (L->loop_depth < MAX_LOOPS) {
             L->break_tgt[L->loop_depth] = end_b;
+            /* A continue in here belongs to the loop outside. */
+            if (L->loop_depth > 0)
+                L->cont_tgt[L->loop_depth] = L->cont_tgt[L->loop_depth - 1];
             L->loop_depth++;
         }
 
