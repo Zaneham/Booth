@@ -11820,8 +11820,8 @@ static int scoll(lower_t *L, uint32_t root)
     return -1;
 }
 
-/* The value given to an enumerator. Earlier ones of the same scope can be
- * named without it. */
+/* The explicit value of an enumerator. Earlier enumerators of the same
+ * scoped enum can be used unqualified. */
 static int64_t enval(lower_t *L, uint32_t node, const char *scope)
 {
     int64_t v = 0;
