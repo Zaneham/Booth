@@ -138,6 +138,11 @@ Booth — Changelog
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
 
+- #339: unary `+`, `-` and `~` promote a narrow operand to `int` first. With
+  `c` an `unsigned char` of 200, `~c` was 55 and `+c` was -56, and `-(a < b)`
+  was 1
+  (Raahil Russell, 2026-12-24)
+
 - #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
   type. It used to subtract from the address as an integer, so
   `tl.load(x_ptr + offs - 1)` read one byte back, as an `i32`. `p -= n` and
