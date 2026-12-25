@@ -4420,6 +4420,28 @@ static void iprom(lower_t *L, uint32_t *v, uint32_t *t, uint32_t n)
     *t = t32;
 }
 
+/* Two ints meet at the type C compares them in. Says if that one is
+ * unsigned, since sema types the compare itself as bool. */
+static int icmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
+{
+    uint32_t lt = ref_type(L, *l), rt = ref_type(L, *r);
+    int lw, rw, lu, ru;
+
+    if (lt >= L->M->num_types || L->M->types[lt].kind != BIR_TYPE_INT
+        || rt >= L->M->num_types || L->M->types[rt].kind != BIR_TYPE_INT)
+        return node_is_unsigned(L, ln);
+
+    lu = L->M->types[lt].width >= 32 && node_is_unsigned(L, ln);
+    ru = L->M->types[rt].width >= 32 && node_is_unsigned(L, rn);
+    iprom(L, l, &lt, ln);
+    iprom(L, r, &rt, rn);
+    lw = L->M->types[lt].width;
+    rw = L->M->types[rt].width;
+    if (lw < rw) *l = stfit(L, *l, rt, ln);
+    if (rw < lw) *r = stfit(L, *r, lt, rn);
+    return lw == rw ? lu || ru : lw > rw ? lu : ru;
+}
+
 static uint32_t bin_val(lower_t *L, uint32_t node, int op,
                         uint32_t lhs, uint32_t lhs_n,
                         uint32_t rhs, uint32_t rhs_n)
@@ -7421,7 +7443,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
             fp = is_float_type(L, lt);
             uint32_t t1  = bir_type_int(L->M, 1);
-            int pred     = cmp_pred(op, fp, node_is_unsigned(L, lhs_n));
+            int uns      = icmet(L, &lhs, lhs_n, &rhs, rhs_n);
+            int pred     = cmp_pred(op, fp, uns);
             uint32_t inst = emit(L, fp ? BIR_FCMP : BIR_ICMP,
                                  t1, 2, (uint8_t)pred);
             set_op(L, inst, 0, lhs);
