@@ -85,6 +85,12 @@ Booth — Changelog
 
 ### Frontend
 
+- #327: The front end skips host function bodies by matching braces and keeps
+  their source text for `--cuda-host`. A C++ `main` with `try` or
+  `std::cout` no longer stops the kernels beside it, and launches inside a
+  skipped body still instantiate templates and reach the registration table
+  (Torch4084, 2026-12-24)
+
 - #256: CUDA switches keep cases and `default` past the 64th label. Large
   switches also keep their local variables when the control-flow graph
   exceeds mem2reg’s edge limit

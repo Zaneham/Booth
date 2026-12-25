@@ -76,6 +76,8 @@ typedef enum {
     AST_PP_DIRECTIVE,
     AST_TRANSLATION_UNIT,
 
+    AST_HOST_BODY,
+
     AST_TYPE_COUNT
 } ast_type_t;
 

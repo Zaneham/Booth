@@ -67,6 +67,7 @@ static const char *ast_names[] = {
     [AST_TEMPLATE_PARAM]= "template_param",
     [AST_TEMPLATE_INST] = "template_inst",
     [AST_BASE]          = "base",
+    [AST_HOST_BODY]     = "host_body",
     [AST_PP_DIRECTIVE]  = "pp_directive",
     [AST_TRANSLATION_UNIT] = "translation_unit",
 };
@@ -548,6 +549,151 @@ static uint32_t parse_param_list(parser_t *P);
 static uint32_t parse_block(parser_t *P);
 static void skpar(parser_t *P);
 static void qcopy(const parser_t *P, uint32_t i, char *out, size_t oz);
+
+/* ---- Host Body Skip ---- */
+
+/* State a host body parse may mutate. A failed attempt is rolled back so
+ * unsupported C++ in a host function never costs the kernels beside it. */
+typedef struct {
+    uint32_t pos, num_nodes;
+    int      errs, tn, np, nt, nq;
+    int      gs, cp, tg;
+    uint32_t anon_len, anon_cnt, cs_off, lbmax, lbmin;
+    uint16_t cs_len;
+    uint8_t  bshad[BC_MAX_BTNAMS];
+} psnap_t;
+
+static void pssave(parser_t *P, psnap_t *s)
+{
+    s->pos = P->pos;
+    s->num_nodes = P->num_nodes;
+    s->errs = P->num_errors;
+    s->tn = P->num_tnames;
+    s->np = P->npacks;
+    s->nt = P->ntmpls;
+    s->nq = P->nqrep;
+    s->gs = P->gsplit;
+    s->cp = P->cpend;
+    s->tg = P->targ;
+    s->anon_len = P->anon_len;
+    s->anon_cnt = P->anon_cnt;
+    s->cs_off = P->cs_off;
+    s->cs_len = P->cs_len;
+    s->lbmax = P->lb_max_pending;
+    s->lbmin = P->lb_min_pending;
+    memcpy(s->bshad, P->bshad, sizeof s->bshad);
+}
+
+static void psrest(parser_t *P, const psnap_t *s)
+{
+    P->pos = s->pos;
+    P->num_nodes = s->num_nodes;
+    P->num_errors = s->errs;
+    P->num_tnames = s->tn;
+    P->npacks = s->np;
+    P->ntmpls = s->nt;
+    P->nqrep = s->nq;
+    P->gsplit = s->gs;
+    P->cpend = s->cp;
+    P->targ = s->tg;
+    P->anon_len = s->anon_len;
+    P->anon_cnt = s->anon_cnt;
+    P->cs_off = s->cs_off;
+    P->cs_len = s->cs_len;
+    P->lb_max_pending = s->lbmax;
+    P->lb_min_pending = s->lbmin;
+    memcpy(P->bshad, s->bshad, sizeof P->bshad);
+}
+
+/* Walk back from the <<< to the start of the callee's name. */
+static uint32_t calstart(const parser_t *P, uint32_t li, uint32_t lo)
+{
+    uint32_t j = li - 1u;
+    int t = P->tokens[j].type;
+
+    if (t == TOK_GT || t == TOK_SHR || t == TOK_LAUNCH_CLOSE) {
+        int d = 0;
+        uint32_t k = j;
+        int hit = 0;
+        KA_GUARD(g, 4096);
+        while (g-- && k >= lo) {
+            int tt = P->tokens[k].type;
+            if (tt == TOK_GT) d++;
+            else if (tt == TOK_SHR) d += 2;
+            else if (tt == TOK_LAUNCH_CLOSE) d += 3;
+            else if (tt == TOK_LT && --d == 0) { hit = 1; break; }
+            if (k == lo) break;
+            k--;
+        }
+        if (!hit || k <= lo) return 0;
+        j = k - 1u;
+        if (P->tokens[j].type != TOK_IDENT) return 0;
+    } else if (t != TOK_IDENT) {
+        return 0;
+    }
+    while (j >= lo + 2u && P->tokens[j - 1u].type == TOK_DCOLON &&
+           P->tokens[j - 2u].type == TOK_IDENT)
+        j -= 2u;
+    return j;
+}
+
+/* Keep the launches in a skipped host body so template instantiation and
+ * the host ctor's registration table still see them. */
+static void hlaunch(parser_t *P, uint32_t hb, uint32_t lo, uint32_t hi)
+{
+    for (uint32_t i = lo; i < hi; i++) {
+        uint32_t cs, n, sv_pos, sv_nodes;
+        int sv_err;
+        if (P->tokens[i].type != TOK_LAUNCH_OPEN) continue;
+        cs = calstart(P, i, lo);
+        if (!cs) continue;
+        sv_pos = P->pos;
+        sv_nodes = P->num_nodes;
+        sv_err = P->num_errors;
+        P->pos = cs;
+        n = parse_expr(P, 0);
+        if (P->num_errors != sv_err || !n || P->nodes[n].type != AST_LAUNCH
+            || P->pos > hi || n < sv_nodes) {
+            P->pos = sv_pos;
+            P->num_nodes = sv_nodes;
+            P->num_errors = sv_err;
+            continue;
+        }
+        P->nodes[n].next_sibling = 0;
+        add_child(P, hb, n);
+    }
+}
+
+/* Skip a host body from its opening brace, keeping its source span. */
+static uint32_t skphost(parser_t *P)
+{
+    uint32_t op = P->pos;
+    uint32_t cl = op;
+    int depth = 0, hit = 0;
+    KA_GUARD(g, BC_MAX_TOKENS);
+    for (uint32_t i = op; i < P->num_tokens && g--; i++) {
+        int t = P->tokens[i].type;
+        if (t == TOK_LBRACE) depth++;
+        else if (t == TOK_RBRACE) {
+            if (--depth == 0) { cl = i; hit = 1; break; }
+        } else if (t == TOK_EOF) break;
+    }
+    if (!hit) {
+        cl = P->num_tokens ? P->num_tokens - 1u : 0u;
+        while (cl > op && P->tokens[cl].type == TOK_EOF) cl--;
+    }
+    uint32_t hb = alloc_node(P, AST_HOST_BODY);
+    if (hb) {
+        uint32_t off = P->tokens[op].offset;
+        uint32_t end = P->tokens[cl].offset + P->tokens[cl].len;
+        P->nodes[hb].d.text.offset = off;
+        P->nodes[hb].d.text.len = end > off ? end - off : 0u;
+        if (hit && cl > op + 1u) hlaunch(P, hb, op + 1u, cl);
+    }
+    P->pos = cl;
+    if (P->pos < P->num_tokens) advance(P);
+    return hb;
+}
 
 static int at_gt(const parser_t *P)
 {
@@ -2609,7 +2755,10 @@ static uint32_t parse_declaration(parser_t *P)
             if (cur_type(P) == TOK_COLON) skinit(P);
 
             if (cur_type(P) == TOK_LBRACE) {
+                int host = !(cuda & (CUDA_GLOBAL | CUDA_DEVICE));
+                psnap_t sv = {0};
                 P->nodes[func].type = AST_FUNC_DEF;
+                if (host) pssave(P, &sv);
                 advance(P);
                 uint32_t body = alloc_node(P, AST_BLOCK);
                 while (cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
@@ -2622,6 +2771,10 @@ static uint32_t parse_declaration(parser_t *P)
                     }
                 }
                 expect(P, TOK_RBRACE);
+                if (host && P->num_errors > sv.errs) {
+                    psrest(P, &sv);
+                    body = skphost(P);
+                }
                 add_child(P, func, body);
                 is_def = 1;
             }
@@ -3257,6 +3410,9 @@ static void dump_node_data(const parser_t *P, const ast_node_t *n)
         printf(" %s", text);
         break;
     }
+    case AST_HOST_BODY:
+        printf(" %.*s", (int)n->d.text.len, P->src + n->d.text.offset);
+        break;
     case AST_BINARY:
         printf(" %s", token_type_name(n->d.oper.op));
         break;

@@ -11025,7 +11025,8 @@ static uint32_t find_func_body(const lower_t *L, uint32_t func_def)
 {
     uint32_t c = ND(L, func_def)->first_child;
     while (c) {
-        if (ND(L, c)->type == AST_BLOCK) return c;
+        if (ND(L, c)->type == AST_BLOCK || ND(L, c)->type == AST_HOST_BODY)
+            return c;
         c = ND(L, c)->next_sibling;
     }
     return 0;
