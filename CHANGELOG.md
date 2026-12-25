@@ -33,6 +33,14 @@ Booth — Changelog
 - #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
   (Zane Hambly, 2026-12-24)
 
+### Runtime
+
+- #331: `runtime/host/kfd` launches AMD kernels straight through `/dev/kfd`
+  and the render node, with no ROCm or libhsa installed. `kath run --amdgpu-bin`
+  drives it through the `amdgpu` target, and the AQL queue, kernarg staging
+  and ELF loader live in Booth itself
+  (Torch4084, 2026-12-24)
+
 ### Backends
 
 - #201: a register allocator for the x86-64 CPU backend

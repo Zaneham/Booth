@@ -100,12 +100,14 @@ static const char *t_flag(const char *target)
     if (streq(target, "cpu"))   return "--cpu";
 #endif
     if (streq(target, "nvptx")) return "--nvidia-ptx";
+    if (streq(target, "amdgpu")) return "--amdgpu-bin";
     return NULL;
 }
 static const char *t_ext(const char *target)
 {
     if (streq(target, "cpu"))   return "o";
     if (streq(target, "nvptx")) return "ptx";
+    if (streq(target, "amdgpu")) return "hsaco";
     return "out";
 }
 static const char *infer_target(const char *file)
@@ -113,6 +115,7 @@ static const char *infer_target(const char *file)
     const char *e = ext_of(file);
     if (streq(e, "ptx")) return "nvptx";
     if (streq(e, "o"))   return "cpu";
+    if (streq(e, "hsaco")) return "amdgpu";
     return NULL;
 }
 
@@ -275,6 +278,7 @@ static int verb_run(int argc, char **argv)
         const char *a = argv[i];
         if (streq(a, "--cpu"))              target = "cpu";
         else if (streq(a, "--nvidia-ptx"))  target = "nvptx";
+        else if (streq(a, "--amdgpu-bin"))  target = "amdgpu";
         else if (streq(a, "--target") && i + 1 < argc) target = argv[++i];
         else if (streq(a, "--grid") && i + 1 < argc) {
             if (!brun_dims(argv[++i], dim.grid)) { fprintf(stderr, "kath run: bad --grid\n"); return 2; }
@@ -291,7 +295,7 @@ static int verb_run(int argc, char **argv)
         }
     }
     if (file == NULL) {
-        fprintf(stderr, "usage: kath run <file> [--cpu|--nvidia-ptx] "
+        fprintf(stderr, "usage: kath run <file> [--cpu|--nvidia-ptx|--amdgpu-bin] "
                         "[--grid G] [--block B] in:.. out:..:N ...\n");
         return 2;
     }
@@ -353,6 +357,7 @@ static int bench_args(int argc, char **argv, bopt_t *o)
         const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
         if (streq(a, "--cpu"))              o->target = "cpu";
         else if (streq(a, "--nvidia-ptx"))  o->target = "nvptx";
+        else if (streq(a, "--amdgpu-bin"))  o->target = "amdgpu";
         else if (is_spec(a))                { if (o->nspec < 32) o->specs[o->nspec++] = a; }
         else if (a[0] != '-') {
             if (o->file == NULL) o->file = a; else if (o->kernel == NULL) o->kernel = a;
@@ -407,7 +412,7 @@ static int verb_bench(int argc, char **argv)
     o.dim.block[0] = o.dim.block[1] = o.dim.block[2] = 1u;
 
     if (!bench_args(argc, argv, &o)) {
-        fprintf(stderr, "usage: kath bench <source> [kernel] [--cpu|--nvidia-ptx] "
+        fprintf(stderr, "usage: kath bench <source> [kernel] [--cpu|--nvidia-ptx|--amdgpu-bin] "
                         "[--grid G] [--block B]\n"
                         "       [--rounds R] [--runs N] [--ref artefact] "
                         "[--ref-kernel name] in:.. out:..:N ...\n");
