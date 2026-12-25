@@ -7414,8 +7414,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
             if (ptr_t(L, et)) return pstep(L, node, base, ptr, et, old, rhs);
 
-            /* a op= b is a = a op b: promoted like any other sum, and
-             * only the answer is squeezed back into a. */
+            /* a op= b is a = a op b. The operands convert as for any binary
+             * operator, and only the result is converted to the type of a. */
             int uns = opuns(L, base, et, lhs_n, ref_type(L, rhs), rhs_n);
             uint32_t res = bin_vu(L, node, base, uns, BIR_MAKE_VAL(old),
                                   lhs_n, rhs, rhs_n);
