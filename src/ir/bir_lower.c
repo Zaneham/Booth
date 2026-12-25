@@ -308,6 +308,7 @@ typedef struct {
     int             nzst;
     enum_val_t      enums[MAX_ENUMS];
     int             nenums;
+    char            ensc[48];  /* scope of the enum being collected */
     cexp_t          cexps[MAX_CEXPS];
     int             ncexp;
     cagg_t          cags[MAX_CAGG];
@@ -825,6 +826,16 @@ static void qtxt(const lower_t *L, uint32_t nd, char *out, size_t oz)
 
 static int find_enum(lower_t *L, const char *name, int64_t *val)
 {
+    if (L->ensc[0]) {
+        char qn[128];
+        int n = snprintf(qn, sizeof qn, "%s::%s", L->ensc, name);
+
+        for (int i = 0; n > 0 && i < L->nenums; i++)
+            if (strcmp(L->enums[i].name, qn) == 0) {
+                *val = L->enums[i].value;
+                return 1;
+            }
+    }
     for (int i = 0; i < L->nenums; i++)
         if (strcmp(L->enums[i].name, name) == 0) {
             *val = L->enums[i].value;
@@ -2646,6 +2657,7 @@ static int cbin(int op, cval_t *l, const cval_t *r)
     case TOK_GE:   cbool(l, f ? x >= y : l->ival >= r->ival); return 1;
     case TOK_LAND: cbool(l, (x != 0.0) && (y != 0.0)); return 1;
     case TOK_LOR:  cbool(l, (x != 0.0) || (y != 0.0)); return 1;
+    case TOK_COMMA: *l = *r; return 1;
     default:
         return 0;
     }
@@ -11808,6 +11820,22 @@ static int scoll(lower_t *L, uint32_t root)
     return -1;
 }
 
+/* The value given to an enumerator. Earlier ones of the same scope can be
+ * named without it. */
+static int64_t enval(lower_t *L, uint32_t node, const char *scope)
+{
+    int64_t v = 0;
+    int ok;
+
+    ncpy(L->ensc, sizeof(L->ensc), scope);
+    ok = cival(L, node, &v);
+    L->ensc[0] = 0;
+    if (!ok)
+        lower_error(L, node, BC_E030, "an enumerator whose value Booth "
+                    "cannot fold to a constant");
+    return v;
+}
+
 static void collect_enum(lower_t *L, uint32_t node)
 {
     uint32_t ts = ND(L, node)->first_child;
@@ -11852,12 +11880,8 @@ static void collect_enum(lower_t *L, uint32_t node)
                 return;
 
             /* Check for explicit value */
-            if (ND(L, c)->first_child) {
-                const ast_node_t *val_n = ND(L, ND(L, c)->first_child);
-                if (val_n->type == AST_INT_LIT)
-                    next_val = parse_int_text(L->src + val_n->d.text.offset,
-                                              (int)val_n->d.text.len);
-            }
+            if (ND(L, c)->first_child)
+                next_val = enval(L, ND(L, c)->first_child, scope);
 
             snprintf(L->enums[L->nenums].name,
                      sizeof(L->enums[0].name), "%s", name);
