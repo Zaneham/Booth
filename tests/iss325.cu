@@ -7,6 +7,7 @@ __device__ __noinline__ unsigned char f8(unsigned char a, int b)
 
 __global__ void k(int *o, int t, unsigned char c)
 {
+    if (threadIdx.x) return;
     long long w = (long long)t << 32 | t;
     unsigned char a = (unsigned char)(t + 250);
     unsigned char b = (unsigned char)(w + 250);
