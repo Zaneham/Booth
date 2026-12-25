@@ -38,6 +38,9 @@ iss252 nvidia ptx on emu: the emulator: emulated, 1 problem
 iss252 rdna gfx1030 on cpu: W065 badexec   an exec push and pop do not pair
 iss281 cdna gfx90a on cpu disagrees with ptx
 iss281 rdna gfx1030 on cpu disagrees with ptx
+iss318 cdna kath refuses ptx
+iss318 nvidia kath refuses ptx
+iss318 rdna kath refuses ptx
 iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin

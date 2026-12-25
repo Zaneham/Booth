@@ -31,6 +31,7 @@
 #define RA_MAXB 4096u
 #define RA_MAXV 32768u
 #define RA_NB   (RA_MAXB + 2u)
+#define RA_NE   (RA_NB * 4u)
 #define RA_POOL (1u << 21)
 #define RA_NOV  0xFFFFFFFFu
 #define RA_NOC  0xFFu
@@ -53,12 +54,11 @@ static struct {
     uint32_t npre, nrpo;
     int      kern;
 
-    uint16_t succ[RA_NB][2];
-    uint8_t  nsuc[RA_NB];
-    uint32_t poff[RA_NB + 1u];
-    uint16_t pred[RA_NB * 2u];
+    uint16_t succ[RA_NE], pred[RA_NE];
+    uint32_t soff[RA_NB + 1u], poff[RA_NB + 1u], ne;
     uint16_t rord[RA_NB], rpo[RA_NB], idom[RA_NB], stk[RA_NB];
-    uint8_t  ldep[RA_NB], mark[RA_NB], sidx[RA_NB];
+    uint16_t sidx[RA_NB];
+    uint8_t  ldep[RA_NB], mark[RA_NB];
 
     uint16_t dblk[RA_MAXV];
     uint8_t  fil[RA_MAXV], col[RA_MAXV], flg[RA_MAXV];
@@ -180,65 +180,77 @@ static uint32_t ra_bi(uint32_t b, uint32_t i)
 
 /* ---- Flow graph ---- */
 
-static void ra_edge(uint32_t b, uint32_t t)
+/* The successors of b are succ[soff[b]] up to soff[b + 1], so b's edges all
+ * go in before the next block's. Returns 0 when there is no room. */
+static int ra_edge(uint32_t b, uint32_t t)
 {
-    if (t >= R.tb || R.nsuc[b] >= 2u) return;
-    if (R.nsuc[b] == 1u && R.succ[b][0] == t) return;
-    R.succ[b][R.nsuc[b]++] = (uint16_t)t;
+    uint32_t k;
+    if (t >= R.tb) return 1;
+    for (k = R.soff[b]; k < R.ne; k++) if (R.succ[k] == t) return 1;
+    if (R.ne >= RA_NE) return 0;
+    R.succ[R.ne++] = (uint16_t)t;
+    return 1;
 }
 
-static void ra_cfg(void)
+static int ra_cfg(void)
 {
     uint32_t b, k;
     uint32_t fb = R.F->first_block;
+    int ok = 1;
 
-    memset(R.nsuc, 0, R.tb);
+    R.ne = 0;
     for (b = 0; b < R.nb; b++) {
         const bir_block_t *B = &R.M->blocks[fb + b];
         const bir_inst_t *I;
+        R.soff[b] = R.ne;
         if (B->num_insts == 0u) continue;
         I = &R.M->insts[B->first_inst + B->num_insts - 1u];
         if (I->op == BIR_BR) {
-            if (I->operands[0] - fb < R.nb) ra_edge(b, I->operands[0] - fb);
+            if (I->operands[0] - fb < R.nb) ok &= ra_edge(b, I->operands[0] - fb);
         } else if (I->op == BIR_BR_COND) {
-            if (I->operands[1] - fb < R.nb) ra_edge(b, I->operands[1] - fb);
-            if (I->operands[2] - fb < R.nb) ra_edge(b, I->operands[2] - fb);
-        } else if (I->op == BIR_RET && R.kern) ra_edge(b, R.cont);
+            if (I->operands[1] - fb < R.nb) ok &= ra_edge(b, I->operands[1] - fb);
+            if (I->operands[2] - fb < R.nb) ok &= ra_edge(b, I->operands[2] - fb);
+        } else if (I->op == BIR_SWITCH) {
+            uint32_t n = ra_nop(I);
+            for (k = 1; k < n; k++) {
+                uint32_t t = bir_oper(R.M, I, k) - fb;
+                if (ra_ref(I, k) && t < R.nb) ok &= ra_edge(b, t);
+            }
+        } else if (I->op == BIR_RET && R.kern) ok &= ra_edge(b, R.cont);
     }
-    ra_edge(R.pre, 0u);
-    if (R.kern) ra_edge(R.cont, 0u);
+    R.soff[R.pre] = R.ne;
+    ok &= ra_edge(R.pre, 0u);
+    if (R.kern) { R.soff[R.cont] = R.ne; ok &= ra_edge(R.cont, 0u); }
+    R.soff[R.tb] = R.ne;
+    if (!ok) return 0;
 
     memset(R.poff, 0, (R.tb + 1u) * sizeof R.poff[0]);
-    for (b = 0; b < R.tb; b++)
-        for (k = 0; k < R.nsuc[b]; k++) R.poff[R.succ[b][k] + 1u]++;
+    for (k = 0; k < R.ne; k++) R.poff[R.succ[k] + 1u]++;
     for (b = 0; b < R.tb; b++) R.poff[b + 1u] += R.poff[b];
-    memset(R.sidx, 0, R.tb);
+    memset(R.sidx, 0, R.tb * sizeof R.sidx[0]);
     for (b = 0; b < R.tb; b++) {
-        for (k = 0; k < R.nsuc[b]; k++) {
-            uint32_t t = R.succ[b][k];
-            uint32_t at = R.poff[t] + R.sidx[t];
-            if (at < RA_NB * 2u && R.sidx[t] < 255u) {
-                R.pred[at] = (uint16_t)b;
-                R.sidx[t]++;
-            }
+        for (k = R.soff[b]; k < R.soff[b + 1u]; k++) {
+            uint32_t t = R.succ[k];
+            R.pred[R.poff[t] + R.sidx[t]++] = (uint16_t)b;
         }
     }
+    return 1;
 }
 
 static void ra_rpo(void)
 {
     uint32_t top = 0, pos = R.tb, b;
-    uint32_t g = R.tb * 4u + 8u;
+    uint32_t g = R.tb + R.ne + 8u;
 
     memset(R.mark, 0, R.tb);
-    memset(R.sidx, 0, R.tb);
+    memset(R.sidx, 0, R.tb * sizeof R.sidx[0]);
     for (b = 0; b < R.tb; b++) R.rpo[b] = RA_NOB;
     R.stk[top++] = (uint16_t)R.pre;
     R.mark[R.pre] = 1;
     while (top > 0u && g--) {
         uint32_t x = R.stk[top - 1u];
-        if (R.sidx[x] < R.nsuc[x]) {
-            uint32_t s = R.succ[x][R.sidx[x]++];
+        if (R.soff[x] + R.sidx[x] < R.soff[x + 1u]) {
+            uint32_t s = R.succ[R.soff[x] + R.sidx[x]++];
             if (!R.mark[s] && top < RA_NB) { R.mark[s] = 1; R.stk[top++] = (uint16_t)s; }
         } else {
             top--;
@@ -302,8 +314,8 @@ static void ra_loop(void)
     memset(R.ldep, 0, R.tb);
     for (ri = 0; ri < R.nrpo; ri++) {
         uint32_t b = R.rord[ri];
-        for (k = 0; k < R.nsuc[b]; k++) {
-            uint32_t h = R.succ[b][k], top = 0;
+        for (k = R.soff[b]; k < R.soff[b + 1u]; k++) {
+            uint32_t h = R.succ[k], top = 0;
             if (R.rpo[h] == RA_NOB || !ra_doms(h, b)) continue;
             memset(R.mark, 0, R.tb);
             R.mark[h] = 1;
@@ -686,7 +698,7 @@ int cpu_ra(const bir_module_t *M, const bir_func_t *F, const ra_tgt_t *T,
     memset(R.dblk, 0xFF, R.nv * sizeof R.dblk[0]);
     memset(R.used, 0, sizeof R.used);
 
-    ra_cfg();
+    if (!ra_cfg()) return 0;
     ra_rpo();
     ra_dom();
     ra_loop();

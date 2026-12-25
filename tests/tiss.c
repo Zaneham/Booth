@@ -589,3 +589,43 @@ static void iss281(void)
     PASS();
 }
 TH_REG("iss", 281, "ints of mixed width compare as C does", iss281)
+
+static void iss318(void)
+{
+    static const int32_t want[5][8] = {
+        { 1, 115, 116, 115, 115, 105, 115, 7 },
+        { 10200, 20102, 20104, 10203, 10404, 10405, 40109, 40113 },
+        { 11, 3, 5, 0, 12, -1, 4, 0 },
+        { 0, 4, 1, 2, 0, 6, 0, 0 },
+        { 0, 0, 5, 0, 144, 2, 0, 0 }
+    };
+    static const char *const flg[] = { "", "-O0", "-O2", "-fno-regalloc" };
+    int32_t o[8];
+    FILE *f;
+
+    for (int w = 0; w < 5; w++)
+        for (int m = 0; m < 4; m++) {
+            char arg[16];
+            snprintf(arg, sizeof arg, "i32:%d", w);
+            CHECK(is_obj("tests/iss318.cu", "k", flg[m], arg, o));
+            for (int i = 0; i < 8; i++) CHEQ(o[i], want[w][i]);
+        }
+
+    /* More ways into one block than a byte counts, and w is wanted only in the
+     * cases, so it has to stay live past the switch. */
+    f = fopen("build/iss318.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void many(int *o, int x){ int i = threadIdx.x;\n"
+          "int v = x + i, w = v * 3; switch (w - v - v){\n", f);
+    for (int i = 0; i < 300; i++) fprintf(f, "case %d: v = w + %d; break;\n", i, 1000 + i);
+    fputs("} o[i] = v; }\n", f);
+    CHEQ(fclose(f), 0);
+    for (int m = 0; m < 4; m++) {
+        CHECK(is_obj("build/iss318.cu", "many", flg[m], "i32:295", o));
+        for (int i = 0; i < 8; i++) CHEQ(o[i], i < 5 ? 2180 + 4 * i : 295 + i);
+    }
+
+    CHEQ(th_run(BC_BIN " --rv64 tests/iss318.cu -o build/iss.o", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 318, "a switch runs on the CPU", iss318)

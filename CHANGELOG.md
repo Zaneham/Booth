@@ -72,6 +72,11 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #318: `switch` runs on the CPU backends, x86-64 and RV64, and a case with
+  no `break` runs on into the next on every target. RV64 constants wider than
+  32 bits come out right too
+  (Dan, 2026-12-25)
+
 - #344: an AMD kernel's symbol is the size of its own code instead of running
   to the end of `.text`, which Latimer refused in files with more than one
   kernel

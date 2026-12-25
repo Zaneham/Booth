@@ -10928,7 +10928,12 @@ static void lower_stmt(lower_t *L, uint32_t node)
         for (uint32_t a = c; a && g--; a = ND(L, a)->next_sibling) {
             uint32_t at = ND(L, a)->type;
             if (at == AST_CASE || at == AST_DEFAULT) {
-                set_block(L, at == AST_DEFAULT ? ops[1] : ops[3 + 2 * i++]);
+                uint32_t lb = at == AST_DEFAULT ? ops[1] : ops[3 + 2 * i++];
+                if (!block_terminated(L)) {     /* fall through */
+                    uint32_t br = emit(L, BIR_BR, bir_type_void(L->M), 1, 0);
+                    set_op(L, br, 0, lb);
+                }
+                set_block(L, lb);
                 in_case = 1;
             } else if (in_case) {
                 lower_stmt(L, a);

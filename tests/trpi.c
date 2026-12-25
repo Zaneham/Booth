@@ -1032,10 +1032,8 @@ TH_REG("rpi", 34, "the Tensix host is told its element count", rpi34)
 static void rpi35(void)
 {
     static const char *const src =
-        "__global__ void k(int *o, int m){ int r = 0;\n"
-        "  switch (m) { case 0: r = 7; break; case 1: r = 9; break;\n"
-        "               default: r = -1; }\n"
-        "  o[0] = r; }\n";
+        "__constant__ int t[2] = { 7, 9 };\n"
+        "__global__ void k(int *o, int m){ o[0] = t[m]; }\n";
     static const char *const hosts[] = { "--cpu", "--rv64", NULL };
     const char *path = scratch("rpi35.cu", src);
     char cmd[512];
