@@ -10456,6 +10456,16 @@ static void lower_asm(lower_t *L, uint32_t node)
     asmi(L, (uint8_t)ai, ops, ntot);
 }
 
+/* A case label folded to a constant of the selector's type. A switch takes
+ * constants as labels, and an unfolded `-1` is a negate instruction. */
+static uint32_t swlab(lower_t *L, uint32_t node, uint32_t t)
+{
+    int64_t v;
+
+    if (cival(L, node, &v)) return BIR_MAKE_CONST(bir_const_int(L->M, t, v));
+    return lower_expr(L, node);
+}
+
 static void lower_stmt(lower_t *L, uint32_t node)
 {
     if (!node) return;
@@ -10762,6 +10772,8 @@ static void lower_stmt(lower_t *L, uint32_t node)
         }
 
         uint32_t cond_v = lower_expr(L, cond_n);
+        uint32_t cond_t = ref_type(L, cond_v);
+        iprom(L, &cond_v, &cond_t, cond_n);
         uint32_t end_b  = new_block(L, "switch.end");
         uint32_t old_exit = L->switch_exit;
         L->switch_exit = end_b;
@@ -10813,7 +10825,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
                 char bname[32];
                 (void)snprintf(bname, sizeof(bname), "switch.case.%u", i);
                 ops[3 + 2 * i] = new_block(L, bname);
-                ops[2 + 2 * i] = lower_expr(L, ND(L, a)->first_child);
+                ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t);
                 i++;
             }
         }

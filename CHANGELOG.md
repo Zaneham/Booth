@@ -116,6 +116,11 @@ Booth — Changelog
   `x != x` stays false for a NaN on that target
   (Claniel, 2026-12-22)
 
+- #340: a `case` label is a constant of the type the selector promotes to.
+  NVIDIA refused a `switch` on a `char` or `short`, and at `-O0` a negative
+  label was compared with the number of an instruction on AMD and NVIDIA
+  (Raahil Russell, 2026-12-24)
+
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
   as an `if`/`else` whose iterable must be `range()`. It still does not lower;
