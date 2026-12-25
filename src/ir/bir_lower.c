@@ -7572,8 +7572,13 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         int op = n->d.oper.op;
         uint32_t operand = n->first_child;
 
-        if (op == TOK_PLUS)
-            return lower_expr(L, operand);
+        if (op == TOK_PLUS) {
+            uint32_t val = lower_expr(L, operand);
+            uint32_t t   = ref_type(L, val);
+
+            iprom(L, &val, &t, operand);
+            return val;
+        }
 
         if (op == TOK_MINUS || op == TOK_BANG || op == TOK_TILDE) {
             uint32_t val = lower_expr(L, operand);
@@ -7582,6 +7587,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t z, inst;
 
             if (st) return aggun(L, node, op, val, st);
+            if (op != TOK_BANG) iprom(L, &val, &t, operand);
             if (op == TOK_MINUS) {
                 if (is_float_type(L, t)) {
                     z = BIR_MAKE_CONST(bir_const_float(L->M, t, 0.0));
