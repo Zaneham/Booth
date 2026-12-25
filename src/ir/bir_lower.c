@@ -10764,86 +10764,69 @@ static void lower_stmt(lower_t *L, uint32_t node)
         int old_loop = L->loop_depth;
         if (L->loop_depth < MAX_LOOPS) {
             L->break_tgt[L->loop_depth] = end_b;
+            /* A continue in here belongs to the loop outside. */
+            if (L->loop_depth > 0)
+                L->cont_tgt[L->loop_depth] = L->cont_tgt[L->loop_depth - 1];
             L->loop_depth++;
         }
 
-        /* Scan body for case/default to build jump table */
-        /* Lower as if-else chain for simplicity */
-        uint32_t default_b = end_b;
         uint32_t c = body_n ? ND(L, body_n)->first_child : 0;
+        uint32_t ncase = 0, nlab = 0;
+        KA_GUARD(g, L->P->num_nodes);
+        for (uint32_t a = c; a && g--; a = ND(L, a)->next_sibling) {
+            uint32_t at = ND(L, a)->type;
+            if (at == AST_CASE) ncase++;
+            if (at == AST_CASE || at == AST_DEFAULT) nlab++;
+        }
 
-        /* Two passes: first create blocks, then lower */
-        /* Build case list */
-        typedef struct { uint32_t ast; uint32_t block; int is_default; } case_t;
-        case_t cases[64];
-        int ncases = 0;
-
-        uint32_t scan = c;
-        int case_idx = 0;
-        while (scan && ncases < 64) {
-            if (ND(L, scan)->type == AST_CASE || ND(L, scan)->type == AST_DEFAULT) {
+        /* Reserve the dispatch table once. Reuse its targets when lowering
+           the bodies, so there is no second, smaller set of case slots. */
+        uint32_t start = L->M->num_extra_ops;
+        uint32_t nops = 2 + 2 * ncase;
+        if (nops > BIR_MAX_EXTRA_OPS - start ||
+            nlab > BIR_MAX_BLOCKS - L->M->num_blocks ||
+            nlab > (uint32_t)UINT16_MAX - L->M->funcs[L->cur_func].num_blocks) {
+            bir_pfull(L->M, nops > BIR_MAX_EXTRA_OPS - start
+                            ? BIR_P_EXTRAOPS : BIR_P_BLOCKS);
+            L->switch_exit = old_exit;
+            L->loop_depth = old_loop;
+            set_block(L, end_b);
+            break;
+        }
+        L->M->num_extra_ops += nops;
+        uint32_t *ops = &L->M->extra_operands[start];
+        ops[0] = cond_v;
+        ops[1] = end_b;
+        uint32_t i = 0;
+        g = L->P->num_nodes;
+        for (uint32_t a = c; a && g--; a = ND(L, a)->next_sibling) {
+            uint32_t at = ND(L, a)->type;
+            if (at == AST_DEFAULT) {
+                ops[1] = new_block(L, "switch.default");
+            } else if (at == AST_CASE) {
                 char bname[32];
-                if (ND(L, scan)->type == AST_DEFAULT)
-                    snprintf(bname, sizeof(bname), "switch.default");
-                else
-                    snprintf(bname, sizeof(bname), "switch.case.%d", case_idx++);
-                cases[ncases].ast = scan;
-                cases[ncases].block = new_block(L, bname);
-                cases[ncases].is_default = (ND(L, scan)->type == AST_DEFAULT);
-                if (cases[ncases].is_default)
-                    default_b = cases[ncases].block;
-                ncases++;
+                (void)snprintf(bname, sizeof(bname), "switch.case.%u", i);
+                ops[3 + 2 * i] = new_block(L, bname);
+                ops[2 + 2 * i] = lower_expr(L, ND(L, a)->first_child);
+                i++;
             }
-            scan = ND(L, scan)->next_sibling;
         }
+        uint32_t sw = emit(L, BIR_SWITCH, bir_type_void(L->M),
+                           BIR_OPERANDS_OVERFLOW, 0);
+        set_op(L, sw, 0, start);
+        set_op(L, sw, 1, nops);
 
-        /* Emit BIR_SWITCH in overflow mode */
-        {
-            uint32_t extra_start = L->M->num_extra_ops;
-            /* Worst case is cond, default, then a pair per case. Flag up
-               front; the pack below still truncates, but nothing reads it. */
-            if (L->M->num_extra_ops + 2u + 2u * (uint32_t)ncases
-                > BIR_MAX_EXTRA_OPS)
-                bir_pfull(L->M, BIR_P_EXTRAOPS);
-            /* Pack: cond_val, default_block, (case_const, target_block)... */
-            if (L->M->num_extra_ops < BIR_MAX_EXTRA_OPS)
-                L->M->extra_operands[L->M->num_extra_ops++] = cond_v;
-            if (L->M->num_extra_ops < BIR_MAX_EXTRA_OPS)
-                L->M->extra_operands[L->M->num_extra_ops++] = default_b;
-            for (int i = 0; i < ncases; i++) {
-                if (cases[i].is_default) continue;
-                uint32_t case_val_n = ND(L, cases[i].ast)->first_child;
-                uint32_t cv = lower_expr(L, case_val_n);
-                if (L->M->num_extra_ops < BIR_MAX_EXTRA_OPS)
-                    L->M->extra_operands[L->M->num_extra_ops++] = cv;
-                if (L->M->num_extra_ops < BIR_MAX_EXTRA_OPS)
-                    L->M->extra_operands[L->M->num_extra_ops++] = cases[i].block;
+        int in_case = 0;
+        i = 0;
+        g = L->P->num_nodes;
+        for (uint32_t a = c; a && g--; a = ND(L, a)->next_sibling) {
+            uint32_t at = ND(L, a)->type;
+            if (at == AST_CASE || at == AST_DEFAULT) {
+                set_block(L, at == AST_DEFAULT ? ops[1] : ops[3 + 2 * i++]);
+                in_case = 1;
+            } else if (in_case) {
+                lower_stmt(L, a);
             }
-            uint32_t total = L->M->num_extra_ops - extra_start;
-            uint32_t sw = emit(L, BIR_SWITCH, bir_type_void(L->M),
-                               BIR_OPERANDS_OVERFLOW, 0);
-            set_op(L, sw, 0, extra_start);
-            set_op(L, sw, 1, total);
-        }
-
-        /* Lower case bodies */
-        uint32_t stmt_node = c;
-        int cur_case = -1;
-        while (stmt_node) {
-            if (ND(L, stmt_node)->type == AST_CASE ||
-                ND(L, stmt_node)->type == AST_DEFAULT) {
-                /* Find this case's block */
-                for (int i = 0; i < ncases; i++) {
-                    if (cases[i].ast == stmt_node) {
-                        cur_case = i;
-                        set_block(L, cases[i].block);
-                        break;
-                    }
-                }
-            } else if (cur_case >= 0) {
-                lower_stmt(L, stmt_node);
-            }
-            stmt_node = ND(L, stmt_node)->next_sibling;
         }
 
         /* Terminate last case if needed */
