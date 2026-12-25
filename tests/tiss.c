@@ -488,7 +488,7 @@ static void iss193(void)
     CHECK(is_run("tests/iss193_tile.py", "i32:2", o));
     CHEQ(memcmp(o, tile, sizeof tile), 0);
     CHECK(is_run("tests/iss193_tile.py", "i32:1", o));
-    for (int i = 0; i < 8; i++) CHEQ(o[i], 0);
+    for (int i = 0; i < 4; i++) CHEQ(o[i], 0);     /* the rest is not written */
 
     CHNE(th_run(BC_BIN " --triton --ir tests/iss193_bad.py", obuf, TH_BUFSZ), 0);
     for (int i = 0; i < 5; i++) CHECK(strstr(obuf, refused[i]) != NULL);

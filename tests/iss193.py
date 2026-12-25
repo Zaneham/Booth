@@ -23,6 +23,7 @@ def arms(z_ptr, n, K: tl.constexpr = 4):
         tl.store(z_ptr + 6, n)
     else:
         tl.store(z_ptr + 6, 0)
+    tl.store(z_ptr + 7, 0)
     if n < 5:
         return
     tl.store(z_ptr + 7, 1)
