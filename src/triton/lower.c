@@ -1320,7 +1320,25 @@ static uint32_t l_tile_get(const tn_tile_t *t, int r, int c){
     return t->elem[idx];
 }
 static int l_tile_alloc(tn_lower_t *L){
-    return (L->n_tiles>=TN_TILE_POOL) ? -1 : L->n_tiles++;
+    if (L->n_tiles>=TN_TILE_POOL){
+        l_err(L, 138, NULL, "too many tiles in one kernel");
+        return -1;
+    }
+    return L->n_tiles++;
+}
+/* The values of a tile. A scratch-backed one is loaded here, so a reader
+ * never sees the addresses and a later store does not change its copy. */
+static int l_tile_load(tn_lower_t *L, int ti){
+    if (!L->tile_pool[ti].mem) return ti;
+    int vi=l_tile_alloc(L); if(vi<0) return -1;
+    const tn_tile_t *S=&L->tile_pool[ti]; tn_tile_t *t=&L->tile_pool[vi];
+    t->rank=S->rank; t->d0=S->d0; t->d1=S->d1; t->mem=0;
+    int ne=l_tile_elems(S);
+    for (int i=0;i<ne;i++){
+        uint32_t ty=L->bir->types[l_val_type(L,S->elem[i])].inner;
+        t->elem[i]=l_emit(L,BIR_LOAD,ty,0); l_op(L,t->elem[i],S->elem[i]);
+    }
+    return vi;
 }
 /* rank-0 operand becomes a 1x1 broadcast tile of the scalar value */
 static int l_tile_operand(tn_lower_t *L, uint32_t node, int *out){
@@ -1348,7 +1366,10 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
         int kind = L->sema->node_sym_kind[node];
         if (kind==TN_SYM_LOCAL || kind==TN_SYM_LOOPVAR){
             uint32_t aux = L->sema->node_sym_aux[node];
-            if (aux<TN_MAX_NODES && L->node_tile[aux]>=0){ *out=L->node_tile[aux]; return 0; }
+            if (aux<TN_MAX_NODES && L->node_tile[aux]>=0){
+                *out=l_tile_load(L, L->node_tile[aux]);
+                return (*out<0) ? -1 : 0;
+            }
         }
         l_err(L, 130, l_tok(L,node), "tile local referenced before defined");
         return -1;
@@ -1408,30 +1429,19 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
             *out=ti; return 0;
         }
         if (id==TN_TLI_ZEROS || id==TN_TLI_ZEROS_LIKE || id==TN_TLI_FULL){
-            /* Accumulators are scratch-backed so they survive a K-loop:
-             * alloca the buffer, store the element addresses, init to 0
-             * (or to the fill value for tl.full). */
             if (id!=TN_TLI_ZEROS_LIKE && l_fill_args(L,node,id)) return -1;
-             int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
-            t->rank=2; t->d0=rows; t->d1=cols; t->mem=1;
+            int ti=l_tile_alloc(L); if(ti<0)return -1; tn_tile_t*t=&L->tile_pool[ti];
+            t->rank=(sh.rank>=2)?2:1; t->d0=rows; t->d1=cols;
             int isf=l_tile_is_float(L,node);
-            uint32_t et=isf?L->t_f32:L->t_i32, ept=isf?L->t_ptr_f32:L->t_ptr_i32;
-            uint32_t arr=bir_type_array(L->bir, et, (uint32_t)(rows*cols));
-            uint32_t apt=bir_type_ptr(L->bir, arr, 0);
-            uint32_t base=l_emit(L,BIR_ALLOCA,apt,0);
             uint32_t z = isf ? BIR_MAKE_CONST(bir_const_float(L->bir,L->t_f32,0.0))
                              : l_const_i32(L,0);
 
             if (id==TN_TLI_FULL){
-                z=l_fill_val(L,node,et);
+                z=l_fill_val(L,node,isf?L->t_f32:L->t_i32);
                 if (z==BIR_VAL_NONE) return -1;
             }
 
-            for (int i=0;i<rows*cols;i++){
-                uint32_t gep=l_emit(L,BIR_GEP,ept,0); l_op(L,gep,base); l_op(L,gep,l_const_i32(L,i));
-                uint32_t st=l_emit(L,BIR_STORE,L->t_void,0); l_op(L,st,z); l_op(L,st,gep);
-                t->elem[i]=gep;
-            }
+            for (int i=0;i<rows*cols;i++) t->elem[i]=z;
             *out=ti; return 0;
         }
         if (id==TN_TLI_LOAD){
@@ -1553,11 +1563,6 @@ static void l_store_tile(tn_lower_t *L, uint32_t call_node){
         uint32_t vval=l_tile_get(V, i/ac, i%ac);
         if (vval==BIR_VAL_NONE){
             l_err(L,138,l_tok(L,call_node),"tl.store value element out of range"); return; }
-        if (V->mem){ /* scratch accumulator: read the element first */
-            uint32_t pty=l_val_type(L,vval);
-            uint32_t dty=(l_type_kind(L,pty)==BIR_TYPE_PTR)?L->bir->types[pty].inner:L->t_f32;
-            uint32_t ld=l_emit(L,BIR_LOAD,dty,0); l_op(L,ld,vval); vval=ld;
-        }
         if (mi>=0){
             uint32_t cond=l_mcond(L,call_node,l_tile_get(&L->tile_pool[mi],i/ac,i%ac));
             if (cond==BIR_VAL_NONE) return;
@@ -1645,18 +1650,102 @@ static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx)
 
 static void l_stmt(tn_lower_t *L, uint32_t node_idx);
 
+/* Would rebinding decl here have to carry a value round the loop? */
+static int l_carry(tn_lower_t *L, uint32_t tgt, uint32_t decl)
+{
+    if (L->node_val[decl] == BIR_VAL_NONE && L->node_tile[decl] < 0) return 0;
+    if (L->vald[decl] >= L->loopd) return 0;
+    l_err(L, 141, l_tok(L, tgt),
+          "loop-carried reassignment not yet lowered");
+    return 1;
+}
+
 static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl,
                     uint32_t v, uint8_t pyint)
 {
-    if (decl >= TN_MAX_NODES) return;
-    if (L->node_val[decl] != BIR_VAL_NONE && L->vald[decl] < L->loopd) {
-        l_err(L, 141, l_tok(L, tgt),
-              "loop-carried reassignment not yet lowered");
-        return;
-    }
+    if (decl >= TN_MAX_NODES || l_carry(L, tgt, decl)) return;
     L->node_val[decl] = v;
     L->pyint[decl] = pyint;
+    L->node_tile[decl] = -1;
     L->vald[decl] = (uint8_t)L->loopd;
+}
+
+/* tl.zeros, tl.zeros_like and tl.full start an accumulator. */
+static int l_is_fill(const tn_lower_t *L, uint32_t node)
+{
+    if (L->parser->nodes[node].kind != TN_NK_CALL) return 0;
+    uint32_t fn = l_kid(L, node, 0);
+    if (L->sema->node_sym_kind[fn] != TN_SYM_INTRINSIC) return 0;
+    uint32_t id = L->sema->node_sym_aux[fn];
+    return id == TN_TLI_ZEROS || id == TN_TLI_ZEROS_LIKE || id == TN_TLI_FULL;
+}
+
+/* Move a fill tile into scratch, so the accumulator survives a K-loop. */
+static void l_tile_back(tn_lower_t *L, tn_tile_t *t)
+{
+    int ne = l_tile_elems(t);
+    uint32_t et = l_val_type(L, t->elem[0]);
+    uint32_t ept = (et == L->t_f32) ? L->t_ptr_f32 : L->t_ptr_i32;
+    uint32_t arr = bir_type_array(L->bir, et, (uint32_t)ne);
+    uint32_t base = l_emit(L, BIR_ALLOCA, bir_type_ptr(L->bir, arr, 0), 0);
+    for (int i = 0; i < ne; i++) {
+        uint32_t gep = l_emit(L, BIR_GEP, ept, 0);
+        l_op(L, gep, base); l_op(L, gep, l_const_i32(L, i));
+        uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
+        l_op(L, st, t->elem[i]); l_op(L, st, gep);
+        t->elem[i] = gep;
+    }
+    t->mem = 1;
+}
+
+/* Can the values of V go into the scratch behind D? */
+static int l_tile_fits(const tn_lower_t *L, const tn_tile_t *D,
+                       const tn_tile_t *V)
+{
+    if (!D->mem || D->rank != V->rank || D->d0 != V->d0 || D->d1 != V->d1)
+        return 0;
+    uint32_t et = L->bir->types[l_val_type(L, D->elem[0])].inner;
+    int ne = l_tile_elems(D);
+    for (int i = 0; i < ne; i++)
+        if (V->elem[i] == BIR_VAL_NONE || l_val_type(L, V->elem[i]) != et)
+            return 0;
+    return 1;
+}
+
+/* Bind a name to a tile. A name that already has scratch of the right shape
+ * and type is stored through, which is what carries it round a loop. */
+static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
+{
+    uint32_t tgt = l_kid(L, node_idx, 0);
+    uint32_t decl = (L->parser->nodes[tgt].kind == TN_NK_NAME)
+                    ? L->sema->node_sym_aux[tgt] : node_idx;
+    if (decl >= TN_MAX_NODES) return;
+    tn_tile_t *t = &L->tile_pool[ti];
+    int old = L->node_tile[decl];
+    if (old >= 0 && l_tile_fits(L, &L->tile_pool[old], t)) {
+        int ne = l_tile_elems(t);
+        for (int i = 0; i < ne; i++) {
+            uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
+            l_op(L, st, t->elem[i]); l_op(L, st, L->tile_pool[old].elem[i]);
+        }
+        return;
+    }
+    if (l_carry(L, tgt, decl)) return;
+    if (l_is_fill(L, l_kid(L, node_idx, 1))) l_tile_back(L, t);
+    L->node_val[decl] = BIR_VAL_NONE;
+    L->node_tile[decl] = ti;
+    L->vald[decl] = (uint8_t)L->loopd;
+}
+
+/* A tile bound in a loop body belongs to the enclosing level once the loop
+ * is done, and its scratch, set up in the body, is not written again. */
+static void l_tile_exit(tn_lower_t *L)
+{
+    for (uint32_t i = 0; i < L->parser->num_nodes && i < TN_MAX_NODES; i++) {
+        if (L->node_tile[i] < 0 || L->vald[i] <= L->loopd) continue;
+        L->node_tile[i] = l_tile_load(L, L->node_tile[i]);
+        L->vald[i] = (uint8_t)L->loopd;
+    }
 }
 
 static void l_assign(tn_lower_t *L, uint32_t node_idx)
@@ -1668,10 +1757,10 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
         return;
     }
     /* In a tile kernel, a rank>=1 RHS materialises into a tile bound to
-     * this Assign node; Name references resolve through node_tile. */
+     * the name's declaring node; references resolve through node_tile. */
     if (L->tile_mode && L->sema->node_shape[value_node].rank >= 1){
         int ti;
-        if (l_tile(L, value_node, &ti)==0) L->node_tile[node_idx]=ti;
+        if (l_tile(L, value_node, &ti)==0) l_tile_bind(L, node_idx, ti);
         return;
     }
     uint32_t v = l_expr(L, value_node);
@@ -1810,6 +1899,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     L->loopd++;
     l_block(L, body);
     L->loopd--;
+    l_tile_exit(L);
     uint32_t kn = l_emit(L, BIR_ADD, L->t_i32, 0); l_op(L,kn,kphi); l_op(L,kn,step);
     l_op(L, kphi, L->cur_block); l_op(L, kphi, kn);   /* phi back-edge pair [body: k+step] */
     uint32_t brh = l_emit(L, BIR_BR, L->t_void, 0); l_op(L,brh,head);       /* back-edge */
