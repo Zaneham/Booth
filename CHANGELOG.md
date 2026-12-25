@@ -129,8 +129,9 @@ Booth — Changelog
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
 
-- #339: unary `-` and `~` promote a narrow operand to `int` first. `~c` with
-  `c` an `unsigned char` of 200 was 55, and `-(a < b)` was 1
+- #339: unary `+`, `-` and `~` promote a narrow operand to `int` first. With
+  `c` an `unsigned char` of 200, `~c` was 55 and `+c` was -56, and `-(a < b)`
+  was 1
   (Raahil Russell, 2026-12-24)
 
 - #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer

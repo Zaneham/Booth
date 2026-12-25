@@ -303,7 +303,7 @@ TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
 
 static void iss339(void)
 {
-    static const int32_t want[8] = { -201, -200, -60001, -60000, -1, -2, -100, 99 };
+    static const int32_t want[8] = { -201, -200, -60001, -60000, -1, -2, -100, 200 };
     static const char *const opt[] = { "-O0", "-O2" };
     FILE *f = fopen("build/iss339.cu", "w");
     int32_t o[8];
@@ -315,7 +315,7 @@ static void iss339(void)
           "if (threadIdx.x != 0) return;\n"
           "o[0] = ~c; o[1] = -c; o[2] = ~u; o[3] = -u;\n"
           "o[4] = -(x < 300); o[5] = ~(x < 300);\n"
-          "o[6] = -s; o[7] = -(~s) - 2; }\n", f);
+          "o[6] = -s; o[7] = +c; }\n", f);
     CHEQ(fclose(f), 0);
 
     for (int i = 0; i < 2; i++) {
@@ -324,7 +324,7 @@ static void iss339(void)
     }
     PASS();
 }
-TH_REG("iss", 339, "unary - and ~ promote their operand", iss339)
+TH_REG("iss", 339, "unary +, - and ~ promote their operand", iss339)
 
 /* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
  * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
