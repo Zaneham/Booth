@@ -115,6 +115,11 @@ Booth — Changelog
   with E134
   (Dan, 2026-12-22)
 
+- #324: both arms of `?:` are converted to their common type. The result
+  used to take the type of the first arm and leave the other one as it was,
+  so `c ? 3 : f` gave the bits of the float read as an integer
+  (Raahil Russell, 2026-12-24)
+
 - #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
   and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
   convert an int operand first. Since `/` always gives a float now, using one
@@ -122,6 +127,11 @@ Booth — Changelog
   use `//` there. The NVIDIA backend still has no unordered compare, so
   `x != x` stays false for a NaN on that target
   (Claniel, 2026-12-22)
+
+- #340: a `case` label is a constant of the type the selector promotes to.
+  NVIDIA refused a `switch` on a `char` or `short`, and at `-O0` a negative
+  label was compared with the number of an instruction on AMD and NVIDIA
+  (Raahil Russell, 2026-12-24)
 
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
@@ -134,6 +144,11 @@ Booth — Changelog
   Runtime scalars and tile elements still truncate
   (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
 
+- #342: an enumerator can be given a constant expression. Anything but a
+  plain literal, `-5` included, was ignored and the enumerator got the next
+  value in line. One Booth cannot fold is now an error
+  (Raahil Russell, 2026-12-24)
+
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
   (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are
@@ -144,6 +159,11 @@ Booth — Changelog
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
+
+- #339: unary `+`, `-` and `~` promote a narrow operand to `int` first. With
+  `c` an `unsigned char` of 200, `~c` was 55 and `+c` was -56, and `-(a < b)`
+  was 1
+  (Raahil Russell, 2026-12-24)
 
 - #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
   type. It used to subtract from the address as an integer, so
@@ -185,6 +205,11 @@ Booth — Changelog
   unchanged
   (lumpenop, 2026-12-19)
 
+- #343: `a op= b` is worked out in the type `a op b` has and then converted
+  to the type of `a`. `b` was converted first, so `i *= 1.5f` multiplied by
+  1, and `>>=` on an `unsigned char` of 200 shifted in ones
+  (Raahil Russell, 2026-12-24)
+
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
   the submodule builds instead of stopping at E126. A name `tl.math` does not
@@ -222,6 +247,13 @@ Booth — Changelog
 - #302: `mask=` on `tl.load` and `tl.store` is honoured, on one-lane kernels
   and on 2-D tiles, with `other=` or zero for the lanes left out
   (Zane Hambly, 2026-12-24)
+
+- #281: Comparing two ints of different widths converts both to the type C
+  compares them in, so `int < int64_t` builds for AMD instead of being
+  refused. The other targets built it with the operands as they were and
+  the sign of the left one, which could give the wrong answer. `-1 < 1u` is
+  false now, as in C
+  (tlmreact, 2026-12-23)
 
 ### CI and tests
 

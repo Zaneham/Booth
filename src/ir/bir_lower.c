@@ -308,6 +308,7 @@ typedef struct {
     int             nzst;
     enum_val_t      enums[MAX_ENUMS];
     int             nenums;
+    char            ensc[48];  /* scope of the enum being collected */
     cexp_t          cexps[MAX_CEXPS];
     int             ncexp;
     cagg_t          cags[MAX_CAGG];
@@ -825,6 +826,16 @@ static void qtxt(const lower_t *L, uint32_t nd, char *out, size_t oz)
 
 static int find_enum(lower_t *L, const char *name, int64_t *val)
 {
+    if (L->ensc[0]) {
+        char qn[128];
+        int n = snprintf(qn, sizeof qn, "%s::%s", L->ensc, name);
+
+        for (int i = 0; n > 0 && i < L->nenums; i++)
+            if (strcmp(L->enums[i].name, qn) == 0) {
+                *val = L->enums[i].value;
+                return 1;
+            }
+    }
     for (int i = 0; i < L->nenums; i++)
         if (strcmp(L->enums[i].name, name) == 0) {
             *val = L->enums[i].value;
@@ -2646,6 +2657,7 @@ static int cbin(int op, cval_t *l, const cval_t *r)
     case TOK_GE:   cbool(l, f ? x >= y : l->ival >= r->ival); return 1;
     case TOK_LAND: cbool(l, (x != 0.0) && (y != 0.0)); return 1;
     case TOK_LOR:  cbool(l, (x != 0.0) || (y != 0.0)); return 1;
+    case TOK_COMMA: *l = *r; return 1;
     default:
         return 0;
     }
@@ -4420,9 +4432,31 @@ static void iprom(lower_t *L, uint32_t *v, uint32_t *t, uint32_t n)
     *t = t32;
 }
 
-static uint32_t bin_val(lower_t *L, uint32_t node, int op,
-                        uint32_t lhs, uint32_t lhs_n,
-                        uint32_t rhs, uint32_t rhs_n)
+/* Two ints meet at the type C compares them in. Says if that one is
+ * unsigned, since sema types the compare itself as bool. */
+static int icmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
+{
+    uint32_t lt = ref_type(L, *l), rt = ref_type(L, *r);
+    int lw, rw, lu, ru;
+
+    if (lt >= L->M->num_types || L->M->types[lt].kind != BIR_TYPE_INT
+        || rt >= L->M->num_types || L->M->types[rt].kind != BIR_TYPE_INT)
+        return node_is_unsigned(L, ln);
+
+    lu = L->M->types[lt].width >= 32 && node_is_unsigned(L, ln);
+    ru = L->M->types[rt].width >= 32 && node_is_unsigned(L, rn);
+    iprom(L, l, &lt, ln);
+    iprom(L, r, &rt, rn);
+    lw = L->M->types[lt].width;
+    rw = L->M->types[rt].width;
+    if (lw < rw) *l = stfit(L, *l, rt, ln);
+    if (rw < lw) *r = stfit(L, *r, lt, rn);
+    return lw == rw ? lu || ru : lw > rw ? lu : ru;
+}
+
+static uint32_t bin_vu(lower_t *L, uint32_t node, int op, int uns,
+                       uint32_t lhs, uint32_t lhs_n,
+                       uint32_t rhs, uint32_t rhs_n)
 {
     uint32_t lt = ref_type(L, lhs), rt = ref_type(L, rhs);
 
@@ -4459,7 +4493,7 @@ static uint32_t bin_val(lower_t *L, uint32_t node, int op,
         }
     }
     int fp  = is_float_type(L, res_t);
-    int opc = bin_op_code(op, fp, node_is_unsigned(L, node));
+    int opc = bin_op_code(op, fp, uns);
     if (opc < 0) {
         lower_error(L, node, BC_E102);
         return lhs;
@@ -4474,6 +4508,27 @@ static uint32_t bin_val(lower_t *L, uint32_t node, int op,
     set_op(L, inst, 0, lhs);
     set_op(L, inst, 1, rhs);
     return BIR_MAKE_VAL(inst);
+}
+
+static uint32_t bin_val(lower_t *L, uint32_t node, int op,
+                        uint32_t lhs, uint32_t lhs_n,
+                        uint32_t rhs, uint32_t rhs_n)
+{
+    return bin_vu(L, node, op, node_is_unsigned(L, node),
+                  lhs, lhs_n, rhs, rhs_n);
+}
+
+/* Is a op b unsigned, once both sides are promoted? */
+static int opuns(const lower_t *L, int op, uint32_t lt, uint32_t lhs_n,
+                 uint32_t rt, uint32_t rhs_n)
+{
+    int lw = lt < L->M->num_types ? L->M->types[lt].width : 0;
+    int rw = rt < L->M->num_types ? L->M->types[rt].width : 0;
+    int lu = lw >= 32 && node_is_unsigned(L, lhs_n);
+    int ru = rw >= 32 && node_is_unsigned(L, rhs_n);
+
+    if (op == TOK_SHL || op == TOK_SHR || (lw > rw && lw > 32)) return lu;
+    return rw > lw && rw > 32 ? ru : lu || ru;
 }
 
 /* ---- Aggregate operands ---- */
@@ -6991,6 +7046,52 @@ static int tpure(const lower_t *L, uint32_t node)
     return wn == 0;
 }
 
+/* The common type of the two arms of a ternary, or 0 if neither needs
+ * converting. Integers narrower than int promote to int first, as in C. */
+static uint32_t tcom(lower_t *L, uint32_t a, uint32_t b)
+{
+    uint32_t i32 = bir_type_int(L->M, 32);
+    int af = is_float_type(L, a), bf = is_float_type(L, b), aw, bw;
+
+    if (!scalr(L, a) || !scalr(L, b)) return 0;
+    if (is_i1(L, a) && is_i1(L, b)) return 0;
+    if (af != bf) return af ? a : b;
+    aw = L->M->types[a].width;
+    bw = L->M->types[b].width;
+    if (!af && aw < 32 && bw < 32) return i32;
+    if (aw == bw) return 0;
+    return aw > bw ? a : b;
+}
+
+static uint32_t tarm(lower_t *L, uint32_t v, uint32_t t, uint32_t n)
+{
+    int u = is_i1(L, ref_type(L, v)) || node_is_unsigned(L, n);
+
+    return t ? coerce_to(L, v, t, u) : v;
+}
+
+static uint32_t brto(lower_t *L, uint32_t b)
+{
+    uint32_t j = emit(L, BIR_BR, bir_type_void(L->M), 1, 0);
+
+    set_op(L, j, 0, b);
+    return j;
+}
+
+/* The first arm's block is already terminated when the second arm's type is
+ * known, so its conversion gets a new block and br is pointed at that. */
+static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
+                      uint32_t br, uint32_t jb)
+{
+    uint32_t b = new_block(L, "tern.conv");
+
+    set_op(L, br, 0, b);
+    set_block(L, b);
+    v = tarm(L, v, t, n);
+    brto(L, jb);
+    return v;
+}
+
 static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
                       uint32_t els_n)
 {
@@ -6999,7 +7100,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     uint32_t tb = new_block(L, "tern.then");
     uint32_t eb = new_block(L, "tern.else");
     uint32_t jb = new_block(L, "tern.end");
-    uint32_t br, j, tv, ev, tp = 0, ep = 0, phi, rt;
+    uint32_t br, tj = 0, tv, ev, tp = 0, ep = 0, phi, rt, ct = 0;
     int tr = 0, er = 0;
 
     br = emit(L, BIR_BR_COND, vd, 4, 0);
@@ -7011,8 +7112,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     set_block(L, tb);
     tv = lower_expr(L, thn_n);
     if (!block_terminated(L)) {
-        j = emit(L, BIR_BR, vd, 1, 0);
-        set_op(L, j, 0, jb);
+        tj = brto(L, jb);
         tp = L->cur_block;
         tr = 1;
     }
@@ -7020,10 +7120,17 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     set_block(L, eb);
     ev = lower_expr(L, els_n);
     if (!block_terminated(L)) {
-        j = emit(L, BIR_BR, vd, 1, 0);
-        set_op(L, j, 0, jb);
+        if (tr && tv != BIR_VAL_NONE && ev != BIR_VAL_NONE) {
+            ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
+            ev = tarm(L, ev, ct, els_n);
+        }
+        brto(L, jb);
         ep = L->cur_block;
         er = 1;
+    }
+    if (ct && ref_type(L, tv) != ct) {
+        tv = tconv(L, tv, ct, thn_n, tj, jb);
+        tp = L->cur_block;
     }
 
     set_block(L, jb);
@@ -7397,19 +7504,18 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t rhs = lower_expr(L, rhs_n);
 
             if (ptr_t(L, et)) return pstep(L, node, base, ptr, et, old, rhs);
-            if (base != TOK_SHL && base != TOK_SHR)
-                rhs = stfit(L, rhs, et, rhs_n);
-            int fp   = is_float_type(L, et);
-            int opc  = bin_op_code(base, fp, node_is_unsigned(L, node));
 
-            uint32_t res = emit(L, (uint16_t)opc, et, 2, 0);
-            set_op(L, res, 0, BIR_MAKE_VAL(old));
-            set_op(L, res, 1, rhs);
+            /* a op= b is a = a op b. The operands convert as for any binary
+             * operator, and only the result is converted to the type of a. */
+            int uns = opuns(L, base, et, lhs_n, ref_type(L, rhs), rhs_n);
+            uint32_t res = bin_vu(L, node, base, uns, BIR_MAKE_VAL(old),
+                                  lhs_n, rhs, rhs_n);
+            res = stfit(L, res, et, lhs_n);
 
             uint32_t st = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
-            set_op(L, st, 0, BIR_MAKE_VAL(res));
+            set_op(L, st, 0, res);
             set_op(L, st, 1, ptr);
-            return BIR_MAKE_VAL(res);
+            return res;
         }
 
         /* Comparison */
@@ -7426,7 +7532,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
             fp = is_float_type(L, lt);
             uint32_t t1  = bir_type_int(L->M, 1);
-            int pred     = cmp_pred(op, fp, node_is_unsigned(L, lhs_n));
+            int uns      = icmet(L, &lhs, lhs_n, &rhs, rhs_n);
+            int pred     = cmp_pred(op, fp, uns);
             uint32_t inst = emit(L, fp ? BIR_FCMP : BIR_ICMP,
                                  t1, 2, (uint8_t)pred);
             set_op(L, inst, 0, lhs);
@@ -7554,8 +7661,13 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         int op = n->d.oper.op;
         uint32_t operand = n->first_child;
 
-        if (op == TOK_PLUS)
-            return lower_expr(L, operand);
+        if (op == TOK_PLUS) {
+            uint32_t val = lower_expr(L, operand);
+            uint32_t t   = ref_type(L, val);
+
+            iprom(L, &val, &t, operand);
+            return val;
+        }
 
         if (op == TOK_MINUS || op == TOK_BANG || op == TOK_TILDE) {
             uint32_t val = lower_expr(L, operand);
@@ -7564,6 +7676,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t z, inst;
 
             if (st) return aggun(L, node, op, val, st);
+            if (op != TOK_BANG) iprom(L, &val, &t, operand);
             if (op == TOK_MINUS) {
                 if (is_float_type(L, t)) {
                     z = BIR_MAKE_CONST(bir_const_float(L->M, t, 0.0));
@@ -7696,7 +7809,11 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         uint32_t cond = lower_expr(L, cond_n);
         uint32_t tv   = lower_expr(L, then_n);
         uint32_t ev   = lower_expr(L, else_n);
-        uint32_t rt   = ref_type(L, tv);
+        uint32_t rt   = tcom(L, ref_type(L, tv), ref_type(L, ev));
+
+        tv = tarm(L, tv, rt, then_n);
+        ev = tarm(L, ev, rt, else_n);
+        rt = ref_type(L, tv);
 
         uint32_t inst = emit(L, BIR_SELECT, rt, 3, 0);
         set_op(L, inst, 0, cond);
@@ -10435,6 +10552,16 @@ static void lower_asm(lower_t *L, uint32_t node)
     asmi(L, (uint8_t)ai, ops, ntot);
 }
 
+/* A case label folded to a constant of the selector's type. A switch takes
+ * constants as labels, and an unfolded `-1` is a negate instruction. */
+static uint32_t swlab(lower_t *L, uint32_t node, uint32_t t)
+{
+    int64_t v;
+
+    if (cival(L, node, &v)) return BIR_MAKE_CONST(bir_const_int(L->M, t, v));
+    return lower_expr(L, node);
+}
+
 static void lower_stmt(lower_t *L, uint32_t node)
 {
     if (!node) return;
@@ -10741,6 +10868,8 @@ static void lower_stmt(lower_t *L, uint32_t node)
         }
 
         uint32_t cond_v = lower_expr(L, cond_n);
+        uint32_t cond_t = ref_type(L, cond_v);
+        iprom(L, &cond_v, &cond_t, cond_n);
         uint32_t end_b  = new_block(L, "switch.end");
         uint32_t old_exit = L->switch_exit;
         L->switch_exit = end_b;
@@ -10792,7 +10921,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
                 char bname[32];
                 (void)snprintf(bname, sizeof(bname), "switch.case.%u", i);
                 ops[3 + 2 * i] = new_block(L, bname);
-                ops[2 + 2 * i] = lower_expr(L, ND(L, a)->first_child);
+                ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t);
                 i++;
             }
         }
@@ -11819,6 +11948,22 @@ static int scoll(lower_t *L, uint32_t root)
     return -1;
 }
 
+/* The explicit value of an enumerator. Earlier enumerators of the same
+ * scoped enum can be used unqualified. */
+static int64_t enval(lower_t *L, uint32_t node, const char *scope)
+{
+    int64_t v = 0;
+    int ok;
+
+    ncpy(L->ensc, sizeof(L->ensc), scope);
+    ok = cival(L, node, &v);
+    L->ensc[0] = 0;
+    if (!ok)
+        lower_error(L, node, BC_E030, "an enumerator whose value Booth "
+                    "cannot fold to a constant");
+    return v;
+}
+
 static void collect_enum(lower_t *L, uint32_t node)
 {
     uint32_t ts = ND(L, node)->first_child;
@@ -11863,12 +12008,8 @@ static void collect_enum(lower_t *L, uint32_t node)
                 return;
 
             /* Check for explicit value */
-            if (ND(L, c)->first_child) {
-                const ast_node_t *val_n = ND(L, ND(L, c)->first_child);
-                if (val_n->type == AST_INT_LIT)
-                    next_val = parse_int_text(L->src + val_n->d.text.offset,
-                                              (int)val_n->d.text.len);
-            }
+            if (ND(L, c)->first_child)
+                next_val = enval(L, ND(L, c)->first_child, scope);
 
             snprintf(L->enums[L->nenums].name,
                      sizeof(L->enums[0].name), "%s", name);
