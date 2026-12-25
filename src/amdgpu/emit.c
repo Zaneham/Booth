@@ -2569,6 +2569,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     uint32_t rodata_len = 0;
     static uint32_t rodata_kd_off[AMD_MAX_ELFK]; /* KD offset within .rodata */
     static uint32_t code_offsets[AMD_MAX_ELFK];  /* code offset within .text */
+    static uint32_t code_ends[AMD_MAX_ELFK];
     uint32_t num_kernels = 0;
 
     for (uint32_t fi = 0; fi < A->num_mfuncs; fi++) {
@@ -2653,9 +2654,9 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         for (uint32_t pad = 0; A->code_len % 256 != 0 && A->code_len < AMD_CODE_SIZE && pad < 256; pad++)
             A->code[A->code_len++] = 0;
         code_offsets[num_kernels] = A->code_len;
-        num_kernels++;
-
         encode_function(A, fi);
+        code_ends[num_kernels] = A->code_len;
+        num_kernels++;
     }
 
     /* Also encode device functions */
@@ -3084,13 +3085,13 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         dynsym[si].st_info = (STB_GLOBAL << 4) | STT_FUNC;
         dynsym[si].st_shndx = 6; /* .text */
         dynsym[si].st_value = fn_va;
-        dynsym[si].st_size = A->code_len - code_offsets[ki];
+        dynsym[si].st_size = code_ends[ki] - code_offsets[ki];
 
         symtab[si].st_name = sf_name[ki];
         symtab[si].st_info = (STB_GLOBAL << 4) | STT_FUNC;
         symtab[si].st_shndx = 6;
         symtab[si].st_value = fn_va;
-        symtab[si].st_size = A->code_len - code_offsets[ki];
+        symtab[si].st_size = code_ends[ki] - code_offsets[ki];
         si++;
         ki++;
     }
