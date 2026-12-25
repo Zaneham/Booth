@@ -20,15 +20,12 @@ grid_xb nvidia ptx on cpu does not finish
 grid_xb rdna ptx on cpu does not finish
 hcvt cdna gfx90a on cpu: W063 noslot    an operand resolved to nothing, sel, got 635 wanted 1159
 hcvt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-hdecl rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hfnb rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hfnc rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hfnd rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-hfun rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hmac cdna gfx90a on cpu disagrees with ptx
 hmac nvidia cubin on cpu disagrees with ptx
 hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-hmulti rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 htfn cdna gfx90a on cpu disagrees with ptx
 htfn nvidia cubin on cpu disagrees with ptx
 htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
@@ -39,7 +36,6 @@ iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
 iss252 cdna gfx90a on cpu: W065 badexec   an exec push and pop do not pair
 iss252 nvidia ptx on emu: the emulator: emulated, 1 problem
 iss252 rdna gfx1030 on cpu: W065 badexec   an exec push and pop do not pair
-lambda rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
 many_args rdna gfx1030 on cpu disagrees with ptx
@@ -79,7 +75,6 @@ stress cdna ptx on cpu does not finish
 stress nvidia ptx on cpu does not finish
 stress rdna ptx on cpu does not finish
 test_bitcount nvidia kath refuses cubin
-test_bitcount rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 test_cf nvidia ptx on emu: the emulator: emulated, 2 problems
 test_dce nvidia ptx on emu: the emulator: emulated, 1 problem
 test_diag cdna kath refuses ptx
@@ -89,7 +84,6 @@ test_errors cdna kath refuses ptx
 test_errors nvidia kath refuses ptx
 test_errors rdna kath refuses ptx
 test_guard rdna gfx1100 on cpu: W060 norule    no lowering rule matches, s_and_not1_b32
-test_launch_bounds rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 test_mfma cdna kath refuses ptx
 test_mfma nvidia kath refuses ptx
 test_mfma rdna kath refuses ptx
