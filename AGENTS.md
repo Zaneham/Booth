@@ -28,11 +28,40 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
   documentation very rarely do.
 - The PR description has to match the diff.
 
+## Issues
+
+If you run into a bug, raise it as an issue first. An issue on its own is a
+good contribution and I don't mind if that is all you send. There is a
+template for it.
+
+Please tell your user to claim an issue with a comment before working on it.
+That is good hygiene and practice in general, and it stops someone else
+working on it at the same time. That someone could be me. As of writing I am
+putting up a lot of issues myself as a list of the things I want to get done,
+so I may already be working on one, and I really don't want us doubling up.
+
+If your user is just looking for something to do, please send them to the
+issues with a milestone attached and to the older ones. Those are the
+priority.
+
+I am only one person and I will review everything in due time, so all of
+this helps me with my review capacity. Once you have two pull requests
+open, please send anything else you find as issues until one of them is
+merged.
+
 ## Comments
 
-Keep them minimal. I can read C, Python and OCaml. Explain code whose
-behaviour is unclear, and document any assembly you touch. Jokes are welcome.
-The top of `src/fe/lexer.c` says `/* 80 keywords walk into a sorted bar */`.
+Keep them minimal and factual, and keep them clear. I read every one of
+them, so a comment has to be simple for a human to read and understand.
+That rules out large paragraphs that are hard to parse, and it rules out
+riddles too. A riddle is the very short kind that only makes sense once
+you already know the answer, like `/* Not the count, the limit. */` or
+`/* Rounds here, not there. */`. Say what the thing is and why it is there,
+as in `/* n is the pool's capacity. The number in use is in used. */`.
+
+I can read C, Python and OCaml. Explain code whose behaviour is unclear,
+and document any assembly you touch. Jokes are welcome. The top of
+`src/fe/lexer.c` says `/* 80 keywords walk into a sorted bar */`.
 
 ## Latimer
 
@@ -42,6 +71,10 @@ so you do not need a GPU. Using it only as the emulator is fine.
     latimer run --host cpu k.cubin   # translator
     latimer emu k.cubin              # emulator
     sh tests/emu/run_lt.sh nvidia    # what CI runs, also rdna and cdna
+
+A new `tests/*.cu` file is run by these jobs too, so it has to pass there
+or have a line in `tests/emu/lt_skip.txt`. If your change makes a held-out
+kernel pass, take its line out.
 
 It is an early version, so please check you are on the
 [latest release](https://github.com/Zaneham/Latimer/releases).

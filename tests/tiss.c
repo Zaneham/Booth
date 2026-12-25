@@ -183,6 +183,35 @@ static void iss209(void)
 }
 TH_REG("iss", 209, "Triton ptr - n steps whole elements", iss209)
 
+/* A case label is a constant of the type the selector promotes to. */
+static void iss340(void)
+{
+    static const char *const cfg[] = { "-O0", "-O2" };
+    static char bout[1 << 15];
+    char cmd[128];
+    FILE *f = fopen("build/iss340.cu", "w");
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, unsigned char u, int x)\n"
+          "{ switch (u) { case 255: o[0] = 1; break; default: o[0] = 2; }\n"
+          "  switch (x) { case -7: o[1] = 5; break; default: o[1] = 6; } }\n",
+          f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        snprintf(cmd, sizeof cmd, "%s %s --amdgpu build/iss340.cu", BC_BIN,
+                 cfg[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        CHNE(strstr(bout, ", 0xff\n"), NULL);
+        CHNE(strstr(bout, ", -7\n"), NULL);
+        snprintf(cmd, sizeof cmd, "%s %s --nvidia-ptx build/iss340.cu "
+                 "-o build/iss340.ptx", BC_BIN, cfg[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+    }
+    PASS();
+}
+TH_REG("iss", 340, "case labels have the type of the selector", iss340)
+
 /* Everything else on a pointer used to run on the address as an int. */
 static void iss241(void)
 {
@@ -257,6 +286,17 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     return got == 8;
 }
 
+static void iss342(void)
+{
+    static const int32_t want[8] = { -50, -49, 17, 3, 97, 18, -29, -31 };
+    int32_t o[8];
+
+    CHECK(is_obj("tests/iss342.cu", "k", "", "", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], want[i]);
+    PASS();
+}
+TH_REG("iss", 342, "enumerator values are constant expressions", iss342)
+
 static void iss252(void)
 {
     char cmd[256];
@@ -300,6 +340,31 @@ static void iss216(void)
     PASS();
 }
 TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
+
+static void iss339(void)
+{
+    static const int32_t want[8] = { -201, -200, -60001, -60000, -1, -2, -100, 200 };
+    static const char *const opt[] = { "-O0", "-O2" };
+    FILE *f = fopen("build/iss339.cu", "w");
+    int32_t o[8];
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x) {\n"
+          "unsigned char c = x; unsigned short u = x * 300;\n"
+          "signed char s = x - 100;\n"
+          "if (threadIdx.x != 0) return;\n"
+          "o[0] = ~c; o[1] = -c; o[2] = ~u; o[3] = -u;\n"
+          "o[4] = -(x < 300); o[5] = ~(x < 300);\n"
+          "o[6] = -s; o[7] = +c; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("build/iss339.cu", "k", opt[i], "i32:200", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], want[j]);
+    }
+    PASS();
+}
+TH_REG("iss", 339, "unary +, - and ~ promote their operand", iss339)
 
 /* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
  * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
@@ -355,6 +420,22 @@ static void iss229(void)
 }
 TH_REG("iss", 229, "min, max and abs check their argument counts", iss229)
 
+static void iss324(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    static const uint32_t want[4] = {
+        0x16F88, 0xD7B149, 0x1744A, 0xD9B16B
+    };
+    int32_t o[8];
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("tests/iss324.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 4; j++) CHEQX((uint32_t)o[j], want[j]);
+    }
+    PASS();
+}
+TH_REG("iss", 324, "both arms of ?: meet in one type", iss324)
+
 /* A builtin with no intrinsic id names itself in the diagnostic. */
 static void iss230(void)
 {
@@ -367,6 +448,30 @@ static void iss230(void)
     PASS();
 }
 TH_REG("iss", 230, "a builtin with no id names itself", iss230)
+
+/* A switch has no continue of its own, the loop around it has. */
+static void iss321(void)
+{
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss321.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int n){ int r = 0;\n"
+          "for (int i = 0; i < n; i++) { switch (i) {\n"
+          "case 0: r += 1; break;\n"
+          "case 1: switch (r) { case 9: continue; default: break; } break;\n"
+          "case 2: continue; } r += 10; }\n"
+          "o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss321.cu", bout, (int)sizeof bout), 0);
+    CHEQ(strstr(bout, "br entry"), NULL);
+    const char *inc = strstr(bout, "\nfor.inc");
+    CHNE(inc, NULL);
+    /* Both continues and the end of the body carry r in. */
+    CHNE(strstr(inc, "[switch.case.2: %3], [switch.case.0: %3]"), NULL);
+    PASS();
+}
+TH_REG("iss", 321, "#321 continue inside a switch", iss321)
 
 /* #197: `while (a && b)` lowered to a phi of i1 that the branch tested
  * again, which PTX spelled selp into 0/1 and then setp.ne back into a
@@ -469,3 +574,18 @@ static void iss256(void)
     PASS();
 }
 TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
+
+/* Every compare in the kernel but the last is true, and each one goes wrong
+ * if a side is cut to 32 bits, or widened or compared under the wrong sign. */
+static void iss281(void)
+{
+    int32_t o[8];
+
+    CHECK(is_obj("tests/iss281.cu", "mixw", "", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 511);
+    CHECK(is_obj("tests/iss281.cu", "mixw", "-fwide", "i32:0", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 511);
+    CHEQ(th_run(BC_BIN " --amdgpu --gfx942 tests/iss281.cu -o build/iss.s", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 281, "ints of mixed width compare as C does", iss281)
