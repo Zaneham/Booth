@@ -286,6 +286,17 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     return got == 8;
 }
 
+static void iss342(void)
+{
+    static const int32_t want[8] = { -50, -49, 17, 3, 97, 18, -29, -31 };
+    int32_t o[8];
+
+    CHECK(is_obj("tests/iss342.cu", "k", "", "", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], want[i]);
+    PASS();
+}
+TH_REG("iss", 342, "enumerator values are constant expressions", iss342)
+
 static void iss252(void)
 {
     char cmd[256];
