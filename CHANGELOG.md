@@ -108,6 +108,11 @@ Booth — Changelog
   with E134
   (Dan, 2026-12-22)
 
+- #324: both arms of `?:` are converted to their common type. The result
+  used to take the type of the first arm and leave the other one as it was,
+  so `c ? 3 : f` gave the bits of the float read as an integer
+  (Raahil Russell, 2026-12-24)
+
 - #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
   and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
   convert an int operand first. Since `/` always gives a float now, using one

@@ -420,6 +420,22 @@ static void iss229(void)
 }
 TH_REG("iss", 229, "min, max and abs check their argument counts", iss229)
 
+static void iss324(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    static const uint32_t want[4] = {
+        0x16F88, 0xD7B149, 0x1744A, 0xD9B16B
+    };
+    int32_t o[8];
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("tests/iss324.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 4; j++) CHEQX((uint32_t)o[j], want[j]);
+    }
+    PASS();
+}
+TH_REG("iss", 324, "both arms of ?: meet in one type", iss324)
+
 /* A builtin with no intrinsic id names itself in the diagnostic. */
 static void iss230(void)
 {
