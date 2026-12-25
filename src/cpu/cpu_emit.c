@@ -537,6 +537,13 @@ static void bfix(cpu_mod_t *X,uint32_t blk){
     ei32(X,0);
 }
 
+/* Point the rel32 at off to here. */
+static void jhere(cpu_mod_t *X,uint32_t off){
+    uint32_t r=X->codelen-(off+4);
+    if(off+4>CPU_CODE_MAX) return;
+    for(int k=0;k<4;k++) X->code[off+(uint32_t)k]=(uint8_t)(r>>(8*k));
+}
+
 static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
     /* Where this function lands in .text. The frame pre-pass below emits no
      * code, so codelen here is already the address a caller will jump to. */
@@ -989,9 +996,26 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             eb(X,0x0F);eb(X,0x84); uint32_t jefix=X->codelen; ei32(X,0); /* je -> false_pad (patched below) */
             emit_phi_copies(X,I->operands[1],cur); /* true edge */
             eb(X,0xE9); bfix(X,I->operands[1]);
-            { int32_t r=(int32_t)X->codelen-(int32_t)(jefix+4); X->code[jefix]=(uint8_t)r;X->code[jefix+1]=(uint8_t)(r>>8);X->code[jefix+2]=(uint8_t)(r>>16);X->code[jefix+3]=(uint8_t)(r>>24); }
+            jhere(X,jefix);
             emit_phi_copies(X,I->operands[2],cur); /* false edge */
             eb(X,0xE9); bfix(X,I->operands[2]); break; }
+        /* ---- A compare per case. The phi copies may use rax, but they only
+         * run once a case has matched, so the next compare still finds the
+         * value there. ---- */
+        case BIR_SWITCH: { uint32_t cur=F->first_block+b, cv=bir_oper(X->M,I,0), dt=bir_oper(X->M,I,1);
+            uint32_t nops=(I->num_operands==BIR_OPERANDS_OVERFLOW)?I->operands[1]:I->num_operands;
+            int w64=(int_w(X,val_type(X,cv))==64);
+            load_val(X,X_RAX,cv);
+            for (uint32_t j=2;j+1<nops;j+=2){
+                uint32_t tg=bir_oper(X->M,I,j+1);
+                load_val(X,X_RCX,bir_oper(X->M,I,j));
+                if (w64) rexw(X,X_RCX,X_RAX);
+                eb(X,0x39);modrm(X,3,X_RCX,X_RAX);                            /* cmp rax,rcx */
+                eb(X,0x0F);eb(X,0x85); uint32_t nx=X->codelen; ei32(X,0);     /* jne -> next case */
+                emit_phi_copies(X,tg,cur); eb(X,0xE9); bfix(X,tg);
+                jhere(X,nx);
+            }
+            emit_phi_copies(X,dt,cur); eb(X,0xE9); bfix(X,dt); break; }
         case BIR_PHI: break; /* resolved by predecessor edge-copies */
         case BIR_RET:
             if (is_kernel){ /* return = this thread is done; jump to loop continue */

@@ -69,6 +69,7 @@ static void e_sb  (rv64_mod_t*V,int a,int s,int o){ ew(V,mk_S(0x23,0,a,s,o&0xFFF
 static void e_lui (rv64_mod_t*V,int d,int i){ ew(V,mk_U(0x37,d,i)); }
 static void e_jal (rv64_mod_t*V,int d,int i){ ew(V,mk_J(0x6F,d,i)); }
 static void e_jalr(rv64_mod_t*V,int d,int a,int i){ ew(V,mk_I(0x67,d,0,a,i&0xFFF)); }
+static void e_beq (rv64_mod_t*V,int a,int b,int o){ ew(V,mk_B(0x63,0,a,b,o)); }
 static void e_bne (rv64_mod_t*V,int a,int b,int o){ ew(V,mk_B(0x63,1,a,b,o)); }
 static void e_blt (rv64_mod_t*V,int a,int b,int o){ ew(V,mk_B(0x63,4,a,b,o)); }
 /* atomic memory op (A extension): rd = *rs1; *rs1 = rd OP rs2. funct7 is
@@ -159,6 +160,16 @@ static void e_li(rv64_mod_t*V,int d,int32_t v){
     if (lo) e_addi(V,d,d,lo);
 }
 
+/* The same for 64 bits: the top word, then the rest shifted in 11, 11 and 10
+ * bits at a time, which addi can't take for negative. */
+static void e_li64(rv64_mod_t*V,int d,int64_t v){
+    if (v==(int64_t)(int32_t)v){ e_li(V,d,(int32_t)v); return; }
+    e_li(V,d,(int32_t)(v>>32));
+    e_slli(V,d,d,11); e_addi(V,d,d,(int)((v>>21)&0x7FF));
+    e_slli(V,d,d,11); e_addi(V,d,d,(int)((v>>10)&0x7FF));
+    e_slli(V,d,d,10); e_addi(V,d,d,(int)(v&0x3FF));
+}
+
 static int32_t slot(rv64_mod_t*V,uint32_t i){ return V->slots[i]; }
 
 /* ---- Bit counting, with no Zbb to lean on ---- */
@@ -214,6 +225,8 @@ static void st_slot(rv64_mod_t*V,int r,int32_t o){
     else { e_li(V,V_T2,o); e_add(V,V_T2,V_S0,V_T2); e_sd(V,V_T2,r,0); }
 }
 
+static int int_w(const rv64_mod_t*V,uint32_t ty);
+
 /* a value into an integer reg: a constant becomes a literal, otherwise we
  * fetch its 64-bit slot. */
 static void load_val(rv64_mod_t*V,int r,uint32_t v){
@@ -224,7 +237,9 @@ static void load_val(rv64_mod_t*V,int r,uint32_t v){
             uint32_t bits=0; float fv=(float)V->M->consts[c].d.fval; memcpy(&bits,&fv,4);
             e_li(V,r,(int32_t)bits);
         } else {
-            e_li(V,r,(int32_t)(c<V->M->num_consts?V->M->consts[c].d.ival:0));
+            int64_t cv=c<V->M->num_consts?V->M->consts[c].d.ival:0;
+            if (c<V->M->num_consts && int_w(V,V->M->consts[c].type)==32) cv=(int64_t)(int32_t)cv;
+            e_li64(V,r,cv);
         }
     }
     else ld_slot(V,r,slot(V,BIR_VAL_INDEX(v)));
@@ -732,6 +747,20 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
             emit_phi_copies(V,I->operands[1],cur); jal_block(V,I->operands[1]);
             pjal(V,fj,V_ZERO,(int32_t)V->codelen-(int32_t)fj,"a conditional branch");
             emit_phi_copies(V,I->operands[2],cur); jal_block(V,I->operands[2]); break; }
+        /* ---- A compare per case. T0 keeps the value until a case matches. ---- */
+        case BIR_SWITCH: { uint32_t cur=F->first_block+b, cv=bir_oper(V->M,I,0), dt=bir_oper(V->M,I,1);
+            uint32_t nops=(I->num_operands==BIR_OPERANDS_OVERFLOW)?I->operands[1]:I->num_operands;
+            int w=int_w(V,val_type(V,cv));
+            load_val(V,V_T0,cv); rv_sext_to(V,V_T0,w);
+            for (uint32_t j=2;j+1<nops;j+=2){
+                uint32_t tg=bir_oper(V->M,I,j+1);
+                load_val(V,V_T1,bir_oper(V->M,I,j)); rv_sext_to(V,V_T1,w);
+                e_beq(V,V_T0,V_T1,8);                               /* a match steps past the jal */
+                uint32_t nx=V->codelen; e_jal(V,V_ZERO,0);          /* -> next case (patched) */
+                emit_phi_copies(V,tg,cur); jal_block(V,tg);
+                pjal(V,nx,V_ZERO,(int32_t)V->codelen-(int32_t)nx,"a switch case");
+            }
+            emit_phi_copies(V,dt,cur); jal_block(V,dt); break; }
         case BIR_PHI: break; /* the work happens on the edges, not here */
         case BIR_RET:
             if (is_kernel){ if(n_ret<RV_RET_MAX) retfix[n_ret++]=V->codelen;
@@ -798,7 +827,7 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
             (void)be_fail(BC_E541,"cpu-rv64",
                           "inline asm, which Booth binds for PTX only");
             V->n_errs++; break;
-        case BIR_TRAP: ew(V,0xC0001073u); break;
+        case BIR_TRAP: case BIR_UNREACHABLE: ew(V,0xC0001073u); break;
         case BIR_FNREF:
             (void)be_fail(BC_E541,"cpu-rv64",
                           "taking the address of a device function");

@@ -10733,6 +10733,8 @@ static void lower_stmt(lower_t *L, uint32_t node)
         }
 
         uint32_t cond_v = lower_expr(L, cond_n);
+        uint32_t cond_t = ref_type(L, cond_v);
+        iprom(L, &cond_v, &cond_t, cond_n);
         uint32_t end_b  = new_block(L, "switch.end");
         uint32_t old_exit = L->switch_exit;
         L->switch_exit = end_b;
@@ -10784,7 +10786,8 @@ static void lower_stmt(lower_t *L, uint32_t node)
                 char bname[32];
                 (void)snprintf(bname, sizeof(bname), "switch.case.%u", i);
                 ops[3 + 2 * i] = new_block(L, bname);
-                ops[2 + 2 * i] = lower_expr(L, ND(L, a)->first_child);
+                uint32_t cn = ND(L, a)->first_child;
+                ops[2 + 2 * i] = stfit(L, lower_expr(L, cn), cond_t, cn);
                 i++;
             }
         }
@@ -10799,7 +10802,12 @@ static void lower_stmt(lower_t *L, uint32_t node)
         for (uint32_t a = c; a && g--; a = ND(L, a)->next_sibling) {
             uint32_t at = ND(L, a)->type;
             if (at == AST_CASE || at == AST_DEFAULT) {
-                set_block(L, at == AST_DEFAULT ? ops[1] : ops[3 + 2 * i++]);
+                uint32_t lb = at == AST_DEFAULT ? ops[1] : ops[3 + 2 * i++];
+                if (!block_terminated(L)) {     /* fall through */
+                    uint32_t br = emit(L, BIR_BR, bir_type_void(L->M), 1, 0);
+                    set_op(L, br, 0, lb);
+                }
+                set_block(L, lb);
                 in_case = 1;
             } else if (in_case) {
                 lower_stmt(L, a);
