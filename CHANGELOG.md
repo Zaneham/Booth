@@ -132,6 +132,11 @@ Booth — Changelog
   Runtime scalars and tile elements still truncate
   (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
 
+- #342: an enumerator can be given a constant expression. Anything but a
+  plain literal, `-5` included, was ignored and the enumerator got the next
+  value in line. One Booth cannot fold is now an error
+  (Raahil Russell, 2026-12-24)
+
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
   (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are
