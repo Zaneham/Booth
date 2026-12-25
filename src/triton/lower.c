@@ -10,6 +10,8 @@
  *   - Statements: Assign, ExprStmt, Return, AugAssign, and
  *     `for k in range(...)`, `tl.range(...)` or `tl.static_range(...)`
  *     as a counted loop.
+ *   - if/elif/else on a scalar test, with a phi for each name the arms
+ *     leave different values in. A test known here picks its arm at once.
  *   - Scalar expressions: int/float literals, params and locals, BinOp
  *     arithmetic, unary negation, comparisons, and the scalar
  *     intrinsics (program_id, num_programs, arange, cdiv).
@@ -18,7 +20,7 @@
  *     materialises and unrolls them; a K-loop sweeps the contraction.
  *
  * Not yet: multi-block grids (one block per call), masks on 2-D tiles, while
- * loops, if/else, rank-2 reductions.
+ * loops, break and continue, rank-2 reductions.
  *
  * Type policy is crude: a param whose name ends in _ptr is f32*, a
  * tl.constexpr param is i32, everything else is i32, float literals are
@@ -314,26 +316,59 @@ static uint32_t l_lit(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
+/* The value of parameter p. A constexpr param with a default was folded in
+ * the function header and has no BIR_PARAM, so its constant comes back. */
+static uint32_t l_param(tn_lower_t *L, uint32_t p, uint8_t *pyint)
+{
+    *pyint = 0;
+    if (p < 32 && L->param_remap[p] == 0xFF) {
+        *pyint = 1;
+        return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32,
+                                            L->param_const[p]));
+    }
+    uint32_t bir_idx = (p < 32) ? L->param_remap[p] : (uint8_t)p;
+    return BIR_MAKE_VAL(L->cur_param_base + bir_idx);
+}
+
+static const tn_tok_t *l_ident(const tn_lower_t *L, uint32_t node)
+{
+    const tn_lex_t *X = L->parser->lex;
+    uint32_t t = L->parser->nodes[node].tok_off;
+    while (t < X->num_tokens && X->tokens[t].kind != TN_TOK_IDENT) t++;
+    return t < X->num_tokens ? &X->tokens[t] : NULL;
+}
+
+/* `n = 4` on a parameter n makes a local of the same name. Until that
+ * assignment has run, n is still the parameter, so hand that back. */
+static uint32_t l_shadow(tn_lower_t *L, uint32_t decl, uint8_t *pyint)
+{
+    const tn_node_t *d = &L->parser->nodes[decl];
+    *pyint = 0;
+    if (d->kind != TN_NK_ASSIGN && d->kind != TN_NK_AUG_ASSIGN)
+        return BIR_VAL_NONE;
+    uint32_t tgt = l_kid(L, decl, 0);
+    if (L->parser->nodes[tgt].kind != TN_NK_NAME) return BIR_VAL_NONE;
+    const tn_tok_t *t = l_ident(L, tgt);
+    uint32_t nk = l_nkids(&L->parser->nodes[L->cur_def]);
+    const char *s = L->parser->lex->src;
+    for (uint32_t i = 0; t && i < nk && i < 32; i++) {
+        uint32_t kid = l_kid(L, L->cur_def, i);
+        if (L->parser->nodes[kid].kind != TN_NK_PARAM) continue;
+        const tn_tok_t *p = l_ident(L, kid);
+        if (p && p->len == t->len && memcmp(s + p->off, s + t->off, t->len) == 0)
+            return l_param(L, i, pyint);
+    }
+    return BIR_VAL_NONE;
+}
+
 static uint32_t l_name(tn_lower_t *L, uint32_t node_idx)
 {
     int kind = L->sema->node_sym_kind[node_idx];
     uint32_t aux = L->sema->node_sym_aux[node_idx];
 
     switch (kind) {
-    case TN_SYM_PARAM: {
-        /* The parameter's BIR value was emitted when the function
-         * header was lowered. Look it up by its position relative to
-         * cur_param_base. Constexpr params with a default folded into a
-         * literal during the header (no BIR_PARAM emitted), so the
-         * constant is handed back directly. */
-        if (aux < 32 && L->param_remap[aux] == 0xFF) {
-            L->pyint[node_idx] = 1;
-            return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32,
-                                                L->param_const[aux]));
-        }
-        uint32_t bir_idx = (aux < 32) ? L->param_remap[aux] : (uint8_t)aux;
-        return BIR_MAKE_VAL(L->cur_param_base + bir_idx);
-    }
+    case TN_SYM_PARAM:
+        return l_param(L, aux, &L->pyint[node_idx]);
     case TN_SYM_LOCAL:
     case TN_SYM_LOOPVAR: {
         /* aux holds the declaring node (Assign or For). The value
@@ -342,6 +377,8 @@ static uint32_t l_name(tn_lower_t *L, uint32_t node_idx)
         if (aux < TN_MAX_NODES) {
             uint32_t v = L->node_val[aux];
             L->pyint[node_idx] = L->pyint[aux];
+            if (v == BIR_VAL_NONE && L->node_tile[aux] < 0)
+                v = l_shadow(L, aux, &L->pyint[node_idx]);
             if (v != BIR_VAL_NONE) return v;
         }
         l_err(L, 130, l_tok(L, node_idx),
@@ -1653,17 +1690,41 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx);
 /* Would rebinding decl here have to carry a value round the loop? */
 static int l_carry(tn_lower_t *L, uint32_t tgt, uint32_t decl)
 {
-    if (L->node_val[decl] == BIR_VAL_NONE && L->node_tile[decl] < 0) return 0;
-    if (L->vald[decl] >= L->loopd) return 0;
+    if (L->node_val[decl] == BIR_VAL_NONE && L->node_tile[decl] < 0) {
+        uint8_t pyint;      /* a parameter is live before the loop */
+        if (L->loopd == 0 || l_shadow(L, decl, &pyint) == BIR_VAL_NONE)
+            return 0;
+    } else if (L->vald[decl] >= L->loopd) {
+        return 0;
+    }
     l_err(L, 141, l_tok(L, tgt),
           "loop-carried reassignment not yet lowered");
     return 1;
+}
+
+/* Inside an if, keep what decl holds before it changes. */
+static void l_note(tn_lower_t *L, uint32_t decl)
+{
+    if (L->ifd == 0 || decl >= TN_MAX_NODES) return;
+    for (uint32_t i = L->bind_lo; i < L->n_binds; i++)
+        if (L->binds[i].decl == decl) return;
+    if (L->n_binds >= TN_MAX_BINDS) {
+        l_err(L, 138, l_tok(L, decl), "too many names set inside an if");
+        return;
+    }
+    tn_bind_t *b = &L->binds[L->n_binds++];
+    b->decl  = decl;
+    b->val   = L->node_val[decl];
+    b->tile  = L->node_tile[decl];
+    b->pyint = L->pyint[decl];
+    b->vald  = L->vald[decl];
 }
 
 static void l_rebnd(tn_lower_t *L, uint32_t tgt, uint32_t decl,
                     uint32_t v, uint8_t pyint)
 {
     if (decl >= TN_MAX_NODES || l_carry(L, tgt, decl)) return;
+    l_note(L, decl);
     L->node_val[decl] = v;
     L->pyint[decl] = pyint;
     L->node_tile[decl] = -1;
@@ -1732,6 +1793,7 @@ static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
     }
     if (l_carry(L, tgt, decl)) return;
     if (l_is_fill(L, l_kid(L, node_idx, 1))) l_tile_back(L, t);
+    l_note(L, decl);
     L->node_val[decl] = BIR_VAL_NONE;
     L->node_tile[decl] = ti;
     L->vald[decl] = (uint8_t)L->loopd;
@@ -1743,6 +1805,7 @@ static void l_tile_exit(tn_lower_t *L)
 {
     for (uint32_t i = 0; i < L->parser->num_nodes && i < TN_MAX_NODES; i++) {
         if (L->node_tile[i] < 0 || L->vald[i] <= L->loopd) continue;
+        l_note(L, i);
         L->node_tile[i] = l_tile_load(L, L->node_tile[i]);
         L->vald[i] = (uint8_t)L->loopd;
     }
@@ -1772,12 +1835,17 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
             return;
         }
     }
+    l_note(L, node_idx);
     L->node_val[node_idx] = v;
     L->pyint[node_idx] = L->pyint[value_node];
 }
 
 static void l_return(tn_lower_t *L, uint32_t node_idx)
 {
+    if (L->loopd > 0) {
+        l_err(L, 138, l_tok(L, node_idx), "return inside a loop not yet lowered");
+        return;
+    }
     uint32_t inst = l_emit(L, BIR_RET, L->t_void, 0);
     uint32_t nk = l_nkids(&L->parser->nodes[node_idx]);
     if (nk > 0) {
@@ -1786,10 +1854,18 @@ static void l_return(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
+static int l_ended(const tn_lower_t *L)
+{
+    const bir_block_t *B = &L->bir->blocks[L->cur_block];
+    return B->num_insts > 0 &&
+           L->bir->insts[B->first_inst + B->num_insts - 1].op == BIR_RET;
+}
+
+/* Nothing after a return in the same block can run. */
 static void l_block(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[node_idx]);
-    for (uint32_t i = 0; i < nk; i++) {
+    for (uint32_t i = 0; i < nk && !l_ended(L); i++) {
         l_stmt(L, l_kid(L, node_idx, i));
     }
 }
@@ -1894,6 +1970,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
 
     uint32_t bodyb = l_new_block(L, "for.body"); l_op(L, brc, bodyb);                   /* [1]=true */
     L->cur_block = bodyb;
+    l_note(L, node_idx);
     L->node_val[node_idx] = kphi;          /* bind the loop variable k */
     L->vald[node_idx] = (uint8_t)(L->loopd + 1);
     L->loopd++;
@@ -1907,6 +1984,247 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     uint32_t exitb = l_new_block(L, "for.exit"); l_op(L, brc, exitb);                   /* [2]=false */
     l_op(L, brc, exitb);
     L->cur_block = exitb;
+}
+
+/* ---- if/elif/else ----
+ * Each arm is lowered from the names as they stood before the if. l_note
+ * keeps the old value of what an arm changes, so swapping puts the names back
+ * and leaves the arm's own values in binds[] for the join. */
+
+static void l_bswap(tn_lower_t *L, uint32_t lo, uint32_t hi)
+{
+    for (uint32_t i = lo; i < hi; i++) {
+        tn_bind_t *b = &L->binds[i], was = *b;
+        b->val   = L->node_val[b->decl];
+        b->tile  = L->node_tile[b->decl];
+        b->pyint = L->pyint[b->decl];
+        b->vald  = L->vald[b->decl];
+        L->node_val[b->decl]  = was.val;
+        L->node_tile[b->decl] = was.tile;
+        L->pyint[b->decl]     = was.pyint;
+        L->vald[b->decl]      = was.vald;
+    }
+}
+
+/* What decl holds at the end of the arm noted in binds[lo, hi). An arm that
+ * never set it leaves the old value. */
+static tn_bind_t l_bget(tn_lower_t *L, uint32_t decl, uint32_t lo, uint32_t hi)
+{
+    tn_bind_t b;
+    for (uint32_t i = lo; i < hi; i++)
+        if (L->binds[i].decl == decl) return L->binds[i];
+    b.decl  = decl;
+    b.val   = L->node_val[decl];
+    b.tile  = L->node_tile[decl];
+    b.pyint = L->pyint[decl];
+    b.vald  = L->vald[decl];
+    if (b.val == BIR_VAL_NONE && b.tile < 0)
+        b.val = l_shadow(L, decl, &b.pyint);
+    return b;
+}
+
+static uint32_t l_phi2(tn_lower_t *L, uint32_t ba, uint32_t a,
+                       uint32_t bb, uint32_t b)
+{
+    if (a == b) return a;
+    uint32_t phi = l_emit(L, BIR_PHI, l_val_type(L, a), 0);
+    l_op(L, phi, ba); l_op(L, phi, a);
+    l_op(L, phi, bb); l_op(L, phi, b);
+    return phi;
+}
+
+/* Give decl one value where the arms ending in blocks ba and bb meet. A name
+ * that only one of them set stays unset, and using it later is an error. */
+static void l_join(tn_lower_t *L, uint32_t ba, tn_bind_t a,
+                   uint32_t bb, tn_bind_t b)
+{
+    int same = 1, ne = 0, ti = -1;
+    if ((a.val == BIR_VAL_NONE && a.tile < 0) ||
+        (b.val == BIR_VAL_NONE && b.tile < 0))
+        return;
+    if (a.tile >= 0 && b.tile >= 0) {
+        const tn_tile_t *A = &L->tile_pool[a.tile], *B = &L->tile_pool[b.tile];
+        same = A->rank == B->rank && A->d0 == B->d0 && A->d1 == B->d1 &&
+               A->mem == B->mem;
+        ne = same ? l_tile_elems(A) : 0;
+        for (int i = 0; i < ne && same; i++)
+            same = l_val_type(L, A->elem[i]) == l_val_type(L, B->elem[i]);
+    } else {
+        same = a.tile < 0 && b.tile < 0 &&
+               l_val_type(L, a.val) == l_val_type(L, b.val);
+    }
+    if (!same) {
+        l_err(L, 138, l_tok(L, a.decl),
+              "the arms of an if leave this name with different types or shapes");
+        return;
+    }
+    if (ne > 0) {
+        ti = l_tile_alloc(L);
+        if (ti < 0) return;
+        tn_tile_t *T = &L->tile_pool[ti];
+        const tn_tile_t *A = &L->tile_pool[a.tile], *B = &L->tile_pool[b.tile];
+        T->rank = A->rank; T->d0 = A->d0; T->d1 = A->d1; T->mem = A->mem;
+        for (int i = 0; i < ne; i++)
+            T->elem[i] = l_phi2(L, ba, A->elem[i], bb, B->elem[i]);
+    } else {
+        a.val = l_phi2(L, ba, a.val, bb, b.val);
+    }
+    l_note(L, a.decl);
+    L->node_val[a.decl]  = a.val;
+    L->node_tile[a.decl] = ti;
+    L->pyint[a.decl]     = (uint8_t)(a.pyint && b.pyint);
+    L->vald[a.decl]      = (uint8_t)L->loopd;
+}
+
+/* The int v works out to, if that is known here. Nothing has been folded
+ * yet, so `BLOCK_SIZE * 2 > 4` is still three instructions. */
+static int l_known(const tn_lower_t *L, uint32_t v, int depth, int64_t *out)
+{
+    const bir_module_t *M = L->bir;
+    int64_t a, b;
+    if (BIR_VAL_IS_CONST(v)) {
+        const bir_const_t *C = &M->consts[BIR_VAL_INDEX(v)];
+        *out = C->d.ival;
+        return C->kind == BIR_CONST_INT;
+    }
+    const bir_inst_t *I = &M->insts[BIR_VAL_INDEX(v)];
+    if (depth == 0 || I->num_operands != 2 ||
+        (I->op != BIR_ICMP && I->op != BIR_ADD && I->op != BIR_SUB &&
+         I->op != BIR_MUL) ||
+        !l_known(L, I->operands[0], depth - 1, &a) ||
+        !l_known(L, I->operands[1], depth - 1, &b))
+        return 0;
+    if (I->op == BIR_ADD) { *out = (int32_t)(uint32_t)(a + b); return 1; }
+    if (I->op == BIR_SUB) { *out = (int32_t)(uint32_t)(a - b); return 1; }
+    if (I->op == BIR_MUL) { *out = (int32_t)(uint32_t)(a * b); return 1; }
+    switch (I->subop) {
+    case BIR_ICMP_SLT: *out = a <  b; return 1;
+    case BIR_ICMP_SLE: *out = a <= b; return 1;
+    case BIR_ICMP_SGT: *out = a >  b; return 1;
+    case BIR_ICMP_SGE: *out = a >= b; return 1;
+    case BIR_ICMP_EQ:  *out = a == b; return 1;
+    case BIR_ICMP_NE:  *out = a != b; return 1;
+    default:           return 0;
+    }
+}
+
+/* The test of an if as a compare. *arm is 1 or 0 when the answer is known
+ * here, and -1 when it takes a branch. */
+static uint32_t l_test(tn_lower_t *L, uint32_t node, int *arm)
+{
+    int64_t k;
+    *arm = -1;
+    if (L->sema->node_shape[node].rank > 0) {
+        l_err(L, 134, l_tok(L, node), "an if needs a scalar, not a tile");
+        return BIR_VAL_NONE;
+    }
+    uint32_t v = l_expr(L, node);
+    if (v == BIR_VAL_NONE) return v;
+    if (l_known(L, v, 8, &k)) { *arm = (k != 0); return v; }
+    int kind = l_type_kind(L, l_val_type(L, v));
+    if (kind != BIR_TYPE_INT && kind != BIR_TYPE_FLOAT) {
+        l_err(L, 134, l_tok(L, node), "an if needs a number or a bool");
+        return BIR_VAL_NONE;
+    }
+    if (kind == BIR_TYPE_INT) return l_mcond(L, node, v);
+    uint32_t c = l_emit(L, BIR_FCMP, L->t_i32, BIR_FCMP_UNE);
+    l_op(L, c, v);
+    l_op(L, c, l_zero(L, l_val_type(L, v)));
+    return c;
+}
+
+/* End an arm. A tile set up in scratch here is loaded, since the other arm
+ * has scratch of its own. Returns the branch to the join, or BIR_VAL_NONE
+ * after a return. */
+static uint32_t l_armend(tn_lower_t *L, uint32_t lo)
+{
+    if (l_ended(L)) return BIR_VAL_NONE;
+    for (uint32_t i = lo; i < L->n_binds; i++) {
+        uint32_t d = L->binds[i].decl;
+        if (L->node_tile[d] >= 0 && L->node_tile[d] != L->binds[i].tile)
+            L->node_tile[d] = l_tile_load(L, L->node_tile[d]);
+    }
+    return l_emit(L, BIR_BR, L->t_void, 0);
+}
+
+/* Join every name that binds[lo, mid), the arm ending in ba, or
+ * binds[mid, hi), the one ending in bb, has set. An arm that returned does
+ * not reach the join, so the other one decides alone. */
+static void l_joins(tn_lower_t *L, uint32_t lo, uint32_t mid, uint32_t hi,
+                    uint32_t ba, int reta, uint32_t bb, int retb)
+{
+    static tn_bind_t js[TN_MAX_BINDS][2];
+    uint32_t nj = 0;
+    for (uint32_t k = lo; k < hi; k++) {
+        uint32_t d = L->binds[k].decl;
+        int seen = 0;
+        for (uint32_t m = lo; m < k && !seen; m++) seen = L->binds[m].decl == d;
+        if (seen) continue;
+        js[nj][0] = reta ? l_bget(L, d, mid, hi) : l_bget(L, d, lo, mid);
+        js[nj][1] = retb ? js[nj][0] : l_bget(L, d, mid, hi);
+        nj++;
+    }
+    /* binds[] is read by now. A join sets the name again, which an if
+     * around this one has to note in its place. */
+    L->n_binds = lo;
+    for (uint32_t k = 0; k < nj; k++) l_join(L, ba, js[k][0], bb, js[k][1]);
+}
+
+/* Lower the if from kid i on. The kids are test, suite, test, suite, ...
+ * and a lone suite at the end for else, so an elif is an if in the else. */
+static void l_if(tn_lower_t *L, uint32_t node_idx, uint32_t i)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[node_idx]);
+    if (i >= nk) return;
+    if (i + 1 == nk) { l_block(L, l_kid(L, node_idx, i)); return; }
+
+    int arm;
+    uint32_t cond = l_test(L, l_kid(L, node_idx, i), &arm);
+    uint32_t suite = l_kid(L, node_idx, i + 1);
+    if (cond == BIR_VAL_NONE) return;
+    if (arm == 1) { l_block(L, suite); return; }
+    if (arm == 0) { l_if(L, node_idx, i + 2); return; }
+
+    uint32_t outer = L->bind_lo, lo = L->n_binds;
+    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0); l_op(L, brc, cond);
+    uint32_t bb = L->cur_block, bre = BIR_VAL_NONE;     /* no else: straight on */
+    int has_else = i + 2 < nk;
+
+    uint32_t thenb = l_new_block(L, "if.then"); l_op(L, brc, thenb);
+    L->cur_block = thenb;
+    L->ifd++;
+    L->bind_lo = lo;
+    l_block(L, suite);
+    uint32_t brt = l_armend(L, lo), ba = L->cur_block;
+    uint32_t mid = L->n_binds;
+    l_bswap(L, lo, mid);
+
+    if (has_else) {
+        uint32_t elseb = l_new_block(L, "if.else"); l_op(L, brc, elseb);
+        L->cur_block = elseb;
+        L->bind_lo = mid;
+        l_if(L, node_idx, i + 2);
+        bre = l_armend(L, mid); bb = L->cur_block;
+    }
+    uint32_t hi = L->n_binds;
+    l_bswap(L, mid, hi);
+
+    uint32_t endb = l_new_block(L, "if.end");
+    if (!has_else) l_op(L, brc, endb);
+    l_op(L, brc, endb);
+    l_op(L, brt, endb);
+    l_op(L, bre, endb);
+    L->cur_block = endb;
+    L->ifd--;
+    L->bind_lo = outer;
+
+    int reta = brt == BIR_VAL_NONE, retb = has_else && bre == BIR_VAL_NONE;
+    if (reta && retb) {                     /* nothing gets here */
+        (void)l_emit(L, BIR_RET, L->t_void, 0);
+        L->n_binds = lo;
+        return;
+    }
+    l_joins(L, lo, mid, hi, ba, reta, bb, retb);
 }
 
 static void l_stmt(tn_lower_t *L, uint32_t node_idx)
@@ -2026,8 +2344,7 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
         l_for(L, node_idx);
         break;
     case TN_NK_IF:
-        l_err(L, 138, l_tok(L, node_idx),
-              "if/else not yet lowered");
+        l_if(L, node_idx, 0);
         break;
     case TN_NK_WHILE:
         l_err(L, 138, l_tok(L, node_idx),
@@ -2138,6 +2455,7 @@ static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
     F->cuda_flags = is_kernel ? CUDA_GLOBAL : CUDA_DEVICE;
 
     L->cur_func = fi;
+    L->cur_def = node_idx;
     L->cur_block = l_new_block(L, "entry");
     L->cur_param_base = M->num_insts;
 
