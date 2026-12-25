@@ -7559,6 +7559,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t z, inst;
 
             if (st) return aggun(L, node, op, val, st);
+            if (op != TOK_BANG) iprom(L, &val, &t, operand);
             if (op == TOK_MINUS) {
                 if (is_float_type(L, t)) {
                     z = BIR_MAKE_CONST(bir_const_float(L->M, t, 0.0));

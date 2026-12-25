@@ -301,6 +301,31 @@ static void iss216(void)
 }
 TH_REG("iss", 216, "tl.range and tl.static_range lower as loops", iss216)
 
+static void iss339(void)
+{
+    static const int32_t want[8] = { -201, -200, -60001, -60000, -1, -2, -100, 99 };
+    static const char *const opt[] = { "-O0", "-O2" };
+    FILE *f = fopen("build/iss339.cu", "w");
+    int32_t o[8];
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x) {\n"
+          "unsigned char c = x; unsigned short u = x * 300;\n"
+          "signed char s = x - 100;\n"
+          "if (threadIdx.x != 0) return;\n"
+          "o[0] = ~c; o[1] = -c; o[2] = ~u; o[3] = -u;\n"
+          "o[4] = -(x < 300); o[5] = ~(x < 300);\n"
+          "o[6] = -s; o[7] = -(~s) - 2; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("build/iss339.cu", "k", opt[i], "i32:200", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], want[j]);
+    }
+    PASS();
+}
+TH_REG("iss", 339, "unary - and ~ promote their operand", iss339)
+
 /* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
  * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
  * if they drift, so this compiles it and expects success. */
