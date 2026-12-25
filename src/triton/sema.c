@@ -623,12 +623,18 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
             if (tn->kind == TN_NK_NAME) {
                 const tn_tok_t *tk = s_name_tok(S, target);
                 if (tk) {
-                    if (!s_lookup(S, P->lex->src, tk->off,
-                                  (uint16_t)tk->len)) {
+                    /* A name that is already bound keeps its first decl, as
+                     * in an assignment, since that is what reads look up. */
+                    const tn_sym_t *prev = s_lookup(S, P->lex->src, tk->off,
+                                                    (uint16_t)tk->len);
+                    uint32_t decl = node_idx;
+                    if (prev && (prev->kind == TN_SYM_LOCAL ||
+                                 prev->kind == TN_SYM_LOOPVAR))
+                        decl = prev->aux;
+                    else
                         s_bind(S, tk->off, (uint16_t)tk->len,
                                TN_SYM_LOOPVAR, node_idx, node_idx);
-                    }
-                    s_annotate(S, target, TN_SYM_LOOPVAR, node_idx);
+                    s_annotate(S, target, TN_SYM_LOOPVAR, decl);
                 }
             } else if (tn->kind == TN_NK_TUPLE) {
                 uint32_t tk = s_nkids(tn);

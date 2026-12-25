@@ -464,6 +464,9 @@ int         tn_shape_format(tn_shape_t sh, char *buf, int bufsize);
 #define TN_TILE_MAX  1024
 #define TN_TILE_POOL 128
 
+/* vald of a name that went away with its loop. */
+#define TN_VALD_GONE 0xFF
+
 typedef struct {
     int      rank;
     int      d0, d1;
@@ -498,7 +501,7 @@ typedef struct {
     uint8_t         pyint[TN_MAX_NODES];    /* built solely from Python ints */
 
     int             loopd;
-    uint8_t         vald[TN_MAX_NODES];
+    uint8_t         vald[TN_MAX_NODES];     /* loop depth it was set at */
 
     /* Rank-2 (and rank-1) tiles in a kernel that uses tl.dot are
      * materialised and fully unrolled: each tile is an array of
