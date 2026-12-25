@@ -183,6 +183,35 @@ static void iss209(void)
 }
 TH_REG("iss", 209, "Triton ptr - n steps whole elements", iss209)
 
+/* A case label is a constant of the type the selector promotes to. */
+static void iss340(void)
+{
+    static const char *const cfg[] = { "-O0", "-O2" };
+    static char bout[1 << 15];
+    char cmd[128];
+    FILE *f = fopen("build/iss340.cu", "w");
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, unsigned char u, int x)\n"
+          "{ switch (u) { case 255: o[0] = 1; break; default: o[0] = 2; }\n"
+          "  switch (x) { case -7: o[1] = 5; break; default: o[1] = 6; } }\n",
+          f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        snprintf(cmd, sizeof cmd, "%s %s --amdgpu build/iss340.cu", BC_BIN,
+                 cfg[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        CHNE(strstr(bout, ", 0xff\n"), NULL);
+        CHNE(strstr(bout, ", -7\n"), NULL);
+        snprintf(cmd, sizeof cmd, "%s %s --nvidia-ptx build/iss340.cu "
+                 "-o build/iss340.ptx", BC_BIN, cfg[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+    }
+    PASS();
+}
+TH_REG("iss", 340, "case labels have the type of the selector", iss340)
+
 /* Everything else on a pointer used to run on the address as an int. */
 static void iss241(void)
 {
