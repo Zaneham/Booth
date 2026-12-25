@@ -10427,8 +10427,8 @@ static void lower_asm(lower_t *L, uint32_t node)
     asmi(L, (uint8_t)ai, ops, ntot);
 }
 
-/* A case label as a constant of the switch's type. The backends compare
- * with it directly, so `-1` cannot stay an instruction. */
+/* A case label folded to a constant of the selector's type. A switch takes
+ * constants as labels, and an unfolded `-1` is a negate instruction. */
 static uint32_t swlab(lower_t *L, uint32_t node, uint32_t t)
 {
     int64_t v;
