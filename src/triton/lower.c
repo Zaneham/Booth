@@ -345,7 +345,9 @@ static uint32_t l_name(tn_lower_t *L, uint32_t node_idx)
             if (v != BIR_VAL_NONE) return v;
         }
         l_err(L, 130, l_tok(L, node_idx),
-              "local referenced before it produced a BIR value");
+              aux < TN_MAX_NODES && L->vald[aux] == TN_VALD_GONE
+              ? "a loop variable cannot be read after its loop yet"
+              : "local referenced before it produced a BIR value");
         return BIR_VAL_NONE;
     }
     case TN_SYM_MODULE:
@@ -1738,10 +1740,17 @@ static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
 }
 
 /* A tile bound in a loop body belongs to the enclosing level once the loop
- * is done, and its scratch, set up in the body, is not written again. */
-static void l_tile_exit(tn_lower_t *L)
+ * is done, and its scratch, set up in the body, is not written again. The
+ * counter k has stepped past the last value Python would leave behind, so a
+ * name that still holds it is dropped. */
+static void l_loop_exit(tn_lower_t *L, uint32_t k)
 {
     for (uint32_t i = 0; i < L->parser->num_nodes && i < TN_MAX_NODES; i++) {
+        if (L->node_val[i] == k) {
+            L->node_val[i] = BIR_VAL_NONE;
+            L->vald[i] = TN_VALD_GONE;
+            continue;
+        }
         if (L->node_tile[i] < 0 || L->vald[i] <= L->loopd) continue;
         L->node_tile[i] = l_tile_load(L, L->node_tile[i]);
         L->vald[i] = (uint8_t)L->loopd;
@@ -1879,6 +1888,11 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
         return;
     }
 
+    uint32_t tgt = l_kid(L, node_idx, 0);
+    uint32_t decl = L->parser->nodes[tgt].kind == TN_NK_NAME
+                    ? L->sema->node_sym_aux[tgt] : node_idx;
+    if (decl >= TN_MAX_NODES || l_carry(L, tgt, decl)) return;
+
     /* Counter is a real phi (no alloca), so mem2reg cannot fold it; the
      * backend's phi edge-copies carry start in on the preheader edge and
      * the increment in on the back-edge. */
@@ -1894,12 +1908,14 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
 
     uint32_t bodyb = l_new_block(L, "for.body"); l_op(L, brc, bodyb);                   /* [1]=true */
     L->cur_block = bodyb;
-    L->node_val[node_idx] = kphi;          /* bind the loop variable k */
-    L->vald[node_idx] = (uint8_t)(L->loopd + 1);
+    L->node_val[decl] = kphi;              /* bind the loop variable k */
+    L->node_tile[decl] = -1;
+    L->pyint[decl] = 0;
+    L->vald[decl] = (uint8_t)(L->loopd + 1);
     L->loopd++;
     l_block(L, body);
     L->loopd--;
-    l_tile_exit(L);
+    l_loop_exit(L, kphi);
     uint32_t kn = l_emit(L, BIR_ADD, L->t_i32, 0); l_op(L,kn,kphi); l_op(L,kn,step);
     l_op(L, kphi, L->cur_block); l_op(L, kphi, kn);   /* phi back-edge pair [body: k+step] */
     uint32_t brh = l_emit(L, BIR_BR, L->t_void, 0); l_op(L,brh,head);       /* back-edge */

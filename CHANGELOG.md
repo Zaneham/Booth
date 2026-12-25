@@ -216,6 +216,12 @@ Booth — Changelog
   and on 2-D tiles, with `other=` or zero for the lanes left out
   (Zane Hambly, 2026-12-24)
 
+- #351: A Triton `for` over a name that is already bound, such as a second
+  `for i`, uses its own counter. The body used to read the old value of the
+  name. Reading the counter after its loop is refused with E130, as it had
+  gone one step past the last value
+  (Kaan, 2026-12-25)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
