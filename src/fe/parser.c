@@ -1777,6 +1777,7 @@ static uint32_t fnpta(parser_t *P, int *depth, uint32_t owner)
     return name;
 }
 
+
 /* Distinguishes T (*f)(...) from a parenthesised expression. */
 static void skinit(parser_t *P)
 {
@@ -1791,6 +1792,54 @@ static void skinit(parser_t *P)
         advance(P);
     }
 }
+
+/* Skip a host function body by matching braces; tokens stay intact for hgen. */
+static void skhost(parser_t *P)
+{
+    int d = 0;
+
+    KA_GUARD(g, P->num_tokens + 1u);
+    while (g-- && cur_type(P) != TOK_EOF) {
+        int t = cur_type(P);
+        if (t == TOK_LBRACE) d++;
+        else if (t == TOK_RBRACE && --d <= 0) { advance(P); return; }
+        advance(P);
+    }
+}
+
+/* Parse a function body; if host C++ hits unsupported syntax, skip by braces. */
+static void fnbody(parser_t *P, uint32_t func, uint16_t cuda)
+{
+    uint32_t body = alloc_node(P, AST_BLOCK);
+    uint32_t start = P->pos;
+    int      errs = P->num_errors;
+    int      host = !(cuda & (CUDA_GLOBAL | CUDA_DEVICE));
+
+    P->nodes[func].type = AST_FUNC_DEF;
+    advance(P);
+    while (cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
+        uint32_t old_pos = P->pos;
+        uint32_t s = parse_decl_or_stmt(P);
+        if (s) add_child(P, body, s);
+        else if (P->pos == old_pos) {
+            if (host) { P->num_errors++; break; }
+            parse_error(P, BC_E025);
+            sync_past_semi(P);
+        }
+    }
+    if (host && P->num_errors > errs) {
+        P->num_errors = errs;
+        P->pos = start;
+        skhost(P);
+        add_child(P, func, alloc_node(P, AST_BLOCK));
+        return;
+    }
+    expect(P, TOK_RBRACE);
+    add_child(P, func, body);
+}
+
+
+
 
 static void bemit(parser_t *P, uint32_t tn, uint32_t tk, int opq)
 {
@@ -2609,20 +2658,7 @@ static uint32_t parse_declaration(parser_t *P)
             if (cur_type(P) == TOK_COLON) skinit(P);
 
             if (cur_type(P) == TOK_LBRACE) {
-                P->nodes[func].type = AST_FUNC_DEF;
-                advance(P);
-                uint32_t body = alloc_node(P, AST_BLOCK);
-                while (cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
-                    uint32_t old_pos = P->pos;
-                    uint32_t s = parse_decl_or_stmt(P);
-                    if (s) add_child(P, body, s);
-                    else if (P->pos == old_pos) {
-                        parse_error(P, BC_E025);
-                        sync_past_semi(P);
-                    }
-                }
-                expect(P, TOK_RBRACE);
-                add_child(P, func, body);
+                fnbody(P, func, cuda);
                 is_def = 1;
             }
 

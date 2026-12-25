@@ -216,6 +216,12 @@ Booth — Changelog
   and on 2-D tiles, with `other=` or zero for the lanes left out
   (Zane Hambly, 2026-12-24)
 
+- #327: the parser skips host function bodies by matching braces while
+  keeping the source text intact for host code generation, so C++ constructs
+  like `try`/`catch` and `std::cout` in `main` no longer block kernel
+  compilation
+  (Nelle Borg Costanzi, 2026-12-24)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and

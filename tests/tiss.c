@@ -467,3 +467,56 @@ static void iss256(void)
     PASS();
 }
 TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
+/* Issue #327: host functions with arbitrary C++ (try/catch, std::cout, nested
+   braces in strings) are skipped by brace matching and kept intact for host gen,
+   while kernels still compile and nothing from host code enters the IR. */
+static void iss327(void)
+{
+    static char bout[1 << 16];
+    static char hbuf[1 << 16];
+    const char *src =
+        "#include <iostream>\n"
+        "#include <stdexcept>\n"
+        "__global__ void k(int *o){ o[0] = 42; }\n"
+        "int main(){\n"
+        "    try {\n"
+        "        std::cout << \"hello {world}\" << std::endl;\n"
+        "        if (1) { throw std::runtime_error(\"boom }\"); }\n"
+        "    } catch (const std::exception &e) {\n"
+        "        std::cerr << e.what() << '\\n';\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n";
+    FILE *f = fopen("build/iss327.cu", "w");
+    size_t n;
+
+    CHNE(f, NULL);
+    fputs(src, f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --ir build/iss327.cu", bout, (int)sizeof bout), 0);
+    CHNE(strstr(bout, "func @k("), NULL);
+    CHEQ(strstr(bout, "@main"), NULL);
+    CHEQ(strstr(bout, "cout"), NULL);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx build/iss327.cu -o build/iss327.ptx",
+                bout, (int)sizeof bout), 0);
+
+    CHEQ(th_run(BC_BIN " --cuda-host -Iruntime/include build/iss327.cu -o build/iss327_host.cpp",
+                bout, (int)sizeof bout), 0);
+    f = fopen("build/iss327_host.cpp", "rb");
+    CHNE(f, NULL);
+    n = fread(hbuf, 1u, sizeof hbuf - 1u, f);
+    fclose(f);
+    hbuf[n] = '\0';
+    CHNE(strstr(hbuf, "std::cout << \"hello {world}\""), NULL);
+    CHNE(strstr(hbuf, "catch (const std::exception &e)"), NULL);
+    CHEQ(strstr(hbuf, "__global__"), NULL);
+
+    remove("build/iss327.cu");
+    remove("build/iss327.ptx");
+    remove("build/iss327_host.cpp");
+    PASS();
+}
+TH_REG("iss", 327, "#327 read past host code by matching braces", iss327)
+
