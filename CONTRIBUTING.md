@@ -87,6 +87,10 @@ Check `Issues` for current priorities. In general the most impactful areas are:
 
 If you're not sure whether something is worth a PR, open an issue. I also love to, as we say here in New Zealand, spin a few yarns. A quick conversation up front saves everyone time.
 
+Please claim an issue with a comment before you start on it. It's good practice anyway, and it stops two people working on the same thing, one of whom could be me. I put up a lot of issues as my own list of things to get done, so I may already be on it. If you're just looking for something to do, the issues with a milestone attached and the older ones are the priority.
+
+If you run into a bug, an issue is a perfectly good contribution by itself.
+
 ## Backends
 
 Booth generates code for the following targets. This is codegen support; the silicon it's actually been run and validated on is listed in [docs/hardware.md](docs/hardware.md).
@@ -185,6 +189,10 @@ A note on the Makefile: header dependencies aren't auto-tracked. If you change a
 fork the repo, make a branch off `master`, send a PR. Multiple small PRs are easier to land than one large PR. If you're working on something speculative, mark the PR as a draft and we can discuss the approach before it's review-ready.
 
 Commits before PR merge can have any history shape you like: squash, rebase, merge commits, all fine. The squash at merge time flattens it all down. Write the commit message you want to see in `master`'s log.
+
+I'm just one guy and I will review everything in due time. Booth isn't the only thing I work on. I'm a regular contributor to LLVM and OCaml, I've been contributing to Mesa and a few other places, I maintain another open source project, I do some contracting, and I have my own historical programming on the side. So I may just be off on a different project for a bit. If you have a pull request open and haven't heard back in one to two weeks, ping me and I'll reply as soon as I can.
+
+Once you have two pull requests open, please send anything else you find as issues until one of them is merged. It helps me keep up with the reviews.
 
 ## Changelog
 
