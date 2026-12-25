@@ -236,6 +236,37 @@ static void iss246(void)
 }
 TH_REG("iss", 246, "x86 64-bit constants and 32-bit umulhi", iss246)
 
+/* Every branch of a switch needs its own compare in front of it. */
+static void iss345(void)
+{
+    static const int ncase[] = { 3, 40 };
+    static char bout[1 << 15];
+
+    for (int t = 0; t < 2; t++) {
+        FILE *f = fopen("build/iss345.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(int *o, int x){ switch (x){\n", f);
+        for (int i = 0; i < ncase[t]; i++)
+            fprintf(f, "case %d: o[%d] = 1; break;\n", i, i);
+        fputs("} }\n", f);
+        CHEQ(fclose(f), 0);
+
+        CHEQ(th_run(BC_BIN " --amdgpu build/iss345.cu", bout,
+                    (int)sizeof bout), 0);
+        const char *p = bout;
+        for (int i = 0; i < ncase[t]; i++) {
+            const char *c = strstr(p, "s_cmp_eq_u32");
+            const char *b = strstr(p, "s_cbranch_scc1");
+            CHNE(c, NULL);
+            CHNE(b, NULL);
+            CHECK(c < b);
+            p = b + 1;
+        }
+    }
+    PASS();
+}
+TH_REG("iss", 345, "amd keeps every compare of a switch", iss345)
+
 static int is_obj(const char *src, const char *krn, const char *flags,
                   const char *args, int32_t out[8])
 {

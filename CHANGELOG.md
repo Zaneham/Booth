@@ -77,6 +77,10 @@ Booth — Changelog
   kernel
   (Zane Hambly, 2026-12-25)
 
+- #345: on AMD, a `switch` keeps the compare in front of each branch. The
+  scheduler dropped most of them, so later cases could not be reached
+  (Raahil Russell, 2026-12-24)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
