@@ -49,6 +49,10 @@ Booth — Changelog
 - #249: on x86-64, 32-bit add, subtract and multiply wrap
   (Zane Hambly, 2026-12-22)
 
+- #338: on x86-64, a kernel with a stack frame of many pages no longer crashes
+  on Windows, where the pages have to be touched in order
+  (Raahil Russell, 2026-12-24)
+
 - #252: 64-bit integers on AMD are split into pairs of 32-bit ones
   instead of being computed in 32 bits; divide, remainder and 64-bit
   parameters are refused for now

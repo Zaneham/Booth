@@ -273,6 +273,27 @@ static void iss252(void)
 }
 TH_REG("iss", 252, "i64 split into i32 pairs, same answers", iss252)
 
+static void iss338(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    FILE *f = fopen("build/iss338.cu", "w");
+    int32_t o[8];
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x) { int a[32768];\n"
+          "if (threadIdx.x != 0) return;\n"
+          "for (int i = 0; i < 8; i++) a[x + i] = i + 7;\n"
+          "for (int i = 0; i < 8; i++) o[i] = a[x + i]; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("build/iss338.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], j + 7);
+    }
+    PASS();
+}
+TH_REG("iss", 338, "a frame of many pages is touched in order", iss338)
+
 /* tl.range and tl.static_range are the scheduled spellings of range, and
  * used to stop sema as unknown intrinsics (E126). Five kernels, so five
  * loops: plain, a positional step, scheduling keywords, step= as a
