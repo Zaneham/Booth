@@ -6988,8 +6988,8 @@ static int tpure(const lower_t *L, uint32_t node)
     return wn == 0;
 }
 
-/* The type both arms of a ternary meet in, or 0 when there is nothing to
- * convert. Narrow integers promote to int, as C has it. */
+/* The common type of the two arms of a ternary, or 0 if neither needs
+ * converting. Integers narrower than int promote to int first, as in C. */
 static uint32_t tcom(lower_t *L, uint32_t a, uint32_t b)
 {
     uint32_t i32 = bir_type_int(L->M, 32);
@@ -7020,8 +7020,8 @@ static uint32_t brto(lower_t *L, uint32_t b)
     return j;
 }
 
-/* The first arm is closed before the type of the second is known, so its
- * conversion goes into a block of its own behind the branch br. */
+/* The first arm's block is already terminated when the second arm's type is
+ * known, so its conversion gets a new block and br is pointed at that. */
 static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
                       uint32_t br, uint32_t jb)
 {
