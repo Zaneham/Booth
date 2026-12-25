@@ -75,6 +75,11 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #344: an AMD kernel's symbol is the size of its own code instead of running
+  to the end of `.text`, which Latimer refused in files with more than one
+  kernel
+  (Zane Hambly, 2026-12-25)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
@@ -87,6 +92,10 @@ Booth — Changelog
   switches also keep their local variables when the control-flow graph
   exceeds mem2reg’s edge limit
   (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
+- #321: `continue` inside a `switch` goes on with the loop around it. It
+  jumped to the start of the function
+  (Raahil Russell, 2026-12-24)
 
 - #220: In Triton, the `min`, `max` and `abs` builtins lower to
   `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
@@ -157,6 +166,13 @@ Booth — Changelog
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits
   (kaanuunl, 2026-12-19)
+
+- #187: In Triton, assigning a tile to a name again rebinds it, so
+  `acc = acc + tl.dot(a, b)` stores the sum instead of zeros, in a loop too.
+  Reading a `tl.zeros` or `tl.full` tile gives its values; `acc * 2.0` used
+  to multiply the address. A tile that would have to be carried round a loop
+  and did not start from one of those is refused with E141
+  (TheNetherWatcher, 2026-12-22)
 
 - #203: In Triton, `-x` on a float lowers to `fsub` instead of an integer
   subtract on its bits, so `-2.5` is `-2.5` again, and `~mask` flips the
