@@ -553,6 +553,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int mode_tdf_fission = 0;
     int mode_hip = 0;
     int mode_triton = 0;        /* Triton frontend: see TRITON NOTES below */
+    const char *tn_run = NULL;
     int mode_bir_in = 0;        /* BIR text in: see BIR NOTES below */
     int mode_chost = 0;
     const char *fat_file = NULL;
@@ -616,6 +617,8 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             mode_hip = 1;
         else if (strcmp(argv[i], "--triton") == 0)
             mode_triton = 1;
+        else if (strcmp(argv[i], "--tn-run") == 0 && i + 1 < argc)
+            tn_run = argv[++i];
         else if (strcmp(argv[i], "--tt-chip") == 0 && i + 1 < argc) {
             if (td_pchip(argv[++i], &tt_chip) != BC_OK) {
                 fprintf(stderr, "unknown Tenstorrent chip: %s "
@@ -824,6 +827,24 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                     return 1;
                 }
                 tn_sema_init(tns, tnp);
+                if (tn_run) {
+                    const char *q = strchr(tn_run, ':');
+                    tns->rk = tn_run;
+                    tns->rkl = q ? (uint32_t)(q - tn_run) : 0;
+                    q = q ? q + 1 : tn_run;
+                    for (int g = 0; g < 32 && *q; g++) {
+                        char *e;
+                        unsigned long at = strtoul(q, &e, 10);
+                        long v;
+                        if (*e != '=') break;
+                        v = strtol(e + 1, &e, 10);
+                        if (at < 32 && v >= 0 && v <= 0x7FFFFFFF) {
+                            tns->rv[at] = (int32_t)v;
+                            tns->rvs[at] = 1;
+                        }
+                        q = *e == ',' ? e + 1 : e;
+                    }
+                }
                 int src_code = tn_sema(tns);
                 bc_diag(file, source_buf, tns->errors, tns->num_errors);
                 if (mode_ir || want_backend) {
