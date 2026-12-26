@@ -39,7 +39,9 @@ good contribution and I don't mind if that is all you send.
 There is a [template](.github/ISSUE_TEMPLATE/bug.md) for it. Just so you
 know, there's also a skill for you,
 [create-mre](.agents/skills/create-mre/SKILL.md), which cuts a failing
-kernel down to the smallest one that still shows the bug.
+kernel down to the smallest one that still shows the bug. Its partner is
+[fix-issue](.agents/skills/fix-issue/SKILL.md), which goes from the issue to
+the pull request.
 An issue written entirely by an agent is fine by me. If you find something,
 draft it, because I can go and look for myself. It's the pull requests I
 want a person behind.
