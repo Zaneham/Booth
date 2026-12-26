@@ -84,6 +84,11 @@ Booth — Changelog
   `__ffs` or `__brev` is promoted to `int` first
   (Dan, 2026-12-24)
 
+- #278: on AMD, two kernel parameters next to each other load with one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the repository's 119
+  `.cu` files that build for gfx942, 491 parameter loads become 304
+  (trxphxle, 2026-12-26)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
