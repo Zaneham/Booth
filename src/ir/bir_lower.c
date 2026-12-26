@@ -1924,12 +1924,36 @@ static int is_float_type(const lower_t *L, uint32_t t)
     return k == BIR_TYPE_FLOAT || k == BIR_TYPE_BFLOAT;
 }
 
+static int is_i1(const lower_t *L, uint32_t t);
+static int is_ptr_type(const lower_t *L, uint32_t t);
+
+/* C turns a value into a bool by comparing it with zero, not by
+ * keeping its low bit. */
+static uint32_t tobl(lower_t *L, uint32_t val)
+{
+    uint32_t t = ref_type(L, val), z, inst;
+    int f;
+
+    if (t >= L->M->num_types || is_i1(L, t)) return val;
+    f = is_float_type(L, t);
+    if (!f && !is_ptr_type(L, t) && L->M->types[t].kind != BIR_TYPE_INT)
+        return val;
+    z = f ? BIR_MAKE_CONST(bir_const_float(L->M, t, 0.0))
+          : BIR_MAKE_CONST(bir_const_int(L->M, t, 0));
+    inst = emit(L, f ? BIR_FCMP : BIR_ICMP, bir_type_int(L->M, 1), 2,
+                f ? BIR_FCMP_UNE : BIR_ICMP_NE);
+    set_op(L, inst, 0, val);
+    set_op(L, inst, 1, z);
+    return BIR_MAKE_VAL(inst);
+}
+
 static uint32_t coerce_to(lower_t *L, uint32_t val, uint32_t dst_t,
                           int src_unsigned)
 {
     uint32_t src_t = ref_type(L, val);
     if (src_t == dst_t) return val;
     if (src_t >= L->M->num_types || dst_t >= L->M->num_types) return val;
+    if (is_i1(L, dst_t)) return tobl(L, val);
 
     int sf = is_float_type(L, src_t), df = is_float_type(L, dst_t);
     uint16_t cop;
@@ -2002,6 +2026,7 @@ static uint32_t stfit(lower_t *L, uint32_t val, uint32_t dt, uint32_t src_n)
 
     if (val == BIR_VAL_NONE) return val;
     vt = ref_type(L, val);
+    if (is_ptr_type(L, vt) && is_i1(L, dt)) return tobl(L, val);
     if (vt == dt || !scalr(L, vt) || !scalr(L, dt)) return val;
     return coerce_to(L, val, dt, is_i1(L, vt) || node_is_unsigned(L, src_n));
 }
@@ -4923,6 +4948,15 @@ static uint32_t aggun(lower_t *L, uint32_t node, int op,
 
 static uint32_t lower_expr(lower_t *L, uint32_t node);
 
+/* Branches test an integer against zero themselves, a float has to be
+ * compared first. */
+static uint32_t cndv(lower_t *L, uint32_t node)
+{
+    uint32_t v = lower_expr(L, node);
+
+    return is_float_type(L, ref_type(L, v)) ? tobl(L, v) : v;
+}
+
 /* ---- Pack expansion ---- */
 
 static int pk_scan(const lower_t *L, uint32_t node,
@@ -7093,7 +7127,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
                       uint32_t els_n)
 {
     uint32_t vd = bir_type_void(L->M);
-    uint32_t cnd = lower_expr(L, cnd_n);
+    uint32_t cnd = cndv(L, cnd_n);
     uint32_t tb = new_block(L, "tern.then");
     uint32_t eb = new_block(L, "tern.else");
     uint32_t jb = new_block(L, "tern.end");
@@ -7545,7 +7579,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t s0 = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
             set_op(L, s0, 0, f);
             set_op(L, s0, 1, BIR_MAKE_VAL(al));
-            uint32_t lhs   = lower_expr(L, lhs_n);
+            uint32_t lhs   = cndv(L, lhs_n);
             uint32_t rhs_b = new_block(L, "land.rhs");
             uint32_t end_b = new_block(L, "land.end");
             uint32_t br    = emit(L, BIR_BR_COND, bir_type_void(L->M), 4, 0);
@@ -7554,7 +7588,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             set_op(L, br, 2, end_b);
             set_op(L, br, 3, end_b);
             set_block(L, rhs_b);
-            uint32_t rhs = lower_expr(L, rhs_n);
+            uint32_t rhs = tobl(L, lower_expr(L, rhs_n));
             uint32_t s1  = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
             set_op(L, s1, 0, rhs);
             set_op(L, s1, 1, BIR_MAKE_VAL(al));
@@ -7576,7 +7610,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t s0 = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
             set_op(L, s0, 0, tr);
             set_op(L, s0, 1, BIR_MAKE_VAL(al));
-            uint32_t lhs   = lower_expr(L, lhs_n);
+            uint32_t lhs   = cndv(L, lhs_n);
             uint32_t rhs_b = new_block(L, "lor.rhs");
             uint32_t end_b = new_block(L, "lor.end");
             uint32_t br    = emit(L, BIR_BR_COND, bir_type_void(L->M), 4, 0);
@@ -7585,7 +7619,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             set_op(L, br, 2, rhs_b);  /* false → eval RHS */
             set_op(L, br, 3, end_b);
             set_block(L, rhs_b);
-            uint32_t rhs = lower_expr(L, rhs_n);
+            uint32_t rhs = tobl(L, lower_expr(L, rhs_n));
             uint32_t s1  = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
             set_op(L, s1, 0, rhs);
             set_op(L, s1, 1, BIR_MAKE_VAL(al));
@@ -7685,9 +7719,13 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 return BIR_MAKE_VAL(inst);
             }
             if (op == TOK_BANG) {
-                z    = BIR_MAKE_CONST(bir_const_int(L->M, t, 0));
-                inst = emit(L, BIR_ICMP, bir_type_int(L->M, 1), 2,
-                            BIR_ICMP_EQ);
+                int f = is_float_type(L, t);
+
+                z    = f ? BIR_MAKE_CONST(bir_const_float(L->M, t, 0.0))
+                         : BIR_MAKE_CONST(bir_const_int(L->M, t, 0));
+                inst = emit(L, f ? BIR_FCMP : BIR_ICMP,
+                            bir_type_int(L->M, 1), 2,
+                            f ? BIR_FCMP_OEQ : BIR_ICMP_EQ);
             } else {
                 z    = BIR_MAKE_CONST(bir_const_int(L->M, t, -1));
                 inst = emit(L, BIR_XOR, t, 2, 0);
@@ -7801,7 +7839,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         if (!tpure(L, then_n) || !tpure(L, else_n))
             return tbrnc(L, cond_n, then_n, else_n);
 
-        uint32_t cond = lower_expr(L, cond_n);
+        uint32_t cond = cndv(L, cond_n);
         uint32_t tv   = lower_expr(L, then_n);
         uint32_t ev   = lower_expr(L, else_n);
         uint32_t rt   = tcom(L, ref_type(L, tv), ref_type(L, ev));
@@ -9611,6 +9649,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                         "an aggregate has no conversion to a scalar");
             return BIR_VAL_NONE;
         }
+        if (is_i1(L, dst_t)) return tobl(L, val);
         int src_uns = node_is_unsigned(L, expr_n);
         int dst_uns = node_is_unsigned(L, node);
 
@@ -10651,7 +10690,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
             return;
         }
 
-        uint32_t cond = lower_expr(L, cond_n);
+        uint32_t cond = cndv(L, cond_n);
 
         uint32_t then_b = new_block(L, "if.then");
         uint32_t else_b = else_n ? new_block(L, "if.else") : 0;
@@ -10723,7 +10762,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
         /* Cond */
         set_block(L, cond_b);
         if (cond_n && ND(L, cond_n)->type != AST_NONE) {
-            uint32_t cv = lower_expr(L, cond_n);
+            uint32_t cv = cndv(L, cond_n);
             uint32_t br = emit(L, BIR_BR_COND, bir_type_void(L->M), 4, 0);
             set_op(L, br, 0, cv);
             set_op(L, br, 1, body_b);
@@ -10779,7 +10818,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
 
         set_block(L, cond_b);
         {
-            uint32_t cv = lower_expr(L, cond_n);
+            uint32_t cv = cndv(L, cond_n);
             uint32_t br = emit(L, BIR_BR_COND, bir_type_void(L->M), 4, 0);
             set_op(L, br, 0, cv);
             set_op(L, br, 1, body_b);
@@ -10827,7 +10866,7 @@ static void lower_stmt(lower_t *L, uint32_t node)
 
         set_block(L, cond_b);
         {
-            uint32_t cv = lower_expr(L, cond_n);
+            uint32_t cv = cndv(L, cond_n);
             uint32_t br = emit(L, BIR_BR_COND, bir_type_void(L->M), 4, 0);
             set_op(L, br, 0, cv);
             set_op(L, br, 1, body_b);
