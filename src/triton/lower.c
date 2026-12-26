@@ -2264,14 +2264,11 @@ static int l_ppair(tn_lower_t *L, uint32_t s, uint32_t o)
     return ch;
 }
 
-static int l_pnasg(tn_lower_t *L, uint32_t node)
+static int l_ppas(tn_lower_t *L, uint32_t a, uint32_t b)
 {
-    uint32_t nk = l_nkids(&L->parser->nodes[node]), a, b, d;
+    uint32_t d;
     int ch = 0;
 
-    if (nk < 2) return 0;
-    a = l_kid(L, node, 0);
-    b = l_kid(L, node, 1);
     if (L->parser->nodes[a].kind != TN_NK_NAME
         || L->sema->node_sym_kind[a] != TN_SYM_LOCAL) return ch;
     d = L->sema->node_sym_aux[a];
@@ -2288,6 +2285,26 @@ static int l_pnasg(tn_lower_t *L, uint32_t node)
         L->pk[d] = L->pk[b];
         ch = 1;
     }
+    return ch;
+}
+
+static int l_pnasg(tn_lower_t *L, uint32_t node)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[node]), a, b, n;
+    const tn_node_t *t, *v;
+    int ch = 0;
+
+    if (nk < 2) return 0;
+    a = l_kid(L, node, 0);
+    b = l_kid(L, node, 1);
+    t = &L->parser->nodes[a];
+    v = &L->parser->nodes[b];
+    if (t->kind != TN_NK_TUPLE) return l_ppas(L, a, b);
+    n = l_nkids(t);
+    if ((v->kind != TN_NK_TUPLE && v->kind != TN_NK_LIST)
+        || l_nkids(v) != n) return 0;
+    for (uint32_t i = 0; i < n && i < 32; i++)
+        ch |= l_ppas(L, l_kid(L, a, i), l_kid(L, b, i));
     return ch;
 }
 

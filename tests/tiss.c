@@ -725,6 +725,7 @@ static void iss245(void)
     CHECK(strstr(obuf, "@half(ptr<global, f32> %0, i32 %1, f32 %2, i32 %3)") != NULL);
     CHECK(strstr(obuf, "@pick(ptr<global, f32> %0, ptr<global, i32> %1, i32 %2, i32 %3)") != NULL);
     CHECK(strstr(obuf, "@tuned(ptr<global, f32> %0, i32 %1, i32 %2)") != NULL);
+    CHECK(strstr(obuf, "@both(ptr<global, f32> %0, ptr<global, f32> %1, i32 %2)") != NULL);
     CHECK(strstr(obuf, "fadd f32 %8, 8") != NULL);
     CHECK(strstr(obuf, ", 16\n") != NULL);
 
