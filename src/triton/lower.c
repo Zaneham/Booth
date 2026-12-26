@@ -1608,6 +1608,15 @@ static uint32_t l_call(tn_lower_t *L, uint32_t node_idx)
         return l_intrinsic_call(L, node_idx, id);
     }
 
+    if (kind == TN_SYM_TYPE && L->parser->nodes[callee].kind == TN_NK_NAME &&
+        L->sema->node_sym_aux[callee] == TN_TLI_FLOAT32 && l_nkids(n) == 2) {
+        /* Sema checked the spelling. Strip the quotes for strtod. */
+        const tn_tok_t *t = l_tok(L, l_kid(L, node_idx, 1));
+        if (!t || t->len < 2) return BIR_VAL_NONE;
+        double v = l_parse_float(L->parser->lex->src + t->off + 1, t->len - 2);
+        return BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, v));
+    }
+
     l_err(L, 135, l_tok(L, node_idx),
           "non-intrinsic call not yet lowered");
     return BIR_VAL_NONE;
