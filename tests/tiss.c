@@ -471,6 +471,36 @@ static void iss220(void)
 }
 TH_REG("iss", 220, "min, max and abs lower like tl. calls", iss220)
 
+/* With no default, the value from before the switch is copied on the way out
+   of the last compare, not in front of it. */
+static void iss323(void)
+{
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss323.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int r = 44; switch (x){\n"
+          "case 3: r = 11; break;\n"
+          "case 5: r = 22; break; } o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx build/iss323.cu -o build/iss323.ptx",
+                bout, (int)sizeof bout), 0);
+    f = fopen("build/iss323.ptx", "rb");
+    CHNE(f, NULL);
+    size_t n = fread(bout, 1, sizeof bout - 1, f);
+    CHEQ(fclose(f), 0);
+    bout[n] = '\0';
+
+    const char *p = strstr(bout, "@%p2 bra ");
+    CHNE(p, NULL);
+    CHEQ(strstr(bout, ", 44;") > p, 1);
+    p = strchr(p, '\n');
+    CHNE(p, NULL);
+    CHEQ(strncmp(p + 1, "\tmov.u32 %r2, 44;", 17), 0);
+    PASS();
+}
+TH_REG("iss", 323, "#323 a switch with no default reaches PTX", iss323)
+
 /* Wrong arities must be refused instead of silently dropping arguments. */
 static void iss229(void)
 {

@@ -49,6 +49,10 @@ Booth — Changelog
   instruction after it
   (mozzarellabio, 2026-12-21)
 
+- #323: on NVIDIA, a `switch` with no `default` compiles when a variable set in
+  it is read afterwards. It was refused with E541
+  (Raahil Russell, 2026-12-24)
+
 - #246: on x86-64, constants wider than 32 bits and `__umulhi` on 32-bit
   values come out right
   (Zane Hambly, 2026-12-22)
