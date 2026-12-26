@@ -607,3 +607,37 @@ static void iss281(void)
     PASS();
 }
 TH_REG("iss", 281, "ints of mixed width compare as C does", iss281)
+
+/* The fixture has no 16-bit ints, so every widened register is a byte and
+   the next instruction has to clean it, with a mask or a shift up. */
+static void iss325(void)
+{
+    static const char *opt[] = { "-O0", "-O1", "-O2" };
+    static char ptx[1 << 16];
+
+    for (int i = 0; i < 3; i++) {
+        char cmd[256];
+        FILE *f;
+        size_t n;
+        int cnt = 0;
+
+        snprintf(cmd, sizeof cmd, "%s --nvidia-ptx %s tests/iss325.cu -o build/iss325.ptx",
+                 BC_BIN, opt[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        f = fopen("build/iss325.ptx", "rb");
+        CHECK(f != NULL);
+        n = fread(ptx, 1, sizeof ptx - 1, f);
+        fclose(f);
+        ptx[n] = '\0';
+        for (const char *p = ptx; (p = strstr(p, "cvt.u32.u16 ")) != NULL; cnt++) {
+            p = strchr(p, '\n');
+            CHECK(p != NULL);
+            p += strspn(p, " \t\r\n");
+            CHECK(strncmp(p, "and.b32 ", 8) == 0 || strncmp(p, "shl.b32 ", 8) == 0);
+        }
+        CHECK(cnt >= 15);
+        CHECK(strstr(ptx, ", 255;") != NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
