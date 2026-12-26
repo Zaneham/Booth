@@ -17,6 +17,13 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #199: Loop-invariant code motion (`-flicm`, on from `-O2`) lifts an
+  instruction out of a loop when its operands do not change across trips,
+  so it runs once instead of every iteration. Pure arithmetic may move
+  speculatively; a divide or a load only moves when it dominates every
+  loop exit, and a load also needs a loop that writes no memory
+  (Torch4084, 2026-12-23)
+
 - #197: jump threading follows a branch through a `phi` of `i1` instead
   of stopping at constants, so `while (a && b)` and `||` branch on the
   compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
@@ -76,6 +83,13 @@ Booth — Changelog
   to the end of `.text`, which Latimer refused in files with more than one
   kernel
   (Zane Hambly, 2026-12-25)
+- #325: on NVIDIA, a byte held in a 16-bit register is masked before it is
+  widened, compared, divided, shifted right or tested, so
+  `(unsigned char)(t + 250)` is 2 and not 258. Casts between bytes or shorts
+  and 64-bit ints compile there too. On every backend a byte or short used
+  as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
+  `__ffs` or `__brev` is promoted to `int` first
+  (Dan, 2026-12-24)
 
 ### Tenstorrent
 
@@ -255,6 +269,8 @@ Booth — Changelog
   the sign of the left one, which could give the wrong answer. `-1 < 1u` is
   false now, as in C
   (tlmreact, 2026-12-23)
+- #366: Triton kernels get their parameter types and constexpr values from the
+  file, not from parameter names (Zane Hambly, 2026-12-26)
 
 ### CI and tests
 

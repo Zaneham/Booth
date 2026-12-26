@@ -3,11 +3,11 @@
 #include <stdlib.h>
 
 #define DF_MAX 4096
-#define DF_NC  7
+#define DF_NC  8
 
 static const char *const df_cfg[DF_NC] = {
     "-O0", "-O2", "--no-regalloc", "--no-sroa", "--no-mem2reg",
-    "--no-cfold", "--no-dce"
+    "--no-cfold", "--no-dce", "--no-licm"
 };
 
 static char obuf[TH_BUFSZ];

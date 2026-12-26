@@ -5,6 +5,31 @@
 
 static char obuf[TH_BUFSZ];
 
+/* Occurrences of needle inside the block that starts at label, which
+ * ends at the next blank line. -1 when the label is not there. */
+static int bcnt(const char *ir, const char *label, const char *needle)
+{
+    const char *b = strstr(ir, label);
+    const char *e;
+    int n = 0;
+
+    if (b == NULL) return -1;
+    e = strstr(b, "\n\n");
+    for (const char *p = strstr(b, needle);
+         p != NULL && (e == NULL || p < e); p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+/* Same as bcnt, but starting at `from` so a later function can be
+ * checked after an earlier one with the same block labels. */
+static int bcnt_from(const char *ir, const char *from, const char *label,
+                     const char *needle)
+{
+    const char *s = strstr(ir, from);
+    return s == NULL ? -1 : bcnt(s, label, needle);
+}
+
 static int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
@@ -305,6 +330,34 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     fclose(f);
     return got == 8;
 }
+
+/* #199: a * b does not change across the loop, so LICM lifts it into
+ * the preheader and DCE drops the body's copy. -fno-licm keeps it where
+ * the frontend put it, and both builds must agree on the answer. */
+static void iss199(void)
+{
+    int32_t a[8], b[8];
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt(obuf, "\nentry:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nentry:\n", "= mul i32 %1, %2"), 1);
+
+    CHEQ(th_run(BC_BIN " --ir -fno-licm tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:3 i32:5", a));
+    CHECK(is_obj("tests/iss199.cu", "licm", "-fno-licm", "i32:3 i32:5", b));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], b[i]);
+    for (int i = 0; i < 8; i++) CHEQ(a[i], 66);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:-2 i32:7", a));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], -50);
+    PASS();
+}
+TH_REG("iss", 199, "an invariant multiply leaves the loop", iss199)
 
 static void iss342(void)
 {
@@ -627,3 +680,58 @@ static void iss281(void)
     PASS();
 }
 TH_REG("iss", 281, "ints of mixed width compare as C does", iss281)
+
+/* The fixture has no 16-bit ints, so every widened register is a byte and
+   the next instruction has to clean it, with a mask or a shift up. */
+static void iss325(void)
+{
+    static const char *opt[] = { "-O0", "-O1", "-O2" };
+    static char ptx[1 << 16];
+
+    for (int i = 0; i < 3; i++) {
+        char cmd[256];
+        FILE *f;
+        size_t n;
+        int cnt = 0;
+
+        snprintf(cmd, sizeof cmd, "%s --nvidia-ptx %s tests/iss325.cu -o build/iss325.ptx",
+                 BC_BIN, opt[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        f = fopen("build/iss325.ptx", "rb");
+        CHECK(f != NULL);
+        n = fread(ptx, 1, sizeof ptx - 1, f);
+        fclose(f);
+        ptx[n] = '\0';
+        for (const char *p = ptx; (p = strstr(p, "cvt.u32.u16 ")) != NULL; cnt++) {
+            p = strchr(p, '\n');
+            CHECK(p != NULL);
+            p += strspn(p, " \t\r\n");
+            CHECK(strncmp(p, "and.b32 ", 8) == 0 || strncmp(p, "shl.b32 ", 8) == 0);
+        }
+        CHECK(cnt >= 15);
+        CHECK(strstr(ptx, ", 255;") != NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
+
+static void iss245(void)
+{
+    static const float file[8] = { 8.0f, 8.5f, 9.0f, 9.5f, 10.0f, 10.5f, 11.0f, 11.5f };
+    static const float told[8] = { 4.0f, 4.5f, 5.0f, 5.5f, 6.0f, 6.5f, 7.0f, 7.5f };
+    int32_t o[8];
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/iss245.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "@half(ptr<global, f32> %0, i32 %1, f32 %2, i32 %3)") != NULL);
+    CHECK(strstr(obuf, "@pick(ptr<global, f32> %0, ptr<global, i32> %1, i32 %2, i32 %3)") != NULL);
+    CHECK(strstr(obuf, "@tuned(ptr<global, f32> %0, i32 %1, i32 %2)") != NULL);
+    CHECK(strstr(obuf, "fadd f32 %8, 8") != NULL);
+    CHECK(strstr(obuf, ", 16\n") != NULL);
+
+    CHECK(is_run("tests/iss245.py", "half i32:8 f32:0.5 i32:8", o));
+    CHEQ(memcmp(o, file, sizeof file), 0);
+    CHECK(is_run("tests/iss245.py", "half i32:8 f32:0.5 i32:4", o));
+    CHEQ(memcmp(o, told, sizeof told), 0);
+    PASS();
+}
+TH_REG("iss", 245, "triton types and constexprs come from use", iss245)

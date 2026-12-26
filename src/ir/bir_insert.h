@@ -17,12 +17,15 @@
 /* Insert `n` instructions (from `src`) into block `block_idx` at local
  * position `pos` (0 = block start, block's num_insts = block end).
  *
- * Existing value references are remapped so the module stays
- * well-formed; block references, function indices (the CALL callee),
- * and constants are left untouched. The inserted instructions are
- * copied verbatim, so any value operands they carry must already
- * reference post-insert indices. Instructions with no value operands
- * (ALLOCA, THREAD_ID, ...) need no patching, which is the common case.
+ * Every value reference in the module is remapped so it stays
+ * well-formed, including value operands in the inserted instructions
+ * themselves: a reference to an instruction at or past the insertion
+ * point slides up by `n`. So the instructions in `src` carry their
+ * pre-insert value indices (copied straight from the module before the
+ * call, for instance) and need no adjustment by the caller. Block
+ * references, function indices (the CALL callee), and constants are
+ * left untouched. Instructions with no value operands (ALLOCA,
+ * THREAD_ID, ...) need no patching, which is the common case.
  *
  * Returns the absolute index of the first inserted instruction (its
  * result value is BIR_MAKE_VAL of that index), or BIR_VAL_NONE on
