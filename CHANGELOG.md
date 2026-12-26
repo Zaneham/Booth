@@ -99,6 +99,12 @@ Booth — Changelog
 
 ### Frontend
 
+- #299: In Triton, a `for` loop with a run-time step follows the sign of the
+  step. A negative step counts down to `stop`, and a zero step runs zero
+  times. Before, the test always counted up, so a loop with a negative step
+  did not run as written
+  (jay23606, 2026-12-23)
+
 - #256: CUDA switches keep cases and `default` past the 64th label. Large
   switches also keep their local variables when the control-flow graph
   exceeds mem2reg’s edge limit
