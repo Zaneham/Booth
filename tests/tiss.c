@@ -641,3 +641,24 @@ static void iss325(void)
     PASS();
 }
 TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
+
+static void iss245(void)
+{
+    static const float file[8] = { 8.0f, 8.5f, 9.0f, 9.5f, 10.0f, 10.5f, 11.0f, 11.5f };
+    static const float told[8] = { 4.0f, 4.5f, 5.0f, 5.5f, 6.0f, 6.5f, 7.0f, 7.5f };
+    int32_t o[8];
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/iss245.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "@half(ptr<global, f32> %0, i32 %1, f32 %2, i32 %3)") != NULL);
+    CHECK(strstr(obuf, "@pick(ptr<global, f32> %0, ptr<global, i32> %1, i32 %2, i32 %3)") != NULL);
+    CHECK(strstr(obuf, "@tuned(ptr<global, f32> %0, i32 %1, i32 %2)") != NULL);
+    CHECK(strstr(obuf, "fadd f32 %8, 8") != NULL);
+    CHECK(strstr(obuf, ", 16\n") != NULL);
+
+    CHECK(is_run("tests/iss245.py", "half i32:8 f32:0.5 i32:8", o));
+    CHEQ(memcmp(o, file, sizeof file), 0);
+    CHECK(is_run("tests/iss245.py", "half i32:8 f32:0.5 i32:4", o));
+    CHEQ(memcmp(o, told, sizeof told), 0);
+    PASS();
+}
+TH_REG("iss", 245, "triton types and constexprs come from use", iss245)

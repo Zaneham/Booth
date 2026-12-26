@@ -259,6 +259,8 @@ Booth — Changelog
   the sign of the left one, which could give the wrong answer. `-1 < 1u` is
   false now, as in C
   (tlmreact, 2026-12-23)
+- #366: Triton kernels get their parameter types and constexpr values from the
+  file, not from parameter names (Zane Hambly, 2026-12-26)
 
 ### CI and tests
 
