@@ -680,6 +680,7 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"__ballot",         1, 0, -1},
     {"__any",            1, 0, -1},
     {"__all",            1, 0, -1},
+    {"__lane_id",        0, 0, -1},
     {"__shfl",          -1, 0,  0},
     {"__shfl_up",       -1, 0,  0},
     {"__shfl_down",     -1, 0,  0},
@@ -1241,6 +1242,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             } else if (strcmp(cname, "__ballot_sync") == 0
                     || strcmp(cname, "__ballot") == 0
                     || strcmp(cname, "__byte_perm") == 0
+                    || strcmp(cname, "__lane_id") == 0
                     || (strncmp(cname, "__v", 3) == 0
                         && cname[strlen(cname) - 1] == '4')) {
                 rt = st_uint(S);

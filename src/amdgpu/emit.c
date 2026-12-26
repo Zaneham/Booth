@@ -2644,6 +2644,10 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         }
 
         kd.kernel_code_properties = (1u << 3);   /* ENABLE_SGPR_KERNARG_PTR */
+        /* GFX10+ starts a kernel in wave64 unless asked not to, and the metadata
+         * note does not count as asking. Codegen there is wave32 throughout. */
+        if (F->wavefront_size == AMD_WAVE_SIZE)
+            kd.kernel_code_properties |= (1u << 10); /* ENABLE_WAVEFRONT_SIZE32 */
 
         if (rodata_len + 64 <= sizeof(rodata)) {
             memcpy(rodata + rodata_len, &kd, 64);

@@ -423,3 +423,33 @@ static void enc16(void)
     PASS();
 }
 TH_REG("enc", 16, "VOP2 encodes v_min_u32 with inline 32", enc16)
+
+/* The inline constants run 0..64 at 128..192 and then -1..-16 at 193..208.
+ * The two runs touch, so being one short turns -1 into 64 without a word
+ * said, and the listing still reads -1. */
+static void enc17(void)
+{
+    for (int n = 1; n <= 16; n++) {
+        enc_setup(AMD_TARGET_GFX1100);
+        minst_t *mi     = &A->minsts[0];
+        mi->num_defs    = 1;
+        mi->num_uses    = 2;
+
+        mi->op          = AMD_S_AND_B32;
+        mi->operands[0] = sgpr(1);
+        mi->operands[1] = sgpr(2);
+        mi->operands[2] = imm(-n);
+        encode_function(A, 0);
+        CHEQX(dw(0), 0x8B01C002u + ((uint32_t)n << 8));
+
+        A->code_len     = 0;
+        mi->op          = AMD_V_AND_B32;
+        mi->operands[0] = vgpr(0);
+        mi->operands[1] = imm(-n);
+        mi->operands[2] = vgpr(10);
+        encode_function(A, 0);
+        CHEQX(dw(0), 0x360014C0u + (uint32_t)n);
+    }
+    PASS();
+}
+TH_REG("enc", 17, "inline -1 to -16 start one past 64", enc17)

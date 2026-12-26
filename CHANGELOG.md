@@ -35,6 +35,14 @@ Booth — Changelog
 
 ### Backends
 
+- #67: HIP's `__lane_id()` returns a thread's index within its warp, on AMD
+  (via `v_mbcnt_lo_u32_b32`, plus `v_mbcnt_hi_u32_b32` on wave64), NVIDIA
+  (`%laneid`) and the CPU backends (0). Getting the right answer on AMD needed
+  two fixes: inline constants -1 to -16 were encoded one too high (-1 went out
+  as 64), and GFX10+ kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so
+  kernels launch in wave32 as compiled
+  (Amrendra Singh, 2026-12-23)
+
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 

@@ -8303,6 +8303,9 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             }
         }
 
+        if (strcmp(cname, "__lane_id") == 0)
+            return BIR_MAKE_VAL(emit(L, BIR_LANE_ID, bir_type_int(L->M, 32), 0, 0));
+
         /* Warp vote: 2-arg (mask, pred) or 1-arg bare (pred) */
         {
             static const struct { const char *n; uint16_t op; int sync; } vtab[] = {

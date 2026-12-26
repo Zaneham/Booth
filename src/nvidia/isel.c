@@ -1520,6 +1520,9 @@ static void is_thread(uint32_t idx, const bir_inst_t *I)
         spec = (dim == 0) ? NV_SPEC_NCTAID_X :
                (dim == 1) ? NV_SPEC_NCTAID_Y : NV_SPEC_NCTAID_Z;
         break;
+    case BIR_LANE_ID:
+        spec = NV_SPEC_LANEID;
+        break;
     default:
         spec = NV_SPEC_TID_X;
         break;
@@ -3134,6 +3137,7 @@ static void isel_blk(uint32_t bir_bi)
         /* ---- Thread Model ---- */
         case BIR_THREAD_ID: case BIR_BLOCK_ID:
         case BIR_BLOCK_DIM: case BIR_GRID_DIM:
+        case BIR_LANE_ID:
             is_thread(idx, I); break;
 
         /* ---- Barriers ---- */
