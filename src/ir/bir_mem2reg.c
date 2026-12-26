@@ -22,7 +22,7 @@
 
 #define M2R_MAX_PROMOTE   256
 #define M2R_MAX_BLOCKS    4096
-#define M2R_MAX_PREDS     16
+#define M2R_MAX_PREDS     64   /* as BST_MAX_PREDS: a switch merge is wide */
 #define M2R_MAX_DF        64
 #define M2R_MAX_STACK     4096
 #define M2R_MAX_PHIS      8192

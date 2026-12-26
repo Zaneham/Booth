@@ -26,6 +26,9 @@ Booth — Changelog
   names a block with the same number
   (Zane Hambly, 2026-12-23)
 
+- #317: A switch with 16 to 63 cases no longer keeps its locals in memory
+  (antmhernandez, 2026-12-26)
+
 - #283: `kath run --cpu` passes any number of kernel arguments, through
   a small x86-64 trampoline
   (Zane Hambly, 2026-12-23)

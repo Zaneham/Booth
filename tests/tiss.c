@@ -662,3 +662,16 @@ static void iss245(void)
     PASS();
 }
 TH_REG("iss", 245, "triton types and constexprs come from use", iss245)
+
+static void iss317(void)
+{
+    CHEQ(th_run(BC_BIN " --ir tests/iss317.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "alloca") == NULL);
+    CHECK(strstr(obuf, "[switch.case.0: 1]") != NULL);
+    CHECK(strstr(obuf, "[switch.case.23: 70]") != NULL);
+    CHECK(strstr(obuf, "[switch.default: 99]") != NULL);
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss317.cu -o build/iss.ptx", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --amdgpu tests/iss317.cu -o build/iss.s", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 317, "#317 a wide switch leaves no slot on the stack", iss317)
