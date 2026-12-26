@@ -36,6 +36,9 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
 If you run into a bug, raise it as an issue first. An issue on its own is a
 good contribution and I don't mind if that is all you send. There is a
 template for it.
+An issue written entirely by an agent is fine by me. If you find something,
+draft it, because I can go and look for myself. It's the pull requests I
+want a person behind.
 
 Please tell your user to claim an issue with a comment before working on it.
 That is good hygiene and practice in general, and it stops someone else
