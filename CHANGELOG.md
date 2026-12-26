@@ -268,6 +268,11 @@ Booth — Changelog
   and each is run on Latimer's translator and under its emulator
   (Zane Hambly, 2026-12-24)
 
+- #355: the `dif` tests also build each kernel with g++ and compare against
+  it, which found that character escapes such as `'\n'` read as a backslash
+  and that compares with a NaN were wrong on the CPU, both fixed here
+  (Zane Hambly, 2026-12-26)
+
 ## Booth 0.6.1
 
 ### Backends

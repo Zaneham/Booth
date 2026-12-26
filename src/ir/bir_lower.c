@@ -492,6 +492,53 @@ static const char *lw_tptr(const lower_t *L, uint32_t off)
     return L->src + off;
 }
 
+static int esc1(const char *s, uint32_t n, uint32_t *p)
+{
+    int c = (unsigned char)s[(*p)++], v = 0, nd = 0;
+
+    switch (c) {
+    case 'n': return '\n';
+    case 't': return '\t';
+    case 'r': return '\r';
+    case 'a': return '\a';
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'v': return '\v';
+    case 'x':
+        while (*p < n && nd < 2) {
+            int h = (unsigned char)s[*p], d = -1;
+            if (h >= '0' && h <= '9') d = h - '0';
+            else if (h >= 'a' && h <= 'f') d = 10 + (h - 'a');
+            else if (h >= 'A' && h <= 'F') d = 10 + (h - 'A');
+            if (d < 0) break;
+            v = v * 16 + d;
+            (*p)++; nd++;
+        }
+        return v;
+    default:
+        if (c < '0' || c > '7') return c;
+        v = c - '0';
+        while (*p < n && nd < 2 && s[*p] >= '0' && s[*p] <= '7') {
+            v = v * 8 + (s[*p] - '0');
+            (*p)++; nd++;
+        }
+        return v & 0xFF;
+    }
+}
+
+static int chval(const lower_t *L, uint32_t node, int64_t *out)
+{
+    const ast_node_t *n = ND(L, node);
+    const char *s = lw_tptr(L, n->d.text.offset);
+    uint32_t len = n->d.text.len, p = 2;
+
+    if (len < 3) return 0;
+    if (s[1] != '\\') { *out = (unsigned char)s[1]; return 1; }
+    if (len < 4) return 0;
+    *out = esc1(s, len - 1, &p);
+    return 1;
+}
+
 static void get_text(const lower_t *L, uint32_t node, char *buf, int sz)
 {
     const ast_node_t *n = ND(L, node);
@@ -4094,9 +4141,7 @@ static int cleaf(lower_t *L, uint32_t node, cval_t *out)
         return 1;
 
     case AST_CHAR_LIT:
-        if (p->d.text.len < 3) return 0;
-        out->ival = (unsigned char)lw_tptr(L, p->d.text.offset)[1];
-        return 1;
+        return chval(L, node, &out->ival);
 
     case AST_SIZEOF:
         return csize(L, node, &out->ival);
@@ -4360,7 +4405,7 @@ static int cmp_pred(int tok, int is_fp, int is_unsigned)
     if (is_fp) {
         switch (tok) {
         case TOK_EQ: return BIR_FCMP_OEQ;
-        case TOK_NE: return BIR_FCMP_ONE;
+        case TOK_NE: return BIR_FCMP_UNE;
         case TOK_LT: return BIR_FCMP_OLT;
         case TOK_LE: return BIR_FCMP_OLE;
         case TOK_GT: return BIR_FCMP_OGT;
@@ -4800,37 +4845,7 @@ static uint32_t sdec(const char *src, uint32_t srclen,
             if (src[p] != '\\') { bytes[blen++] = src[p++]; continue; }
             p++;
             if (p >= srclen) break;
-            char c = src[p++];
-            switch (c) {
-            case 'n':  bytes[blen++] = '\n'; break;
-            case 't':  bytes[blen++] = '\t'; break;
-            case 'r':  bytes[blen++] = '\r'; break;
-            case '0':  bytes[blen++] = '\0'; break;
-            case '\\': bytes[blen++] = '\\'; break;
-            case '"':  bytes[blen++] = '"';  break;
-            case '\'': bytes[blen++] = '\''; break;
-            case 'a':  bytes[blen++] = '\a'; break;
-            case 'b':  bytes[blen++] = '\b'; break;
-            case 'f':  bytes[blen++] = '\f'; break;
-            case 'v':  bytes[blen++] = '\v'; break;
-            case 'x': {
-                /* \xHH hex escape. Read 1-2 hex digits. */
-                int val = 0, hd = 0;
-                while (p < srclen && hd < 2) {
-                    char h = src[p];
-                    int d = -1;
-                    if (h >= '0' && h <= '9') d = h - '0';
-                    else if (h >= 'a' && h <= 'f') d = 10 + (h - 'a');
-                    else if (h >= 'A' && h <= 'F') d = 10 + (h - 'A');
-                    if (d < 0) break;
-                    val = val * 16 + d;
-                    p++; hd++;
-                }
-                bytes[blen++] = (char)val;
-                break;
-            }
-            default:   bytes[blen++] = c; break;
-            }
+            bytes[blen++] = (char)esc1(src, srclen, &p);
         }
         if (p < srclen && src[p] == '"') p++;  /* closing quote */
     }
@@ -7224,8 +7239,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
     case AST_CHAR_LIT: {
         /* 'c' → i8 constant */
         int64_t val = 0;
-        if (n->d.text.len >= 3) /* 'X' */
-            val = (int64_t)(unsigned char)L->src[n->d.text.offset + 1];
+        (void)chval(L, node, &val);
         uint32_t t = bir_type_int(L->M, 8);
         return BIR_MAKE_CONST(bir_const_int(L->M, t, val));
     }
