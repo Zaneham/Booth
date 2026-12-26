@@ -194,31 +194,15 @@ I'm just one guy and I will review everything in due time. Booth isn't the only 
 
 Once you have two pull requests open, please send anything else you find as issues until one of them is merged. It helps me keep up with the reviews.
 
-If you use an LLM, that's fine, I use them too. Please keep AI trailers out
-of your commits (no `Co-Authored-By` for a model, no "Generated with" line),
-and write the PR description yourself as much as you can. A draft from a
-model is fine. I don't need every line explained, I just want to know a
-human was there.
+If you use an LLM, that's fine, I use them too. Please keep AI trailers out of your commits (no `Co-Authored-By` for a model, no "Generated with" line), and write the PR description yourself as much as you can. A draft from a model is fine. I don't need every line explained, I just want to know a human was there.
 
-Keep the description short and readable. A line or two of code to make a
-point is fine. Half the code base isn't, and neither is a walk through the
-diff and the tests, I can read those. Tell me what you came across, how you
-fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you
-found something funny along the way, or another bug you're going to file,
-say so.
+Keep the description short and readable. A line or two of code to make a point is fine. Half the code base isn't, and neither is a walk through the diff and the tests, I can read those. Tell me what you came across, how you fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you found something funny along the way, or another bug you're going to file, say so.
 
-It doesn't have to be perfect. You're more than welcome to write in your own
-language if English isn't your first or you aren't comfortable in it, and an
-LLM translation of what you wrote is perfectly fine. Spelling mistakes are
-fine too. I'm not here to be a dick.
+It doesn't have to be perfect. You're more than welcome to write in your own language if English isn't your first or you aren't comfortable in it, and an LLM translation of what you wrote is perfectly fine. Spelling mistakes are fine too. I'm not here to be a dick.
 
-I'm pouring my heart into this. I love compilers, I love historical
-programming, I love computers, and I think we all share that. We're all here
-to learn.
+I'm pouring my heart into this. I love compilers, I love historical programming, I love computers, and I think we all share that. We're all here to learn.
 
-If it's your first PR here, I'd love to know how you came across Booth. Was
-it a blog, a site, or just browsing GitHub? Have you used it on your own
-kernels? Tell me in the PR.
+If it's your first PR here, I'd love to know how you came across Booth. Was it a blog, a site, or just browsing GitHub? Have you used it on your own kernels? Tell me in the PR.
 
 ## Changelog
 
