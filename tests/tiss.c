@@ -366,6 +366,24 @@ static void iss339(void)
 }
 TH_REG("iss", 339, "unary +, - and ~ promote their operand", iss339)
 
+static void iss341(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    static const char *const arg[] = { "i32:0 f32:0.5", "i32:0 f32:0" };
+    static const int32_t want[2][8] = {
+        { 1, 1, 6, 1, 3, 0, 3, 3 },
+        { 1, 1, 6, 0, 4, 1, 0, 0 },
+    };
+    int32_t o[8];
+
+    for (int i = 0; i < 4; i++) {
+        CHECK(is_obj("tests/iss341.cu", "k", opt[i & 1], arg[i >> 1], o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], want[i >> 1][j]);
+    }
+    PASS();
+}
+TH_REG("iss", 341, "a value used as a bool is compared with zero", iss341)
+
 /* The saxpy launcher's kernarg struct must match emit.c's offsets: n at 24,
  * hidden dispatch args from 32. tests/launch_saxpy_layout.c fails to compile
  * if they drift, so this compiles it and expects success. */

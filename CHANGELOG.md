@@ -109,6 +109,11 @@ Booth — Changelog
   `tl.?`
   (Goldloli, 2026-12-21)
 
+- #341: a value turned into a `bool` is compared with zero. It used to keep
+  its low bit, so `bool b = 2` was false, and a float condition was read as if
+  it were an integer
+  (Raahil Russell, 2026-12-24)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused
