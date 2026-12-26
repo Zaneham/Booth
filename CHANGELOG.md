@@ -262,6 +262,11 @@ Booth — Changelog
 - #366: Triton kernels get their parameter types and constexpr values from the
   file, not from parameter names (Zane Hambly, 2026-12-26)
 
+- #362: In Triton, `x.to(dtype)` and `tl.cast(x, dtype)` convert between
+  floats and ints instead of stopping at E135 or E126, and `x.to(w.dtype)`
+  takes the type of `w`. A cast to an int narrower than 32 bits is refused
+  (trxphxle, 2026-12-26)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
