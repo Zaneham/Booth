@@ -435,6 +435,13 @@ typedef struct {
     uint32_t        node_sym_aux[TN_MAX_NODES];
     tn_shape_t      node_shape[TN_MAX_NODES];
     int32_t         node_const_val[TN_MAX_NODES];   /* >=0 = known; -1 = dynamic */
+    uint8_t         cx_ext[TN_MAX_NODES];
+
+    const char     *rk;
+    uint32_t        rkl;
+    int32_t         rv[32];
+    uint8_t         rvs[32];
+    int             nfn;
 
     bc_error_t      errors[BC_MAX_ERRORS];
     int             num_errors;
@@ -495,8 +502,15 @@ typedef struct {
      * produced. Resolves Name references back to the value their
      * declaring node generated. */
     uint32_t        node_val[TN_MAX_NODES];
+    uint8_t         pyint[TN_MAX_NODES];    /* built solely from Python ints */
 
     int             loopd;
+
+    uint8_t         pk[TN_MAX_NODES];
+    uint8_t         pf[TN_MAX_NODES];
+    uint8_t         pr[TN_MAX_NODES];
+    uint8_t         pev[32];
+    uint8_t         pcx[32];
     uint8_t         vald[TN_MAX_NODES];
 
     /* Rank-2 (and rank-1) tiles in a kernel that uses tl.dot are

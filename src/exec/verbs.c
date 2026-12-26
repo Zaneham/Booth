@@ -94,7 +94,11 @@ static void tmppath(char *buf, size_t n, const char *base, const char *ext)
 /* target name -> the backend flag that selects it and the artefact extension. */
 static const char *t_flag(const char *target)
 {
+#if defined(__riscv) && __riscv_xlen == 64
+    if (streq(target, "cpu"))   return "--rv64";
+#else
     if (streq(target, "cpu"))   return "--cpu";
+#endif
     if (streq(target, "nvptx")) return "--nvidia-ptx";
     return NULL;
 }
@@ -222,13 +226,18 @@ static int cvt_ml(const char *file, char *out, size_t n)
 /* ---- compile through kath_compile ---- */
 
 static const char *g_opt;
+static const char *g_rarg;
 
 static int compile3(const char *ffe, const char *bflag, const char *file,
                     const char *out, kath_out_t *ko)
 {
-    char *av[8]; int n = 0;
+    char *av[10]; int n = 0;
     av[n++] = (char *)"kath";
     if (ffe)   av[n++] = (char *)ffe;
+    if (ffe && g_rarg && streq(ffe, "--triton")) {
+        av[n++] = (char *)"--tn-run";
+        av[n++] = (char *)g_rarg;
+    }
     if (bflag) av[n++] = (char *)bflag;
     if (g_opt) av[n++] = (char *)g_opt;
     av[n++] = (char *)file;
@@ -301,7 +310,20 @@ static int verb_run(int argc, char **argv)
         if (bflag == NULL) { fprintf(stderr, "kath run: no run target '%s'\n", target); return 2; }
         tmppath(tmp, sizeof tmp, "run", t_ext(target));
         kath_out_t ko; memset(&ko, 0, sizeof ko);
-        if (build_source(file, bflag, tmp, &ko) != 0) {
+        char rarg[512]; size_t rl = 0; int rfit;
+        rfit = snprintf(rarg, sizeof rarg, "%s:", kernel ? kernel : "");
+        rl = (rfit > 0 && (size_t)rfit < sizeof rarg) ? (size_t)rfit : 0;
+        for (int q = 0; q < nspec && rl > 0; q++) {
+            if (strncmp(specs[q], "i32:", 4) != 0) continue;
+            rfit = snprintf(rarg + rl, sizeof rarg - rl, "%d=%ld,", q,
+                            strtol(specs[q] + 4, NULL, 0));
+            if (rfit <= 0 || (size_t)rfit >= sizeof rarg - rl) { rl = 0; break; }
+            rl += (size_t)rfit;
+        }
+        g_rarg = rl > 0 ? rarg : NULL;
+        int brc = build_source(file, bflag, tmp, &ko);
+        g_rarg = NULL;
+        if (brc != 0) {
             fprintf(stderr, "kath run: build failed\n"); remove(tmp); return 1;
         }
         if (kernel == NULL) {

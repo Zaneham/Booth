@@ -17,6 +17,18 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #199: Loop-invariant code motion (`-flicm`, on from `-O2`) lifts an
+  instruction out of a loop when its operands do not change across trips,
+  so it runs once instead of every iteration. Pure arithmetic may move
+  speculatively; a divide or a load only moves when it dominates every
+  loop exit, and a load also needs a loop that writes no memory
+  (Torch4084, 2026-12-23)
+
+- #197: jump threading follows a branch through a `phi` of `i1` instead
+  of stopping at constants, so `while (a && b)` and `||` branch on the
+  compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
+  NVIDIA PTX gets the pass too (Torch4084, 2026-12-23)
+
 - #273: mem2reg no longer leaves a slot on the stack when a ternary's phi
   names a block with the same number
   (Zane Hambly, 2026-12-23)
@@ -24,6 +36,9 @@ Booth — Changelog
 - #283: `kath run --cpu` passes any number of kernel arguments, through
   a small x86-64 trampoline
   (Zane Hambly, 2026-12-23)
+
+- #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
+  (Zane Hambly, 2026-12-24)
 
 ### Backends
 
@@ -60,6 +75,28 @@ Booth — Changelog
   offsets
   (jay23606, 2026-12-21)
 
+- #303: RV64 kernels with a frame over 2 KB no longer move the stack pointer
+  the wrong way
+  (Zane Hambly, 2026-12-24)
+
+- #344: an AMD kernel's symbol is the size of its own code instead of running
+  to the end of `.text`, which Latimer refused in files with more than one
+  kernel
+  (Zane Hambly, 2026-12-25)
+- #325: on NVIDIA, a byte held in a 16-bit register is masked before it is
+  widened, compared, divided, shifted right or tested, so
+  `(unsigned char)(t + 250)` is 2 and not 258. Casts between bytes or shorts
+  and 64-bit ints compile there too. On every backend a byte or short used
+  as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
+  `__ffs` or `__brev` is promoted to `int` first
+  (Dan, 2026-12-24)
+
+### Tenstorrent
+
+- #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
+  is set, no `SEMINIT`
+  (Zane Hambly, 2026-12-24)
+
 ### Frontend
 
 - #299: In Triton, a `for` loop with a run-time step follows the sign of the
@@ -68,11 +105,38 @@ Booth — Changelog
   did not run as written
   (jay23606, 2026-12-23)
 
+- #256: CUDA switches keep cases and `default` past the 64th label. Large
+  switches also keep their local variables when the control-flow graph
+  exceeds mem2reg’s edge limit
+  (Prajwal Ghadge; reported by 0xr3kt, 2026-12-23)
+
+- #321: `continue` inside a `switch` goes on with the loop around it. It
+  jumped to the start of the function
+  (Raahil Russell, 2026-12-24)
+
+- #220: In Triton, the `min`, `max` and `abs` builtins lower to
+  `tl.minimum`, `tl.maximum` and `tl.abs` instead of stopping at
+  "intrinsic tl.?". They were in the builtin table with no intrinsic id,
+  so the lowerer saw id 0 and named the missing intrinsic `?`. A builtin
+  that still has no id (`len`) now reports its own spelling instead of
+  `tl.?`
+  (Goldloli, 2026-12-21)
+
+- #341: a value turned into a `bool` is compared with zero. It used to keep
+  its low bit, so `bool b = 2` was false, and a float condition was read as if
+  it were an integer
+  (Raahil Russell, 2026-12-24)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused
   with E134
   (Dan, 2026-12-22)
+
+- #324: both arms of `?:` are converted to their common type. The result
+  used to take the type of the first arm and leave the other one as it was,
+  so `c ? 3 : f` gave the bits of the float read as an integer
+  (Raahil Russell, 2026-12-24)
 
 - #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
   and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
@@ -82,11 +146,26 @@ Booth — Changelog
   `x != x` stays false for a NaN on that target
   (Claniel, 2026-12-22)
 
+- #340: a `case` label is a constant of the type the selector promotes to.
+  NVIDIA refused a `switch` on a `char` or `short`, and at `-O0` a negative
+  label was compared with the number of an instruction on AMD and NVIDIA
+  (Raahil Russell, 2026-12-24)
+
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
   as an `if`/`else` whose iterable must be `range()`. It still does not lower;
   real if/else support is #193
   (SubQ, 2026-12-21)
+
+- #227: In Triton, `//` rounds down and `%` follows the divisor's sign for
+  integer literals, folded `tl.constexpr` values and their integer expressions.
+  Runtime scalars and tile elements still truncate
+  (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
+
+- #342: an enumerator can be given a constant expression. Anything but a
+  plain literal, `-5` included, was ignored and the enumerator got the next
+  value in line. One Booth cannot fold is now an error
+  (Raahil Russell, 2026-12-24)
 
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
@@ -98,6 +177,11 @@ Booth — Changelog
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
+
+- #339: unary `+`, `-` and `~` promote a narrow operand to `int` first. With
+  `c` an `unsigned char` of 200, `~c` was 55 and `+c` was -56, and `-(a < b)`
+  was 1
+  (Raahil Russell, 2026-12-24)
 
 - #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
   type. It used to subtract from the address as an integer, so
@@ -114,10 +198,23 @@ Booth — Changelog
   `-2147483648` still lowers
   (jzps333, 2026-12-22)
 
+- #192: In Triton, `break`, `continue`, assigning to anything but a plain
+  name (`r[0] = 5.0`), and a `range()` whose constant step is zero or
+  negative are refused. They used to compile and do nothing, or loop forever
+  for a step of 0. `tl.arange(1, 5)` starts at 1 instead of 0
+  (kaanuunl, 2026-12-21)
+
 - #190: In Triton, an int operand of a float operation is converted with
   `sitofp` first. `x * offs`, `x + n`, `x < n`, `tl.abs` and `tl.maximum` on
   ints used to run a float op on the int's bits
   (kaanuunl, 2026-12-19)
+
+- #187: In Triton, assigning a tile to a name again rebinds it, so
+  `acc = acc + tl.dot(a, b)` stores the sum instead of zeros, in a loop too.
+  Reading a `tl.zeros` or `tl.full` tile gives its values; `acc * 2.0` used
+  to multiply the address. A tile that would have to be carried round a loop
+  and did not start from one of those is refused with E141
+  (TheNetherWatcher, 2026-12-22)
 
 - #203: In Triton, `-x` on a float lowers to `fsub` instead of an integer
   subtract on its bits, so `-2.5` is `-2.5` again, and `~mask` flips the
@@ -125,6 +222,11 @@ Booth — Changelog
   side instead of treating both 0 and 1 as true. `~` on a plain int is
   unchanged
   (lumpenop, 2026-12-19)
+
+- #343: `a op= b` is worked out in the type `a op b` has and then converted
+  to the type of `a`. `b` was converted first, so `i *= 1.5f` multiplied by
+  1, and `>>=` on an `unsigned char` of 200 shifted in ones
+  (Raahil Russell, 2026-12-24)
 
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
@@ -160,6 +262,19 @@ Booth — Changelog
   stopping at E095
   (GengYunTien, 2026-12-05)
 
+- #302: `mask=` on `tl.load` and `tl.store` is honoured, on one-lane kernels
+  and on 2-D tiles, with `other=` or zero for the lanes left out
+  (Zane Hambly, 2026-12-24)
+
+- #281: Comparing two ints of different widths converts both to the type C
+  compares them in, so `int < int64_t` builds for AMD instead of being
+  refused. The other targets built it with the operands as they were and
+  the sign of the left one, which could give the wrong answer. `-1 < 1u` is
+  false now, as in C
+  (tlmreact, 2026-12-23)
+- #366: Triton kernels get their parameter types and constexpr values from the
+  file, not from parameter names (Zane Hambly, 2026-12-26)
+
 ### CI and tests
 
 - #253: a `dif` test family that builds each kernel several ways and
@@ -169,6 +284,16 @@ Booth — Changelog
 
 - #283: the comment count in `make rules` reports and no longer fails
   (Zane Hambly, 2026-12-23)
+
+- #295: Latimer finally joins the CI! Every test kernel is built as hsaco
+  for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
+  and each is run on Latimer's translator and under its emulator
+  (Zane Hambly, 2026-12-24)
+
+- #355: the `dif` tests also build each kernel with g++ and compare against
+  it, which found that character escapes such as `'\n'` read as a backslash
+  and that compares with a NaN were wrong on the CPU, both fixed here
+  (Zane Hambly, 2026-12-26)
 
 ## Booth 0.6.1
 

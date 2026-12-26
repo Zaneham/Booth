@@ -11,6 +11,7 @@
 #include "bir_dce.h"
 #include "bir_wide.h"
 #include "bir_cse.h"
+#include "bir_licm.h"
 #include "amdgpu.h"
 #include "sched.h"
 #include "verify.h"
@@ -150,6 +151,10 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
         if (!cfg->no_dce)   bir_dce(bir);
+    }
+    if (!cfg->no_licm) {
+        bir_licm(bir);
+        if (!cfg->no_dce) bir_dce(bir);
     }
     if (!cfg->no_cse) {
         if (be_active() != NULL && (be_active()->feats & BE_F_ANYCFG) != 0)
@@ -420,12 +425,13 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 8
+#define NPASS 9
 
 static const char *const PASSN[NPASS] = {
-    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse"
+    "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse",
+    "licm"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -468,9 +474,9 @@ static void usage(const char *prog)
         "                only for now; soft-float runtime not yet linked.\n"
         "  -O0           No optimisation passes\n"
         "  -O1           sroa, mem2reg, cfold, cse, dce, regalloc\n"
-        "  -O2           -O1 and scheduling (default)\n"
+        "  -O2           -O1 and scheduling and licm (default)\n"
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
-        "  -fno-<pass>   mem2reg, cfold, cse, dce, sched, regalloc. Or off.\n"
+        "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
@@ -480,7 +486,9 @@ static void usage(const char *prog)
         "                registration ABI. Pair with --fatbin.\n"
         "  --fatbin <f>  The fatbin --cuda-host registers from a constructor\n"
         "  -I <dir>      Add include search path\n"
-        "  -D <name[=val]> Define a preprocessor macro\n"
+        "  -D <name[=val]> Define a preprocessor macro\n", prog);
+    /* Split: a single literal is capped at 4095 characters by C99. */
+    fprintf(stderr,
         "  --amdgpu      Compile to AMDGCN assembly (default: gfx1100)\n"
         "  --amdgpu-bin  Compile to AMDGPU ELF code object (.hsaco)\n"
         "  --tt-chip C   Tenstorrent part: wormhole or blackhole "
@@ -525,7 +533,7 @@ static void usage(const char *prog)
         "  --lang <file> Load translated error messages\n"
         "  --version     Print version and exit\n"
         "  --help        Show this message\n"
-        "\n", prog);
+        "\n");
 }
 
 int kath_compile(int argc, char *argv[], kath_out_t *out)
@@ -545,6 +553,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int mode_tdf_fission = 0;
     int mode_hip = 0;
     int mode_triton = 0;        /* Triton frontend: see TRITON NOTES below */
+    const char *tn_run = NULL;
     int mode_bir_in = 0;        /* BIR text in: see BIR NOTES below */
     int mode_chost = 0;
     const char *fat_file = NULL;
@@ -556,9 +565,10 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_ra = 0;
     int wide = -1;
     int no_cse = 0;
+    int no_licm = 0;
     int olvl = 2;
     int orc = 0;
-    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -607,6 +617,8 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             mode_hip = 1;
         else if (strcmp(argv[i], "--triton") == 0)
             mode_triton = 1;
+        else if (strcmp(argv[i], "--tn-run") == 0 && i + 1 < argc)
+            tn_run = argv[++i];
         else if (strcmp(argv[i], "--tt-chip") == 0 && i + 1 < argc) {
             if (td_pchip(argv[++i], &tt_chip) != BC_OK) {
                 fprintf(stderr, "unknown Tenstorrent chip: %s "
@@ -677,6 +689,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         no_dce = !on[3]; no_sched = !on[4]; no_ra = !on[5];
         wide = want[6];
         no_cse = !on[7];
+        no_licm = !on[8];
     }
 
     if (nfile == 0) {
@@ -747,6 +760,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_cfold   = no_cfold;
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
+        cfg.no_licm    = no_licm;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
@@ -813,6 +827,24 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                     return 1;
                 }
                 tn_sema_init(tns, tnp);
+                if (tn_run) {
+                    const char *q = strchr(tn_run, ':');
+                    tns->rk = tn_run;
+                    tns->rkl = q ? (uint32_t)(q - tn_run) : 0;
+                    q = q ? q + 1 : tn_run;
+                    for (int g = 0; g < 32 && *q; g++) {
+                        char *e;
+                        unsigned long at = strtoul(q, &e, 10);
+                        long v;
+                        if (*e != '=') break;
+                        v = strtol(e + 1, &e, 10);
+                        if (at < 32 && v >= 0 && v <= 0x7FFFFFFF) {
+                            tns->rv[at] = (int32_t)v;
+                            tns->rvs[at] = 1;
+                        }
+                        q = *e == ',' ? e + 1 : e;
+                    }
+                }
                 int src_code = tn_sema(tns);
                 bc_diag(file, source_buf, tns->errors, tns->num_errors);
                 if (mode_ir || want_backend) {
@@ -840,6 +872,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_cfold   = no_cfold;
                         cfg.no_dce     = no_dce;
                         cfg.no_cse     = no_cse;
+                        cfg.no_licm    = no_licm;
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
@@ -916,6 +949,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_cfold   = no_cfold;
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
+        cfg.no_licm    = no_licm;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;

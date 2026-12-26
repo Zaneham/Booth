@@ -87,6 +87,10 @@ Check `Issues` for current priorities. In general the most impactful areas are:
 
 If you're not sure whether something is worth a PR, open an issue. I also love to, as we say here in New Zealand, spin a few yarns. A quick conversation up front saves everyone time.
 
+Please claim an issue with a comment before you start on it. It's good practice anyway, and it stops two people working on the same thing, one of whom could be me. I put up a lot of issues as my own list of things to get done, so I may already be on it. If you're just looking for something to do, the issues with a milestone attached and the older ones are the priority.
+
+If you run into a bug, an issue is a perfectly good contribution by itself.
+
 ## Backends
 
 Booth generates code for the following targets. This is codegen support; the silicon it's actually been run and validated on is listed in [docs/hardware.md](docs/hardware.md).
@@ -186,6 +190,22 @@ fork the repo, make a branch off `master`, send a PR. Multiple small PRs are eas
 
 Commits before PR merge can have any history shape you like: squash, rebase, merge commits, all fine. The squash at merge time flattens it all down. Write the commit message you want to see in `master`'s log.
 
+I'm just one guy and I will review everything in due time. Booth isn't the only thing I work on. I'm a regular contributor to LLVM and OCaml, I've been contributing to Mesa and a few other places, I maintain another open source project, I do some contracting, and I have my own historical programming on the side. So I may just be off on a different project for a bit. If you have a pull request open and haven't heard back in one to two weeks, ping me and I'll reply as soon as I can.
+
+Once you have two pull requests open, please send anything else you find as issues until one of them is merged. It helps me keep up with the reviews.
+
+There's a [template](.github/pull_request_template.md) for the PR description and [one for bugs](.github/ISSUE_TEMPLATE/bug.md). If you work with an agent, there's a [skill](.agents/skills/create-mre/SKILL.md) it can use to cut a failing kernel down to the smallest one that still shows the bug, and [another](.agents/skills/fix-issue/SKILL.md) that goes from the issue to the pull request.
+
+If you use an LLM, that's fine, I use them too. Please keep AI trailers out of your commits (no `Co-Authored-By` for a model, no "Generated with" line), and write the PR description yourself as much as you can. A draft from a model is fine. I don't need every line explained, I just want to know a human was there.
+
+Keep the description short and readable. A line or two of code to make a point is fine. Half the code base isn't, and neither is a walk through the diff and the tests, I can read those. Tell me what you came across, how you fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you found something funny along the way, or another bug you're going to file, say so.
+
+It doesn't have to be perfect. You're more than welcome to write in your own language if English isn't your first or you aren't comfortable in it, and an LLM translation of what you wrote is perfectly fine. Spelling mistakes are fine too. I'm not here to be a dick.
+
+I'm pouring my heart into this. I love compilers, I love historical programming, I love computers, and I think we all share that. We're all here to learn.
+
+If it's your first PR here, I'd love to know how you came across Booth. Was it a blog, a site, or just browsing GitHub? Have you used it on your own kernels? Tell me in the PR.
+
 ## Changelog
 
 Any user-visible change should come with a `CHANGELOG.md` entry, added under
@@ -204,6 +224,9 @@ is organised by date, so entries carry one too. Credit reviewers and bug reporte
 
 At release time these entries get gathered into the prose summary that heads
 each dated section, so write them as if someone else will read them cold.
+
+Keep it to one short sentence. Say what changed for someone using Booth, not
+how it works or why it was wrong. If it runs past two lines, it's too long.
 
 Small changes such as typo fixes, comment tidying or `.gitignore` additions
 don't need an entry. Apply the **`no-changelog-needed`** label to the PR and CI
