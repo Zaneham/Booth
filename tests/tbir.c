@@ -181,7 +181,7 @@ static void bir07(void)
 
     CHNE(write_tmp(mem_mod), 0);
     snprintf(cmd, sizeof cmd,
-             "%s --bir-in --ir --no-mem2reg --no-cfold --no-cse --no-dce --no-sroa %s",
+             "%s --bir-in --ir --no-mem2reg --no-cfold --no-cse --no-dce --no-sroa --no-licm %s",
              BC_BIN, TMP);
     CHEQ(th_run(cmd, bbuf, (int)sizeof bbuf), 0);
     trim(bbuf);

@@ -5,6 +5,31 @@
 
 static char obuf[TH_BUFSZ];
 
+/* Occurrences of needle inside the block that starts at label, which
+ * ends at the next blank line. -1 when the label is not there. */
+static int bcnt(const char *ir, const char *label, const char *needle)
+{
+    const char *b = strstr(ir, label);
+    const char *e;
+    int n = 0;
+
+    if (b == NULL) return -1;
+    e = strstr(b, "\n\n");
+    for (const char *p = strstr(b, needle);
+         p != NULL && (e == NULL || p < e); p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+/* Same as bcnt, but starting at `from` so a later function can be
+ * checked after an earlier one with the same block labels. */
+static int bcnt_from(const char *ir, const char *from, const char *label,
+                     const char *needle)
+{
+    const char *s = strstr(ir, from);
+    return s == NULL ? -1 : bcnt(s, label, needle);
+}
+
 static int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
@@ -285,6 +310,34 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     fclose(f);
     return got == 8;
 }
+
+/* #199: a * b does not change across the loop, so LICM lifts it into
+ * the preheader and DCE drops the body's copy. -fno-licm keeps it where
+ * the frontend put it, and both builds must agree on the answer. */
+static void iss199(void)
+{
+    int32_t a[8], b[8];
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt(obuf, "\nentry:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nentry:\n", "= mul i32 %1, %2"), 1);
+
+    CHEQ(th_run(BC_BIN " --ir -fno-licm tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:3 i32:5", a));
+    CHECK(is_obj("tests/iss199.cu", "licm", "-fno-licm", "i32:3 i32:5", b));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], b[i]);
+    for (int i = 0; i < 8; i++) CHEQ(a[i], 66);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:-2 i32:7", a));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], -50);
+    PASS();
+}
+TH_REG("iss", 199, "an invariant multiply leaves the loop", iss199)
 
 static void iss342(void)
 {

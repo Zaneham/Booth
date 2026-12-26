@@ -17,6 +17,13 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #199: Loop-invariant code motion (`-flicm`, on from `-O2`) lifts an
+  instruction out of a loop when its operands do not change across trips,
+  so it runs once instead of every iteration. Pure arithmetic may move
+  speculatively; a divide or a load only moves when it dominates every
+  loop exit, and a load also needs a loop that writes no memory
+  (Torch4084, 2026-12-23)
+
 - #197: jump threading follows a branch through a `phi` of `i1` instead
   of stopping at constants, so `while (a && b)` and `||` branch on the
   compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
