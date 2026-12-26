@@ -492,6 +492,35 @@ static void s_bind_assign_target(tn_sema_t *S, uint32_t target_idx,
     s_walk(S, target_idx);
 }
 
+/* Check float() even in arguments that lowering can skip, such as other=
+ * on an unmasked load. Adjacent strings share a node but not a token. */
+static void s_float(tn_sema_t *S, uint32_t call)
+{
+    const tn_parse_t *P = S->parser;
+    uint32_t fn = s_kid(S, call, 0);
+    if (S->node_sym_kind[fn] != TN_SYM_TYPE || P->nodes[fn].kind != TN_NK_NAME)
+        return;
+    const tn_tok_t *name = s_name_tok(S, fn);
+    if (!name || name->len != 5 || memcmp(P->lex->src + name->off, "float", 5))
+        return;
+
+    uint32_t arg = s_nkids(&P->nodes[call]) == 2 ? s_kid(S, call, 1) : 0;
+    const tn_node_t *n = &P->nodes[arg];
+    if (arg && n->kind == TN_NK_LITERAL && n->flags == TN_LIT_STRING &&
+        n->tok_len == 1 && n->tok_off < P->lex->num_tokens) {
+        const tn_tok_t *t = &P->lex->tokens[n->tok_off];
+        const char *s = P->lex->src + t->off;
+        int pos = t->len == 5 && memcmp(s + 1, "inf", 3) == 0;
+        int nan = t->len == 5 && memcmp(s + 1, "nan", 3) == 0;
+        int neg = t->len == 6 && memcmp(s + 1, "-inf", 4) == 0;
+        if ((pos || nan || neg) && (s[0] == '\'' || s[0] == '"')) {
+            s_annotate(S, fn, TN_SYM_TYPE, TN_TLI_FLOAT32);
+            return;
+        }
+    }
+    s_err(S, 135, name, "float() expects 'inf', '-inf' or 'nan'");
+}
+
 /* Walk a single AST node, recursing into children and handling the
  * structural roles each node kind plays in name resolution. */
 
@@ -811,6 +840,7 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
         for (uint32_t i = 0; i < nk; i++) {
             s_walk(S, s_kid(S, node_idx, i));
         }
+        if (n->kind == TN_NK_CALL && nk > 0) s_float(S, node_idx);
         return;
     }
 }
@@ -1372,7 +1402,9 @@ static tn_shape_t s_infer_expr(tn_sema_t *S, uint32_t node_idx)
             for (uint32_t i = 1; i < nk; i++) {
                 (void)s_infer_expr(S, s_kid(S, node_idx, i));
             }
-            result = s_scalar(0);
+            if (S->node_sym_kind[callee] == TN_SYM_TYPE &&
+                P->nodes[callee].kind == TN_NK_NAME)
+                result = s_scalar((int)S->node_sym_aux[callee]);
         }
         break;
     }
