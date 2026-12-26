@@ -45,6 +45,7 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"reshape",         TN_TLI_RESHAPE,       0},
     {"trans",           TN_TLI_TRANS,         0},
     {"where",           TN_TLI_WHERE,         0},
+    {"cast",            TN_TLI_CAST,          0},
     {"sum",             TN_TLI_SUM,           0},
     {"max",             TN_TLI_MAX,           0},
     {"min",             TN_TLI_MIN,           0},
@@ -413,7 +414,16 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
 
     uint32_t base = (n->num_kids > 0) ? n->kids[0] : 0;
     if (base == 0 || base >= P->num_nodes) return;
-    if (S->node_sym_kind[base] != TN_SYM_MODULE) return;
+    if (S->node_sym_kind[base] != TN_SYM_MODULE) {
+        /* x.to(dtype) is tl.cast(x, dtype) with the value in front. */
+        uint32_t mt = n->tok_off + n->flags;
+        if (mt < P->lex->num_tokens &&
+            P->lex->tokens[mt].kind == TN_TOK_IDENT &&
+            P->lex->tokens[mt].len == 2 &&
+            memcmp(P->lex->src + P->lex->tokens[mt].off, "to", 2) == 0)
+            s_annotate(S, node_idx, TN_SYM_INTRINSIC, TN_TLI_CAST);
+        return;
+    }
     int mod_id = (int)S->node_sym_aux[base];
     if (mod_id != TN_MOD_TL && mod_id != TN_MOD_MATH &&
         mod_id != TN_MOD_TLMATH) return;
@@ -1122,6 +1132,38 @@ static void s_set_shape(tn_sema_t *S, uint32_t node_idx, tn_shape_t sh)
     S->node_shape[node_idx] = sh;
 }
 
+/* A cast keeps the shape of its value and takes the dtype it names.
+ * x.to(dtype) carries the value as the base of the callee, tl.cast(x, dtype)
+ * as the first argument. x.dtype names the dtype of x. */
+
+static tn_shape_t s_cast_shape(tn_sema_t *S, uint32_t call_idx, uint32_t nk)
+{
+    const tn_parse_t *P = S->parser;
+    uint32_t base = s_kid(S, s_kid(S, call_idx, 0), 0);
+    int fn = S->node_sym_kind[base] == TN_SYM_MODULE;
+    uint32_t vn = fn ? 0 : base;
+    uint32_t dn = 0;
+
+    for (uint32_t i = 1; i < nk; i++) {
+        uint32_t k = s_kid(S, call_idx, i);
+        if (P->nodes[k].kind == TN_NK_KEYWORD) k = s_kid(S, k, 0);
+        if (vn == 0) vn = k;
+        else if (dn == 0) dn = k;
+    }
+    if (vn == 0 || vn >= P->num_nodes) return s_scalar(0);
+
+    tn_shape_t sh = s_infer_expr(S, vn);
+    int dt = 0;
+    if (dn != 0 && dn < P->num_nodes) {
+        if (S->node_sym_kind[dn] == TN_SYM_TYPE)
+            dt = s_intrinsic_dtype((int)S->node_sym_aux[dn]);
+        else if (P->nodes[dn].kind == TN_NK_ATTR)
+            dt = s_infer_expr(S, s_kid(S, dn, 0)).dtype;
+    }
+    sh.dtype = (uint8_t)dt;
+    return sh;
+}
+
 /* Shape rule for an intrinsic Call. */
 
 static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
@@ -1163,6 +1205,9 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
         if (nk < 2) return s_scalar(0);
         return s_infer_expr(S, s_kid(S, call_idx, 1));
     }
+
+    case TN_TLI_CAST:
+        return s_cast_shape(S, call_idx, nk);
 
     case TN_TLI_BROADCAST_TO: {
         int dims[2] = {0, 0};
