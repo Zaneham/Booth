@@ -23,6 +23,13 @@ def pick(out, keep, n, BLOCK: tl.constexpr):
     tl.store(out + offs, tl.where(k, 1.0, 2.0), mask=offs < n)
 
 
+@triton.jit
+def both(out, src, n, BLOCK: tl.constexpr = 8):
+    offs = tl.arange(0, BLOCK)
+    a, b = src + offs, out + offs
+    tl.store(b, tl.load(a), mask=offs < n)
+
+
 @triton.autotune(configs=configs(), key=['n'])
 @triton.jit
 def tuned(out, n, WIDE: tl.constexpr):
