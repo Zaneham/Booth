@@ -69,6 +69,11 @@ Booth — Changelog
   no longer add v0 to the offset
   (Zane Hambly, 2026-12-23)
 
+- #322: on AMD, a value that comes together from more than two places keeps
+  all of them. Only the first two were copied, so the later cases of a
+  `switch` gave whatever the register held before
+  (Raahil Russell, 2026-12-24)
+
 - #230: the saxpy example's launcher laid out its kernel arguments wrongly.
   It read `n` at byte 20, where the emitter puts it at 24, and left out the
   hidden dispatch fields. Its kernarg buffer now matches the emitter's
