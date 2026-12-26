@@ -592,6 +592,28 @@ static nv_opnd_t cobit(nv_opnd_t o, uint8_t want)
     return d;
 }
 
+/* A byte sits in a 16-bit register and only the low half is any good,
+ * so whoever reads it wider fills in the top half first. */
+static nv_opnd_t ex8(uint32_t v, nv_opnd_t s, int sgn)
+{
+    uint32_t ty = vtyof(v);
+    nv_opnd_t w, l, r;
+
+    if (tykind(ty) != BIR_TYPE_INT || S.bir->types[ty].width != 8u) return s;
+    if (s.kind != NV_MOP_REG)
+        return mop_imm(sgn ? (int32_t)(int8_t)s.imm : (s.imm & 0xFF));
+    w = cofit(s, NV_RF_U32, 0);
+    r = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
+    if (!sgn) {
+        em1(NV_AND_B32, r, w, mop_imm(0xFF));
+        return r;
+    }
+    l = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
+    em1(NV_SHL_B32, l, w, mop_imm(24));
+    em1(NV_SHR_S32, r, l, mop_imm(24));
+    return r;
+}
+
 /* ---- Integer Arithmetic ---- */
 
 static void is_iarith(uint32_t idx, const bir_inst_t *I, uint16_t o32,
@@ -603,8 +625,14 @@ static void is_iarith(uint32_t idx, const bir_inst_t *I, uint16_t o32,
 
     rf = promo(d0.rfile == NV_RF_PRED ? bir_rfile(I->type) : d0.rfile);
     d = (d0.rfile == rf) ? d0 : mop_reg(rf, new_vreg(rf));
-    a = cofit(rslv(I->operands[0]), rf, sgn);
-    b = cofit(rslv(I->operands[1]), rf, sgn);
+    a = rslv(I->operands[0]);
+    b = rslv(I->operands[1]);
+    if (I->op != BIR_ADD && I->op != BIR_SUB && I->op != BIR_MUL) {
+        a = ex8(I->operands[0], a, sgn);
+        b = ex8(I->operands[1], b, sgn);
+    }
+    a = cofit(a, rf, sgn);
+    b = cofit(b, rf, sgn);
     em1((rf == NV_RF_U64) ? o64 : o32, d, a, b);
     if (d0.rfile != rf) cocpy(d0, d, sgn);
 }
@@ -680,15 +708,16 @@ static void is_bitop(uint32_t idx, const bir_inst_t *I)
 
     if (rf == NV_RF_U16) rf = NV_RF_U32;
     d = (d0.rfile == rf) ? d0 : mop_reg(rf, new_vreg(rf));
-    a = (d0.rfile == rf) ? cobit(rslv(I->operands[0]), rf)
-                         : cofit(rslv(I->operands[0]), rf, sgn);
+    a = rslv(I->operands[0]);
     b = rslv(I->operands[1]);
+    if (sgn || I->op == BIR_LSHR) a = ex8(I->operands[0], a, sgn);
+    a = (d0.rfile == rf) ? cobit(a, rf) : cofit(a, rf, sgn);
 
     uint16_t op;
     int is64 = (rf == NV_RF_U64);
     int shft = (I->op == BIR_SHL || I->op == BIR_LSHR
              || I->op == BIR_ASHR);
-    b = shft ? cofit(b, NV_RF_U32, 0)
+    b = shft ? cofit(ex8(I->operands[1], b, 0), NV_RF_U32, 0)
              : ((d0.rfile == rf) ? cobit(b, rf) : cofit(b, rf, sgn));
     switch (I->op) {
     case BIR_AND:  op = is64 ? NV_AND_B64 : NV_AND_B32; break;
@@ -769,8 +798,11 @@ static void is_icmp(uint32_t idx, const bir_inst_t *I)
     int sgn = (I->subop >= BIR_ICMP_SLT && I->subop <= BIR_ICMP_SGE);
     int w64 = (r0 == NV_RF_U64 || r1 == NV_RF_U64);
     uint8_t rf = w64 ? NV_RF_U64 : NV_RF_U32;
-    nv_opnd_t a = cofit(rslv(I->operands[0]), rf, sgn);
-    nv_opnd_t b = cofit(rslv(I->operands[1]), rf, sgn);
+    nv_opnd_t a = ex8(I->operands[0], rslv(I->operands[0]), sgn);
+    nv_opnd_t b = ex8(I->operands[1], rslv(I->operands[1]), sgn);
+
+    a = cofit(a, rf, sgn);
+    b = cofit(b, rf, sgn);
 
     uint16_t op;
     switch (I->subop) {
@@ -822,12 +854,13 @@ static void is_fcmp(uint32_t idx, const bir_inst_t *I)
 
 /* ---- Select ---- */
 
-static nv_opnd_t topred(nv_opnd_t c)
+static nv_opnd_t topred(uint32_t v, nv_opnd_t c)
 {
     nv_opnd_t p = mop_reg(NV_RF_PRED, new_vreg(NV_RF_PRED));
     if (c.kind == NV_MOP_REG && c.rfile == NV_RF_PRED) return c;
     if (c.kind == NV_MOP_REG && rfflt(c.rfile))
         c = cobit(c, rfwid(c.rfile) == 64 ? NV_RF_U64 : NV_RF_U32);
+    c = ex8(v, c, 0);
     if (c.kind == NV_MOP_REG && c.rfile == NV_RF_U16)
         c = cofit(c, NV_RF_U32, 0);
     em1((c.kind == NV_MOP_REG && c.rfile == NV_RF_U64)
@@ -846,7 +879,7 @@ static void is_selp(uint32_t idx, const bir_inst_t *I)
     nv_opnd_t fv   = cofit(rslv(I->operands[2]), rf, 1);
 
     if (cond.kind != NV_MOP_REG || cond.rfile != NV_RF_PRED)
-        cond = topred(cond);
+        cond = topred(I->operands[0], cond);
 
     uint16_t op;
     switch (rf) {
@@ -892,22 +925,6 @@ static void is_f2i(nv_opnd_t d, nv_opnd_t s, uint32_t v0, int sgn)
     t = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
     em1u(op, t, s);
     cocpy(d, t, sgn);
-}
-
-static nv_opnd_t sx8(uint32_t v0, nv_opnd_t s)
-{
-    uint32_t ty = vtyof(v0);
-    nv_opnd_t w, l, r;
-
-    if (s.kind != NV_MOP_REG || ty >= S.bir->num_types
-        || S.bir->types[ty].kind != BIR_TYPE_INT
-        || S.bir->types[ty].width != 8u) return s;
-    w = cofit(s, NV_RF_U32, 0);
-    l = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
-    r = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
-    em1(NV_SHL_B32, l, w, mop_imm(24));
-    em1(NV_SHR_S32, r, l, mop_imm(24));
-    return r;
 }
 
 static void is_i2f(nv_opnd_t d, nv_opnd_t s, uint32_t v0, int sgn)
@@ -978,14 +995,17 @@ static void is_cvt(uint32_t idx, const bir_inst_t *I)
         is_f2i(d, s, v0, I->op == BIR_FPTOSI);
         return;
     case BIR_SITOFP: case BIR_UITOFP:
-        if (I->op == BIR_SITOFP) s = sx8(v0, s);
+        s = ex8(v0, s, I->op == BIR_SITOFP);
         is_i2f(d, s, v0, I->op == BIR_SITOFP);
         return;
     case BIR_FPTRUNC: case BIR_FPEXT:
         is_fext(d, s, v0, I->type);
         return;
     case BIR_ZEXT: case BIR_SEXT: case BIR_TRUNC:
-        if (I->op == BIR_SEXT) s = sx8(v0, s);
+        s = ex8(v0, s, I->op == BIR_SEXT);
+        if (s.rfile != d.rfile
+         && cvop(s.rfile, d.rfile, 0) == NV_OP_COUNT)
+            s = cofit(s, NV_RF_U32, I->op == BIR_SEXT);
         cocpy(d, s, I->op == BIR_SEXT);
         return;
     default:
@@ -1622,7 +1642,7 @@ static void is_brcond(const bir_inst_t *I)
     uint32_t false_bir = I->operands[2];
 
     if (cond.kind != NV_MOP_REG || cond.rfile != NV_RF_PRED)
-        cond = topred(cond);
+        cond = topred(I->operands[0], cond);
 
     /* @%p bra $true_label */
     uint32_t m_true, m_false;
@@ -1917,7 +1937,7 @@ static void is_barred(uint32_t idx, const bir_inst_t *I)
     uint16_t op;
 
     if (p.kind != NV_MOP_REG || p.rfile != NV_RF_PRED)
-        p = topred(p);
+        p = topred(I->operands[0], p);
     switch (I->subop) {
     case 1:  op = NV_BARRED_AND;  break;
     case 2:  op = NV_BARRED_POPC; break;
@@ -2083,7 +2103,7 @@ static void is_vote(uint32_t idx, const bir_inst_t *I)
     nv_opnd_t pred = rslv_p(pred_op);
 
     if (pred.kind != NV_MOP_REG || pred.rfile != NV_RF_PRED)
-        pred = topred(pred);
+        pred = topred(pred_op, pred);
 
     uint16_t op;
     switch (I->op) {
