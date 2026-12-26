@@ -26,6 +26,9 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
 - A PR that changes code needs a `CHANGELOG.md` entry. A really small one
   (spelling, a one-liner) doesn't, unless it fixes an issue, and changes to
   documentation very rarely do.
+- The changelog entry is one short sentence. Say what changed for someone
+  using Booth, not how it works or why it was wrong. If it runs past two
+  lines, it's too long.
 - The PR description has to match the diff.
 
 ## Issues

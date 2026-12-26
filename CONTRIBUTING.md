@@ -213,6 +213,9 @@ is organised by date, so entries carry one too. Credit reviewers and bug reporte
 At release time these entries get gathered into the prose summary that heads
 each dated section, so write them as if someone else will read them cold.
 
+Keep it to one short sentence. Say what changed for someone using Booth, not
+how it works or why it was wrong. If it runs past two lines, it's too long.
+
 Small changes such as typo fixes, comment tidying or `.gitignore` additions
 don't need an entry. Apply the **`no-changelog-needed`** label to the PR and CI
 will skip the check.
