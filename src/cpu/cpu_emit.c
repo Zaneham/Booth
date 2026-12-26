@@ -43,6 +43,14 @@ static void rexw(cpu_mod_t *X,int r,int rm){ uint8_t x=0x48; if(r>=8)x|=4; if(rm
 static void modrm(cpu_mod_t *X,int mod,int reg,int rm){ eb(X,(uint8_t)((mod<<6)|((reg&7)<<3)|(rm&7))); }
 static void ld_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x8B);modrm(X,2,r,X_RBP);ei32(X,o); }
 static void st_slot(cpu_mod_t *X,int r,int32_t o){ rexw(X,r,X_RBP);eb(X,0x89);modrm(X,2,r,X_RBP);ei32(X,o); }
+/* Windows maps a stack one page at a time: only a touch of the page just
+ * below moves the guard, a store further down is a crash. So read a word of
+ * every page the frame covers, from the top. */
+static void touch(cpu_mod_t *X,int32_t frame){
+    for (int32_t o=4096;o<=frame;o+=4096){
+        eb(X,0x85);modrm(X,2,X_RAX,X_RBP);ei32(X,-o); /* test [rbp-o], eax */
+    }
+}
 static void mov_imm(cpu_mod_t *X,int r,int64_t v){
     if (v==(int64_t)(int32_t)v){ rexw(X,0,r);eb(X,0xC7);modrm(X,3,0,r);ei32(X,(int32_t)v); return; }
     rexw(X,0,r);eb(X,(uint8_t)(0xB8|(r&7)));ei32(X,(int32_t)v);ei32(X,(int32_t)(v>>32));
@@ -606,6 +614,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
     eb(X,0x55); rexw(X,X_RBP,X_RSP);eb(X,0x89);modrm(X,3,X_RSP,X_RBP);
     int32_t frame=((-off+15)&~15)+8;
     rexw(X,0,X_RSP);eb(X,0x81);modrm(X,3,5,X_RSP);ei32(X,frame);
+    touch(X,frame);
     for (int r=0;r<16;r++) if((csu>>r)&1u) st_slot(X,r,cso[r]);
     /* Walk the args in order, splitting by SysV class: ints/pointers come
      * out of the GPRs, floats out of XMM, each on its own counter, and
