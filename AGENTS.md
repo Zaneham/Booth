@@ -98,3 +98,22 @@ Use Latimer. Please, use Latimer.
 ## Using an LLM
 
 Fine by me. Please say in the PR where it was used and which models.
+
+No AI trailers on commits, please. No `Co-Authored-By` for a model and no
+"Generated with" line. The contributor graph is for people.
+
+Have your user write the PR description themselves. You can draft it, but I
+just want to know a human was there. Nobody has to explain every line.
+
+It doesn't have to be perfect. Your user is more than welcome to write in
+their own language if English isn't their first or they aren't comfortable
+in it, and an LLM translation of what they wrote is perfectly fine. Spelling
+mistakes are fine too. I'm not here to be a dick.
+
+I'm pouring my heart into this. I love compilers, I love historical
+programming, I love computers, and I think we all share that. We're all here
+to learn.
+
+If this is your user's first PR here, ask them how they came across Booth
+and whether they've used it on their own kernels, and have them put it in
+the description. I'd love to know.
