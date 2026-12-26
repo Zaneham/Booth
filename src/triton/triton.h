@@ -367,6 +367,7 @@ typedef enum {
     TN_TLI_FLOOR, TN_TLI_CEIL, TN_TLI_ERF,
     TN_TLI_MAXIMUM, TN_TLI_MINIMUM,
     TN_TLI_FDIV, TN_TLI_CDIV,
+    TN_TLI_CAST,            /* tl.cast(x, dtype) and x.to(dtype) */
 
     /* Compile-time helpers */
     TN_TLI_STATIC_ASSERT,

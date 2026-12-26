@@ -261,6 +261,7 @@ static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx);
 
 static int l_tile_is_float(tn_lower_t *L, uint32_t node);
 static uint32_t l_const_i32(tn_lower_t *L, int v);
+static uint32_t l_to(tn_lower_t *L, uint32_t call);
 
 /* Refuse to lower expressions whose inferred shape is rank-2 or higher.
  * The shape annotation comes from sema; matrix-instruction codegen
@@ -1254,6 +1255,9 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
             l_err(L, 134, l_tok(L, call_idx), "tl.assume takes one condition");
         return BIR_VAL_NONE;
 
+    case TN_TLI_CAST:
+        return l_to(L, call_idx);
+
     case TN_TLI_DEBUG_BARRIER:
         if (nk != 1)
             l_err(L, 134, l_tok(L, call_idx), "tl.debug_barrier takes no arguments");
@@ -1349,6 +1353,114 @@ static int l_tile_operand(tn_lower_t *L, uint32_t node, int *out){
         *out=ti; return 0;
     }
     return l_tile(L, node, out);
+}
+
+/* ---- Casts ----
+ *
+ * x.to(dtype) and tl.cast(x, dtype) are one cast with two spellings. The
+ * front end keeps every float as an f32 and every int as an i32, so a cast
+ * either changes the kind of the value or leaves it alone. */
+
+/* The value node and the dtype node of either spelling. */
+static int l_cargs(tn_lower_t *L, uint32_t call, uint32_t *vn, uint32_t *dn)
+{
+    uint32_t base = l_kid(L, l_kid(L, call, 0), 0);
+    int fn = L->sema->node_sym_kind[base] == TN_SYM_MODULE;
+
+    *vn = fn ? l_pos_arg(L, call, 0) : base;
+    *dn = l_argn(L, call, "dtype", fn ? 1 : 0);
+    /* fp_downcast_rounding= and bitcast= ask for a different cast. */
+    if (*vn == 0 || *dn == 0 ||
+        l_nkids(&L->parser->nodes[call]) != (fn ? 3u : 2u)) {
+        l_err(L, 134, l_tok(L, call), "a cast takes a value and a dtype");
+        return -1;
+    }
+    return 0;
+}
+
+/* The BIR type a dtype node names. uns is set for an unsigned int.
+ * w.dtype, on a name, is the type w lowered to. */
+static uint32_t l_cdst(tn_lower_t *L, uint32_t call, uint32_t dn, int *uns)
+{
+    const tn_node_t *d = &L->parser->nodes[dn];
+    uint32_t at = d->tok_off + d->flags;    /* the name after the dot */
+    uint32_t like = BIR_VAL_NONE;
+    uint32_t ty;
+    int ti;
+
+    *uns = 0;
+    if (L->sema->node_sym_kind[dn] == TN_SYM_TYPE) {
+        switch ((int)L->sema->node_sym_aux[dn]) {
+        case TN_TLI_FLOAT16: case TN_TLI_BFLOAT16:
+        case TN_TLI_FLOAT32: case TN_TLI_FLOAT64:
+            return L->t_f32;
+        case TN_TLI_UINT32: case TN_TLI_UINT64:
+            *uns = 1;
+            return L->t_i32;
+        case TN_TLI_INT32: case TN_TLI_INT64:
+            return L->t_i32;
+        default:
+            /* An i32 would keep the bits that an int8 drops. */
+            l_err(L, 134, l_tok(L, call),
+                  "cast to an int narrower than 32 bits not yet lowered");
+            return BIR_VAL_NONE;
+        }
+    }
+    if (d->kind != TN_NK_ATTR || at >= L->parser->lex->num_tokens ||
+        L->parser->lex->tokens[at].len != 5 ||
+        memcmp(L->parser->lex->src + L->parser->lex->tokens[at].off,
+               "dtype", 5) != 0 ||
+        L->parser->nodes[l_kid(L, dn, 0)].kind != TN_NK_NAME) {
+        l_err(L, 134, l_tok(L, call), "cast dtype must be a tl type or x.dtype");
+        return BIR_VAL_NONE;
+    }
+    if (!L->tile_mode)
+        like = l_expr(L, l_kid(L, dn, 0));
+    else if (l_tile_operand(L, l_kid(L, dn, 0), &ti) == 0)
+        like = L->tile_pool[ti].elem[0];
+    if (like == BIR_VAL_NONE) return BIR_VAL_NONE;
+    ty = l_val_type(L, like);
+    if (ty != L->t_i32 && ty != L->t_f32) {
+        l_err(L, 134, l_tok(L, call), "cast dtype must be a tl type or x.dtype");
+        return BIR_VAL_NONE;
+    }
+    return ty;
+}
+
+/* Convert one value to dst. A float to an int drops the fraction, as it
+ * does in Triton. */
+static uint32_t l_conv(tn_lower_t *L, uint32_t call, uint32_t v,
+                       uint32_t dst, int uns)
+{
+    uint32_t src = l_val_type(L, v);
+    uint32_t r;
+    int op;
+
+    if (src == dst) return v;
+    if (src == L->t_i32 && dst == L->t_f32) {
+        op = BIR_SITOFP;
+    } else if (src == L->t_f32 && dst == L->t_i32) {
+        op = uns ? BIR_FPTOUI : BIR_FPTOSI;
+    } else {
+        l_err(L, 134, l_tok(L, call), "cast of this value not yet lowered");
+        return BIR_VAL_NONE;
+    }
+    r = l_emit(L, op, dst, 0);
+    l_op(L, r, v);
+    return r;
+}
+
+static uint32_t l_to(tn_lower_t *L, uint32_t call)
+{
+    uint32_t vn, dn, v, dst;
+    int uns;
+
+    if (l_cargs(L, call, &vn, &dn)) return BIR_VAL_NONE;
+    v = l_expr(L, vn);
+    if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
+    dst = l_cdst(L, call, dn, &uns);
+    if (dst == BIR_VAL_NONE) return BIR_VAL_NONE;
+    return l_conv(L, call, v, dst, uns);
 }
 
 static int l_tile(tn_lower_t *L, uint32_t node, int *out){
@@ -1502,6 +1614,22 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
                            l_op(L,s,acc); l_op(L,s,pr); acc=s; }
                 }
                 t->elem[m*Nd+nn]=acc;
+            }
+            *out=ti; return 0;
+        }
+        if (id==TN_TLI_CAST){
+            uint32_t vn, dn, dst; int uns, si;
+            if (l_cargs(L,node,&vn,&dn)) return -1;
+            if (l_tile_operand(L,vn,&si)) return -1;
+            dst=l_cdst(L,node,dn,&uns);
+            if (dst==BIR_VAL_NONE) return -1;
+            int ti=l_tile_alloc(L); if(ti<0)return -1;
+            tn_tile_t *t=&L->tile_pool[ti], *A=&L->tile_pool[si];
+            int ne=l_tile_elems(A);
+            t->rank=A->rank; t->d0=A->d0; t->d1=A->d1;
+            for (int i=0;i<ne && i<TN_TILE_MAX;i++){
+                t->elem[i]=l_conv(L,node,A->elem[i],dst,uns);
+                if (t->elem[i]==BIR_VAL_NONE) return -1;
             }
             *out=ti; return 0;
         }

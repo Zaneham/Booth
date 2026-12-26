@@ -662,3 +662,31 @@ static void iss245(void)
     PASS();
 }
 TH_REG("iss", 245, "triton types and constexprs come from use", iss245)
+
+/* h is -1.5 to 2.0 in steps of 0.5. Lanes 0-3 add h.to(tl.int32) to the
+ * same cast spelt tl.cast and taken back with .to(h.dtype), so -1.5 has to
+ * come out as -1 twice. Lanes 4-7 add h.to(tl.float16), which is still a
+ * float, to h.to(tl.uint32). The tile kernel folds to constants. */
+static void iss219(void)
+{
+    static const float want[8] = { -2.0f, -2.0f, 0.0f, 0.0f, 0.5f, 2.0f, 2.5f, 4.0f };
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss219.py", "tocast", o));
+    CHEQ(memcmp(o, want, sizeof want), 0);
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/iss219.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "sitofp i32 ") != NULL);
+    CHECK(strstr(obuf, "fptosi f32 ") != NULL);
+    CHECK(strstr(obuf, "fptoui f32 ") != NULL);
+    CHECK(strstr(obuf, "store f32 0.5, ") != NULL);
+    CHECK(strstr(obuf, "store f32 1.5, ") != NULL);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss219_bad.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "iss219_bad.py:9:") != NULL);
+    CHECK(strstr(obuf, "cast to an int narrower than 32 bits") != NULL);
+    CHECK(strstr(obuf, "a cast takes a value and a dtype") != NULL);
+    CHECK(strstr(obuf, "cast dtype must be a tl type or x.dtype") != NULL);
+    PASS();
+}
+TH_REG("iss", 219, "Triton .to() and tl.cast convert a value", iss219)
