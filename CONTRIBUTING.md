@@ -194,6 +194,8 @@ I'm just one guy and I will review everything in due time. Booth isn't the only 
 
 Once you have two pull requests open, please send anything else you find as issues until one of them is merged. It helps me keep up with the reviews.
 
+There's a [template](.github/pull_request_template.md) for the PR description and [one for bugs](.github/ISSUE_TEMPLATE/bug.md). If you work with an agent, there's a [skill](.agents/skills/create-mre/SKILL.md) it can use to cut a failing kernel down to the smallest one that still shows the bug.
+
 If you use an LLM, that's fine, I use them too. Please keep AI trailers out of your commits (no `Co-Authored-By` for a model, no "Generated with" line), and write the PR description yourself as much as you can. A draft from a model is fine. I don't need every line explained, I just want to know a human was there.
 
 Keep the description short and readable. A line or two of code to make a point is fine. Half the code base isn't, and neither is a walk through the diff and the tests, I can read those. Tell me what you came across, how you fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you found something funny along the way, or another bug you're going to file, say so.

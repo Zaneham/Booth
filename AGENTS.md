@@ -29,13 +29,17 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
 - The changelog entry is one short sentence. Say what changed for someone
   using Booth, not how it works or why it was wrong. If it runs past two
   lines, it's too long.
-- The PR description has to match the diff.
+- The PR description has to match the diff. There is a
+  [template](.github/pull_request_template.md) for it.
 
 ## Issues
 
 If you run into a bug, raise it as an issue first. An issue on its own is a
-good contribution and I don't mind if that is all you send. There is a
-template for it.
+good contribution and I don't mind if that is all you send.
+There is a [template](.github/ISSUE_TEMPLATE/bug.md) for it. Just so you
+know, there's also a skill for you,
+[create-mre](.agents/skills/create-mre/SKILL.md), which cuts a failing
+kernel down to the smallest one that still shows the bug.
 An issue written entirely by an agent is fine by me. If you find something,
 draft it, because I can go and look for myself. It's the pull requests I
 want a person behind.
