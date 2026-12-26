@@ -286,7 +286,7 @@ static void tri47(void)
 }
 TH_REG("tri", 47, "a ten-parameter kernel runs on the CPU", tri47)
 
-static void tri48(void)
+static void tri51(void)
 {
     /* range(4, 0, step) with a run-time step of -1 must count down:
      * 4, 3, 2, 1. The loop test used to be k < stop for every step,
@@ -296,13 +296,13 @@ static void tri48(void)
     int i, n = 0, rc;
 
     for (i = 0; i < 8; i++) c[i] = 0.0f;
-    f = fopen("build/tri48.bin", "wb");
+    f = fopen("build/tri51.bin", "wb");
     CHECK(f != NULL);
     fwrite(c, sizeof(float), 8, f);
     fclose(f);
     rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
-                "io:build/tri48.bin i32:4 i32:0 i32:-1");
-    f = fopen("build/tri48.bin", "rb");
+                "io:build/tri51.bin i32:4 i32:0 i32:-1");
+    f = fopen("build/tri51.bin", "rb");
     CHECK(f != NULL);
     CHEQ((int)fread(c, sizeof(float), 8, f), 8);
     fclose(f);
@@ -314,9 +314,9 @@ static void tri48(void)
     CHEQ(rc, 0);
     PASS();
 }
-TH_REG("tri", 48, "a run-time negative step counts down", tri48)
+TH_REG("tri", 51, "a run-time negative step counts down", tri51)
 
-static void tri49(void)
+static void tri52(void)
 {
     /* range(0, 4, step) with a run-time step of 1 must still count up:
      * 0, 1, 2, 3. The sign-aware test must not break the usual case. */
@@ -325,13 +325,13 @@ static void tri49(void)
     int i, n = 0, rc;
 
     for (i = 0; i < 8; i++) c[i] = 0.0f;
-    f = fopen("build/tri49.bin", "wb");
+    f = fopen("build/tri52.bin", "wb");
     CHECK(f != NULL);
     fwrite(c, sizeof(float), 8, f);
     fclose(f);
     rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
-                "io:build/tri49.bin i32:0 i32:4 i32:1");
-    f = fopen("build/tri49.bin", "rb");
+                "io:build/tri52.bin i32:0 i32:4 i32:1");
+    f = fopen("build/tri52.bin", "rb");
     CHECK(f != NULL);
     CHEQ((int)fread(c, sizeof(float), 8, f), 8);
     fclose(f);
@@ -341,9 +341,9 @@ static void tri49(void)
     CHEQ(rc, 0);
     PASS();
 }
-TH_REG("tri", 49, "a run-time positive step counts up", tri49)
+TH_REG("tri", 52, "a run-time positive step counts up", tri52)
 
-static void tri50(void)
+static void tri53(void)
 {
     /* A run-time step of 0 has no direction, so the loop must run zero
      * times and return. Both start < stop and start > stop are checked:
@@ -354,17 +354,17 @@ static void tri50(void)
     int i, n = 0, rc;
 
     for (i = 0; i < 8; i++) c[i] = 0.0f;
-    f = fopen("build/tri50.bin", "wb");
+    f = fopen("build/tri53.bin", "wb");
     CHECK(f != NULL);
     fwrite(c, sizeof(float), 8, f);
     fclose(f);
     rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
-                "io:build/tri50.bin i32:0 i32:4 i32:0");
+                "io:build/tri53.bin i32:0 i32:4 i32:0");
     CHEQ(rc, 0);
     rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
-                "io:build/tri50.bin i32:4 i32:0 i32:0");
+                "io:build/tri53.bin i32:4 i32:0 i32:0");
     CHEQ(rc, 0);
-    f = fopen("build/tri50.bin", "rb");
+    f = fopen("build/tri53.bin", "rb");
     CHECK(f != NULL);
     CHEQ((int)fread(c, sizeof(float), 8, f), 8);
     fclose(f);
@@ -372,7 +372,7 @@ static void tri50(void)
     CHEQX(n, 0);
     PASS();
 }
-TH_REG("tri", 50, "a run-time zero step runs zero times", tri50)
+TH_REG("tri", 53, "a run-time zero step runs zero times", tri53)
 
 /* ============================================================
  * BIR Lowering
