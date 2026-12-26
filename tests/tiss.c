@@ -49,6 +49,26 @@ static void iss191(void)
 }
 TH_REG("iss", 191, "Triton /, // and != follow Python", iss191)
 
+/* The first four lanes are `lo` and the last four `hi` after they swap, on
+ * top of x = 14 and y = 3, which also swap. */
+static void iss80(void)
+{
+    static const int32_t want[8] = {
+        314100, 314101, 314102, 314103, 314004, 314005, 314006, 314007
+    };
+    int32_t o[8];
+    int n = 0;
+
+    CHECK(is_run("tests/iss80.py", "unpack", o));
+    CHEQ(memcmp(o, want, sizeof want), 0);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss80_bad.py", obuf, TH_BUFSZ), 0);
+    for (const char *p = obuf; (p = strstr(p, "only names unpack")) != NULL; p++) n++;
+    CHEQ(n, 3);
+    PASS();
+}
+TH_REG("iss", 80, "Triton unpacks a, b = c, d", iss80)
+
 /* break, continue, r[0] = 5.0 and a loop that counts down all compiled and
  * did nothing, and a step of 0 never stopped. */
 static void iss192(void)

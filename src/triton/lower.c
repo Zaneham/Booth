@@ -1714,9 +1714,9 @@ static int l_tile_fits(const tn_lower_t *L, const tn_tile_t *D,
 
 /* Bind a name to a tile. A name that already has scratch of the right shape
  * and type is stored through, which is what carries it round a loop. */
-static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
+static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, uint32_t tgt,
+                        uint32_t value, int ti)
 {
-    uint32_t tgt = l_kid(L, node_idx, 0);
     uint32_t decl = (L->parser->nodes[tgt].kind == TN_NK_NAME)
                     ? L->sema->node_sym_aux[tgt] : node_idx;
     if (decl >= TN_MAX_NODES) return;
@@ -1731,7 +1731,7 @@ static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
         return;
     }
     if (l_carry(L, tgt, decl)) return;
-    if (l_is_fill(L, l_kid(L, node_idx, 1))) l_tile_back(L, t);
+    if (l_is_fill(L, value)) l_tile_back(L, t);
     L->node_val[decl] = BIR_VAL_NONE;
     L->node_tile[decl] = ti;
     L->vald[decl] = (uint8_t)L->loopd;
@@ -1748,10 +1748,61 @@ static void l_tile_exit(tn_lower_t *L)
     }
 }
 
+/* a, b = x, y. Every value is read before any name is bound, as in
+ * Python, so a, b = b, a swaps. */
+#define TN_UNPACK_MAX 8
+
+static void l_unpack(tn_lower_t *L, uint32_t node_idx)
+{
+    uint32_t tgt = l_kid(L, node_idx, 0);
+    uint32_t src = l_kid(L, node_idx, 1);
+    const tn_node_t *s = &L->parser->nodes[src];
+    uint32_t n = l_nkids(&L->parser->nodes[tgt]);
+    uint32_t val[TN_UNPACK_MAX];
+    int tile[TN_UNPACK_MAX];
+    uint8_t pyint[TN_UNPACK_MAX];
+
+    int ok = (s->kind == TN_NK_TUPLE || s->kind == TN_NK_LIST) &&
+             l_nkids(s) == n && n <= TN_UNPACK_MAX;
+    for (uint32_t i = 0; ok && i < n; i++)
+        ok = L->parser->nodes[l_kid(L, tgt, i)].kind == TN_NK_NAME;
+    if (!ok) {
+        l_err(L, 139, l_tok(L, tgt),
+              "only names unpack, from as many values, up to 8");
+        return;
+    }
+
+    for (uint32_t i = 0; i < n && i < TN_UNPACK_MAX; i++) {
+        uint32_t e = l_kid(L, src, i);
+        val[i] = BIR_VAL_NONE;
+        tile[i] = -1;
+        pyint[i] = 0;
+        if (L->tile_mode && L->sema->node_shape[e].rank >= 1) {
+            if (l_tile(L, e, &tile[i]) != 0) return;
+            continue;
+        }
+        val[i] = l_expr(L, e);
+        if (val[i] == BIR_VAL_NONE) return;
+        pyint[i] = L->pyint[e];
+    }
+
+    for (uint32_t i = 0; i < n && i < TN_UNPACK_MAX; i++) {
+        uint32_t name = l_kid(L, tgt, i);
+        if (tile[i] >= 0)
+            l_tile_bind(L, node_idx, name, l_kid(L, src, i), tile[i]);
+        else
+            l_rebnd(L, name, L->sema->node_sym_aux[name], val[i], pyint[i]);
+    }
+}
+
 static void l_assign(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t value_node = l_kid(L, node_idx, 1);
     uint32_t tgt = l_kid(L, node_idx, 0);
+    if (tgt && L->parser->nodes[tgt].kind == TN_NK_TUPLE) {
+        l_unpack(L, node_idx);
+        return;
+    }
     if (tgt && L->parser->nodes[tgt].kind != TN_NK_NAME) {
         l_err(L, 139, l_tok(L, tgt), "assignment target kind not yet lowered");
         return;
@@ -1760,7 +1811,8 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
      * the name's declaring node; references resolve through node_tile. */
     if (L->tile_mode && L->sema->node_shape[value_node].rank >= 1){
         int ti;
-        if (l_tile(L, value_node, &ti)==0) l_tile_bind(L, node_idx, ti);
+        if (l_tile(L, value_node, &ti)==0)
+            l_tile_bind(L, node_idx, tgt, value_node, ti);
         return;
     }
     uint32_t v = l_expr(L, value_node);

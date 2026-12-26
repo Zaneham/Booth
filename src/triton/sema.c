@@ -480,8 +480,10 @@ static void s_bind_assign_target(tn_sema_t *S, uint32_t target_idx,
 
     if (t->kind == TN_NK_TUPLE) {
         uint32_t nk = s_nkids(t);
+        /* Each name declares itself, so that each keeps its own value. */
         for (uint32_t i = 0; i < nk; i++) {
-            s_bind_assign_target(S, s_kid(S, target_idx, i), assign_node);
+            uint32_t kid = s_kid(S, target_idx, i);
+            s_bind_assign_target(S, kid, kid);
         }
         return;
     }
@@ -1015,6 +1017,25 @@ static void s_set_shape(tn_sema_t *S, uint32_t node_idx, tn_shape_t sh)
     S->node_shape[node_idx] = sh;
 }
 
+/* Names resolve to the first Assign, so a rebind updates it. In a, b = x, y
+ * each name takes the shape of its own value. */
+static void s_target_shapes(tn_sema_t *S, uint32_t tgt, uint32_t src,
+                            tn_shape_t v)
+{
+    const tn_parse_t *P = S->parser;
+    if (P->nodes[tgt].kind == TN_NK_NAME)
+        s_set_shape(S, S->node_sym_aux[tgt], v);
+    if (P->nodes[tgt].kind != TN_NK_TUPLE) return;
+    uint32_t n = s_nkids(&P->nodes[tgt]);
+    if (n != s_nkids(&P->nodes[src])) return;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t name = s_kid(S, tgt, i);
+        if (P->nodes[name].kind == TN_NK_NAME)
+            s_set_shape(S, S->node_sym_aux[name],
+                        S->node_shape[s_kid(S, src, i)]);
+    }
+}
+
 /* Shape rule for an intrinsic Call. */
 
 static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
@@ -1336,10 +1357,8 @@ static void s_infer_stmt(tn_sema_t *S, uint32_t node_idx)
         if (nk >= 2) {
             tn_shape_t v = s_infer_expr(S, s_kid(S, node_idx, 1));
             s_set_shape(S, node_idx, v);
-            /* Names resolve to the first Assign, so a rebind updates it. */
-            uint32_t tgt = s_kid(S, node_idx, 0);
-            if (P->nodes[tgt].kind == TN_NK_NAME)
-                s_set_shape(S, S->node_sym_aux[tgt], v);
+            s_target_shapes(S, s_kid(S, node_idx, 0),
+                            s_kid(S, node_idx, 1), v);
         }
         return;
 
