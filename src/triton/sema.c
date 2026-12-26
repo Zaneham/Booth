@@ -1003,7 +1003,7 @@ static int s_call_dtype_arg(const tn_sema_t *S, uint32_t call_idx)
     return 0;
 }
 
-/* Tile-shape tuple arg (e.g. tl.zeros((M, N), ...)). out_real_rank
+/* Tile-shape tuple or list arg (e.g. tl.zeros((M, N), ...)). out_real_rank
  * reports the source-level rank so callers can diagnose rank > 2. */
 
 static int s_call_shape_arg(tn_sema_t *S, uint32_t call_idx,
@@ -1031,7 +1031,9 @@ static int s_call_shape_arg(tn_sema_t *S, uint32_t call_idx,
         return 1;
     }
 
-    if (an->kind == TN_NK_TUPLE) {
+    uint32_t id = S->node_sym_aux[s_kid(S, call_idx, 0)];
+    if (an->kind == TN_NK_TUPLE ||
+        (an->kind == TN_NK_LIST && (id == TN_TLI_ZEROS || id == TN_TLI_FULL))) {
         uint32_t tnk = (an->num_kids == TN_NODE_KIDS_OVERFLOW)
                        ? an->kids[1] : an->num_kids;
         if (out_real_rank) *out_real_rank = (int)tnk;

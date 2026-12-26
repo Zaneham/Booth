@@ -568,9 +568,7 @@ static void tri30(void)
 TH_REG("tri", 30, "1D zeros and full are their value", tri30)
 
 
-/* sema only reads a dtype given as dtype= and a shape given as a tuple, so a
- * positional dtype or a list shape used to lower quietly as an int32 or a lone
- * scalar. They have to be refused. */
+/* A [BLOCK, 2] tile cannot be stored through a [BLOCK] vector of pointers. */
 
 static void tri31(void)
 {
@@ -581,8 +579,8 @@ static void tri31(void)
 
     rc = tt_run("--triton --ir tests/tri_zeros_list_shape.py");
     CHNE(rc, 0);
-    CHECK(strstr(obuf, "E095") != NULL);
-    CHECK(strstr(obuf, "shape must be a tuple") != NULL);
+    CHECK(strstr(obuf, "E138") != NULL);
+    CHECK(strstr(obuf, "does not broadcast to the address shape") != NULL);
 
     rc = tt_run("--triton --ir tests/tri_full_tile_pos_dtype.py");
     CHNE(rc, 0);

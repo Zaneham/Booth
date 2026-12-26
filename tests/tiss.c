@@ -662,3 +662,26 @@ static void iss245(void)
     PASS();
 }
 TH_REG("iss", 245, "triton types and constexprs come from use", iss245)
+
+/* The list and tuple results occupy four lanes each. */
+static void iss361(void)
+{
+    static const float lanes[4] = { 1.5f, 1.5f, 1.5f, 1.5f };
+    static const float tiles[4] = { 3.0f, 4.0f, 5.0f, 6.0f };
+    int32_t out[8];
+    const char *msg = "shape must be a tuple or list";
+
+    CHECK(is_run("tests/iss361.py", "lanes", out));
+    CHEQ(memcmp(out, lanes, sizeof lanes), 0);
+    CHEQ(memcmp(out, out + 4, sizeof lanes), 0);
+    CHECK(is_run("tests/iss361_tile.py", "tiles", out));
+    CHEQ(memcmp(out, tiles, sizeof tiles), 0);
+    CHEQ(memcmp(out, out + 4, sizeof tiles), 0);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss361_bad.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "E095") != NULL);
+    const char *p = strstr(obuf, msg);
+    CHECK(p != NULL && strstr(p + 1, msg) != NULL);
+    PASS();
+}
+TH_REG("iss", 361, "Triton zeros and full take list shapes", iss361)
