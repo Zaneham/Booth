@@ -200,6 +200,13 @@ and write the PR description yourself as much as you can. A draft from a
 model is fine. I don't need every line explained, I just want to know a
 human was there.
 
+Keep the description short and readable. A line or two of code to make a
+point is fine. Half the code base isn't, and neither is a walk through the
+diff and the tests, I can read those. Tell me what you came across, how you
+fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you
+found something funny along the way, or another bug you're going to file,
+say so.
+
 It doesn't have to be perfect. You're more than welcome to write in your own
 language if English isn't your first or you aren't comfortable in it, and an
 LLM translation of what you wrote is perfectly fine. Spelling mistakes are

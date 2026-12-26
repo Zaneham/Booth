@@ -105,6 +105,13 @@ No AI trailers on commits, please. No `Co-Authored-By` for a model and no
 Have your user write the PR description themselves. You can draft it, but I
 just want to know a human was there. Nobody has to explain every line.
 
+Keep the description short and readable. A line or two of code to make a
+point is fine. Half the code base isn't, and neither is a walk through the
+diff and the tests, I can read those. Tell me what you came across, how you
+fixed it and what you ran it on. A CPU, a GPU (which one?), Latimer? If you
+found something funny along the way, or another bug you're going to file,
+say so.
+
 It doesn't have to be perfect. Your user is more than welcome to write in
 their own language if English isn't their first or they aren't comfortable
 in it, and an LLM translation of what they wrote is perfectly fine. Spelling
