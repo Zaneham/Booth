@@ -48,6 +48,9 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 # Compile to AMD GPU binary (RDNA 3, default)
 ./kath --amdgpu-bin kernel.cu -o kernel.hsaco
 
+# Compile for RDNA 1
+./kath --amdgpu-bin --gfx1010 kernel.cu -o kernel.hsaco
+
 # Compile for RDNA 2
 ./kath --amdgpu-bin --gfx1030 kernel.cu -o kernel.hsaco
 

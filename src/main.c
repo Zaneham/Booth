@@ -488,6 +488,7 @@ static void usage(const char *prog)
         "  AMD targets (default --gfx1100):\n"
         "    CDNA 2   --gfx90a (MI250)\n"
         "    CDNA 3   --gfx942 (MI300X)\n"
+        "    RDNA 1   --gfx1010 --gfx1011 --gfx1012\n"
         "    RDNA 2   --gfx1030 --gfx1031 --gfx1032 --gfx1033 --gfx1034\n"
         "             --gfx1035 --gfx1036\n"
         "    RDNA 3   --gfx1100 --gfx1101 --gfx1102 --gfx1103\n"

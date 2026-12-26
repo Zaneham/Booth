@@ -72,6 +72,9 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #332: AMDGPU backend targets RDNA 1 (`gfx1010`, `gfx1011`, `gfx1012`)
+  (Torch4084, 2026-12-24)
+
 - #344: an AMD kernel's symbol is the size of its own code instead of running
   to the end of `.text`, which Latimer refused in files with more than one
   kernel
