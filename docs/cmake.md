@@ -69,7 +69,7 @@ target_link_libraries(app PRIVATE ${vadd_host_OUTPUT})
 | `SOURCE` | The one input file. `kath` compiles a single file per run, so a kernel is one source. |
 | `BACKEND` | `amdgpu`, `amdgpu-bin`, `nvidia-ptx`, `tensix`, `rv-elf`, `cpu`, `rv64`, `metal`, `intel-spirv`. |
 | `LANGUAGE` | `CUDA` (default), `HIP`, or `TRITON`. `.hip` files pick HIP up on their own. |
-| `ARCH` | `gfx90a`, `gfx942`, `gfx1030`…`gfx1201`, or `xe-lpg`/`xe-hpg`/`xe-hpc`/`xe2`. |
+| `ARCH` | `gfx90a`, `gfx942`, `gfx1010`…`gfx1201`, or `xe-lpg`/`xe-hpg`/`xe-hpc`/`xe2`. |
 | `TT_CHIP` | `blackhole` or `wormhole`. |
 | `OUTPUT` | Output path. Defaults to `<name>` in the build dir with a suffix picked from the backend. |
 | `INCLUDE_DIRECTORIES` | Passed through as `-I`. |
