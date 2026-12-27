@@ -60,6 +60,7 @@ typedef enum {
 #define LT_NV_PE      6u
 #define LT_MAX_NVXD   4u
 
+#define LT_NV_R1      1u
 #define LT_NV_R20     20u
 #define LT_NV_R21     21u
 #define LT_NV_ARG0    4u
@@ -73,6 +74,8 @@ typedef enum {
 #define LT_MAX_NVBB   1024u
 #define LT_NV_NBW     16u
 #define LT_NV_NJB     16u
+#define LT_NV_KJLO    6u
+#define LT_NV_KJHI    12u
 #define LT_MAX_NVRG   2048u
 #define LT_MAX_NVBK   4096u
 #define LT_MAX_NVST   2048u
@@ -111,6 +114,7 @@ extern const char *const lt_nv_nsrc;
 #define LT_NV_RGLB 0u
 #define LT_NV_RRET 1u
 #define LT_NV_RTGT 2u
+#define LT_NV_RVPF 3u
 
 typedef struct {
     uint32_t at;
@@ -199,6 +203,7 @@ typedef struct {
 typedef struct {
     uint32_t nbb;
     uint32_t cur;
+    uint8_t  leaf;
     uint16_t bs[LT_MAX_NVBB + 1u];
     uint16_t s0[LT_MAX_NVBB];
     uint16_t s1[LT_MAX_NVBB];
@@ -206,6 +211,7 @@ typedef struct {
     uint16_t v1[LT_MAX_NVBB];
     uint8_t  tk[LT_MAX_NVBB];
     uint8_t  fw[LT_MAX_NVBB];
+    uint8_t  cv[LT_MAX_NVBB];
     uint16_t po[LT_MAX_NVBB + 1u];
     uint16_t pe[2u * LT_MAX_NVBB];
     lt_nbs_t dom[LT_MAX_NVBB];

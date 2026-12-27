@@ -101,6 +101,9 @@ Booth — Changelog
   (Dan, 2026-12-24)
 - #392: the CPU backend emits string literals, half and double floats and
   structs, and 51 of 67 ggml-cuda files build for it (Zane Hambly, 2026-12-27)
+- #411: SASS gets device printf, more than four live predicates and working
+  matrix multiplies, and 66 of 67 ggml-cuda files build as cubins
+  (Zane Hambly, 2026-12-27)
 
 ### Tenstorrent
 
