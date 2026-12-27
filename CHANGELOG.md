@@ -60,6 +60,10 @@ Booth — Changelog
 - #249: on x86-64, 32-bit add, subtract and multiply wrap
   (Zane Hambly, 2026-12-22)
 
+- #338: on x86-64, a kernel with a stack frame of many pages no longer crashes
+  on Windows, where the pages have to be touched in order
+  (Raahil Russell, 2026-12-24)
+
 - #252: 64-bit integers on AMD are split into pairs of 32-bit ones
   instead of being computed in 32 bits; divide, remainder and 64-bit
   parameters are refused for now
@@ -107,6 +111,22 @@ Booth — Changelog
 - #411: SASS gets device printf, more than four live predicates and working
   matrix multiplies, and 66 of 67 ggml-cuda files build as cubins
   (Zane Hambly, 2026-12-27)
+
+- #412: `--sm80` and `--sm86` build PTX and cubins for Ampere cards, and
+  `kath doctor`, `run` and `bench` build for the card they find
+  (Zane Hambly, 2026-12-27)
+
+- #238, #399: SASS does its 32-bit divides in handwritten assembly now.
+  Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
+  (Zane Hambly, 2026-12-28)
+
+- #345: on AMD, a `switch` keeps the compare in front of each branch. The
+  scheduler dropped most of them, so later cases could not be reached
+  (Raahil Russell, 2026-12-24)
+- #417: AMD phi copies are placed and ordered correctly, and the nop for every
+  phi is gone (Zane Hambly, 2026-12-27)
+- #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
+  as 64 (Zane Hambly, 2026-12-28)
 
 ### Tenstorrent
 
@@ -292,6 +312,8 @@ Booth — Changelog
   the sign of the left one, which could give the wrong answer. `-1 < 1u` is
   false now, as in C
   (tlmreact, 2026-12-23)
+- #361: Triton's `tl.zeros` and `tl.full` accept a list as the shape
+  (Hoo Kang Wei, 2026-12-26)
 - #366: Triton kernels get their parameter types and constexpr values from the
   file, not from parameter names (Zane Hambly, 2026-12-26)
 - #381: `assert` works in device code, trapping when it fails and vanishing

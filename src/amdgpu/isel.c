@@ -152,6 +152,18 @@ typedef struct { uint32_t bi; uint32_t supp; } bord_t;
 
 static uint32_t s_blk_ord[BLK_ORD_MAX];
 static uint8_t  s_blk_vis[BLK_ORD_MAX];
+static uint32_t s_blk_pos[BLK_ORD_MAX];
+static uint32_t s_dv_lbl[BLK_ORD_MAX];
+static uint8_t  s_dv_jn[BLK_ORD_MAX];
+static uint8_t  s_dv_done[BLK_ORD_MAX];
+static uint8_t  s_lp_in[BLK_ORD_MAX];
+static uint8_t  s_lp_tmp[BLK_ORD_MAX];
+static uint8_t  s_lp_done[BLK_ORD_MAX];
+static uint8_t  s_lp_bot[BLK_ORD_MAX];
+static uint8_t  s_in_lp[BIR_MAX_INSTS];
+static uint8_t  s_nuse[BIR_MAX_INSTS];
+
+#define DV_NONE 0xFFFFFFFFu
 
 static uint32_t build_blk_ord(const bir_func_t *F, const bir_module_t *M)
 {
@@ -189,6 +201,7 @@ static uint32_t build_blk_ord(const bir_func_t *F, const bir_module_t *M)
             uint32_t T  = last->operands[1] - F->first_block;
             uint32_t Fb = last->operands[2] - F->first_block;
             uint32_t Mb = last->operands[3] - F->first_block;
+            if (T == Mb) { T = Fb; Fb = Mb; }
             int has_else = (Fb != Mb);
 
             /* Push in reverse order (LIFO): merge, else, then */
@@ -220,17 +233,199 @@ static uint32_t build_blk_ord(const bir_func_t *F, const bir_module_t *M)
     return n;
 }
 
+static const bir_inst_t *blk_trm(uint32_t bir_bi)
+{
+    if (bir_bi >= S.bir->num_blocks) return NULL;
+    const bir_block_t *B = &S.bir->blocks[bir_bi];
+    if (B->num_insts == 0) return NULL;
+    return &S.bir->insts[B->first_inst + B->num_insts - 1];
+}
+
+static uint32_t blk_suc(const bir_func_t *F, uint32_t b, uint32_t k)
+{
+    const bir_inst_t *T = blk_trm(F->first_block + b);
+    uint32_t t = DV_NONE;
+    if (T == NULL) return DV_NONE;
+    if (T->op == BIR_BR && k == 0) t = T->operands[0];
+    else if (T->op == BIR_BR_COND && k < 2) t = T->operands[1 + k];
+    else if (T->op == BIR_SWITCH && k == 0) t = get_op(T, 1);
+    else if (T->op == BIR_SWITCH && 2 * k + 1 < get_num_ops(T)) t = get_op(T, 2 * k + 1);
+    if (t < F->first_block || t - F->first_block >= F->num_blocks) return DV_NONE;
+    return t - F->first_block;
+}
+
+static int op_isv(const bir_inst_t *I, uint32_t k)
+{
+    if (I->op == BIR_BR) return 0;
+    if (I->op == BIR_BR_COND || I->op == BIR_SWITCH) return k == 0;
+    return I->op != BIR_PHI || (k & 1);
+}
+
+static int trm_div(const bir_func_t *F, uint32_t b)
+{
+    const bir_inst_t *T = blk_trm(F->first_block + b);
+    if (T == NULL || (T->op != BIR_BR_COND && T->op != BIR_SWITCH)) return 0;
+    return val_is_divergent(get_op(T, 0));
+}
+
+static int phi_div(const bir_func_t *F, uint32_t b)
+{
+    const bir_block_t *B = &S.bir->blocks[F->first_block + b];
+    int hit = 0;
+    for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+        uint32_t idx = B->first_inst + ii;
+        if (S.bir->insts[idx].op != BIR_PHI || is_divergent(idx)) continue;
+        mark_divergent(idx);
+        hit = 1;
+    }
+    return hit;
+}
+
+static void lbl_run(const bir_func_t *F, uint32_t nb, uint32_t p)
+{
+    int more = 1;
+    memset(s_dv_lbl, 0xFF, nb * sizeof(s_dv_lbl[0]));
+    memset(s_dv_jn, 0, nb);
+    for (uint32_t k = 0, t; (t = blk_suc(F, p, k)) != DV_NONE; k++)
+        s_dv_lbl[t] = t;
+
+    KA_GUARD(g, 2 * nb + 2);
+    while (more && g--) {
+        more = 0;
+        for (uint32_t i = 0; i < nb; i++) {
+            uint32_t b = s_blk_ord[i];
+            uint32_t l = s_dv_lbl[b];
+            if (l == DV_NONE || b == p) continue;
+            for (uint32_t k = 0, t; (t = blk_suc(F, b, k)) != DV_NONE; k++) {
+                if (s_dv_lbl[t] == l) continue;
+                if (s_dv_lbl[t] == DV_NONE) {
+                    s_dv_lbl[t] = l;
+                    more = 1;
+                } else if (!s_dv_jn[t]) {
+                    s_dv_jn[t] = 1;
+                    s_dv_lbl[t] = t;
+                    more = 1;
+                }
+            }
+        }
+    }
+}
+
+static int lp_find(const bir_func_t *F, uint32_t nb, uint32_t h)
+{
+    int any = 0;
+    memset(s_lp_in, 0, nb);
+    for (uint32_t i = s_blk_pos[h]; i < nb; i++) {
+        uint32_t b = s_blk_ord[i];
+        int edge = 0, more = 1;
+        for (uint32_t k = 0, t; (t = blk_suc(F, b, k)) != DV_NONE; k++)
+            if (t == h) edge = 1;
+        if (!edge || s_lp_in[b]) continue;
+
+        memset(s_lp_tmp, 0, nb);
+        s_lp_tmp[h] = s_lp_tmp[b] = 1;
+        KA_GUARD(g, nb + 1);
+        while (more && g--) {
+            more = 0;
+            for (uint32_t j = nb; j > 0; j--) {
+                uint32_t c = s_blk_ord[j - 1];
+                if (s_lp_tmp[c]) continue;
+                for (uint32_t k = 0, t; (t = blk_suc(F, c, k)) != DV_NONE; k++) {
+                    if (t == h || !s_lp_tmp[t]) continue;
+                    s_lp_tmp[c] = 1;
+                    more = 1;
+                    break;
+                }
+            }
+        }
+        if (h != 0 && s_lp_tmp[0]) continue;
+        any = 1;
+        for (uint32_t c = 0; c < nb; c++) s_lp_in[c] |= s_lp_tmp[c];
+    }
+    return any;
+}
+
+static int lp_exdv(const bir_func_t *F, uint32_t nb, uint32_t h)
+{
+    for (uint32_t p = 0; p < nb; p++) {
+        uint32_t ref = DV_NONE;
+        if (!s_lp_in[p] || !trm_div(F, p)) continue;
+        lbl_run(F, nb, p);
+        for (uint32_t b = 0; b < nb; b++) {
+            if (!s_lp_in[b]) continue;
+            for (uint32_t k = 0, t; (t = blk_suc(F, b, k)) != DV_NONE; k++) {
+                uint32_t l = b == p ? t : s_dv_lbl[b];
+                if ((t != h && s_lp_in[t]) || l == DV_NONE) continue;
+                if (ref == DV_NONE) ref = l;
+                if (ref != l) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int lp_out(const bir_func_t *F, uint32_t nb, uint32_t h)
+{
+    const bir_module_t *M = S.bir;
+    int hit = phi_div(F, h);
+
+    for (int on = 1; on >= 0; on--) {
+        for (uint32_t b = 0; b < nb; b++) {
+            const bir_block_t *B = &M->blocks[F->first_block + b];
+            if (s_lp_in[b]) memset(&s_in_lp[B->first_inst], on, B->num_insts);
+        }
+        for (uint32_t b = 0; on && b < nb; b++) {
+            const bir_block_t *B = &M->blocks[F->first_block + b];
+            for (uint32_t ii = 0; !s_lp_in[b] && ii < B->num_insts; ii++) {
+                const bir_inst_t *I = &M->insts[B->first_inst + ii];
+                uint32_t nops = get_num_ops(I);
+                for (uint32_t k = 0; k < nops; k++) {
+                    uint32_t v = op_isv(I, k) ? get_op(I, k) : BIR_VAL_NONE;
+                    if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+                    v = BIR_VAL_INDEX(v);
+                    if (v >= M->num_insts || !s_in_lp[v] || is_divergent(v)) continue;
+                    mark_divergent(v);
+                    hit = 1;
+                }
+            }
+        }
+    }
+    return hit;
+}
+
+static int dv_ctrl(const bir_func_t *F, uint32_t nb)
+{
+    int hit = 0;
+    for (uint32_t p = 0; p < nb; p++) {
+        if (s_dv_done[p] || !trm_div(F, p)) continue;
+        s_dv_done[p] = 1;
+        lbl_run(F, nb, p);
+        for (uint32_t b = 0; b < nb; b++)
+            if (s_dv_jn[b]) hit |= phi_div(F, b);
+    }
+    for (uint32_t h = 0; h < nb; h++) {
+        if (s_lp_done[h] || !lp_find(F, nb, h)) continue;
+        if (!lp_exdv(F, nb, h)) continue;
+        s_lp_done[h] = 1;
+        hit |= lp_out(F, nb, h);
+    }
+    return hit;
+}
+
 /*
  * Forward dataflow. Seeds: THREAD_ID = divergent, BLOCK_ID/DIM/GRID_DIM = uniform,
  * constants = uniform, PARAMs = uniform. Propagate: any divergent input -> divergent output.
  * PHI: divergent if any incoming value is divergent, OR if the PHI's block
- * is a merge point of a divergent branch (different EXEC masks on each edge).
+ * is where the lanes of a divergent branch meet again (dv_ctrl).
  * Iterate until fixpoint (bounded: each bit set at most once).
  */
 
-static void divergence_analysis(const bir_func_t *F)
+static void divergence_analysis(const bir_func_t *F, uint32_t nb)
 {
     const bir_module_t *M = S.bir;
+    for (uint32_t i = 0; i < nb; i++) s_blk_pos[s_blk_ord[i]] = i;
+    memset(s_dv_done, 0, nb);
+    memset(s_lp_done, 0, nb);
     int changed = 1;
     uint32_t guard = 0;
 
@@ -295,28 +490,6 @@ static void divergence_analysis(const bir_func_t *F)
                             break;
                         }
                     }
-                    /* Also divergent if incoming BLOCKS have divergent
-                     * terminators.  Example: `a && b` short-circuits to
-                     * phi [cond: 0], [rhs: result] — both values uniform,
-                     * but which one arrives depends on per-lane divergent
-                     * control flow.  Without this, the combined condition
-                     * is treated as uniform and s_cbranch_scc1 replaces
-                     * s_and_saveexec, killing the while loop. */
-                    if (!any_div) {
-                        for (uint32_t k = 0; k < nops; k += 2) {
-                            uint32_t src_blk = get_op(I, k);
-                            if (src_blk >= BIR_MAX_BLOCKS) continue;
-                            const bir_block_t *SB = &M->blocks[src_blk];
-                            if (SB->num_insts == 0) continue;
-                            uint32_t term_idx = SB->first_inst + SB->num_insts - 1;
-                            const bir_inst_t *term = &M->insts[term_idx];
-                            if (term->op == BIR_BR_COND &&
-                                val_is_divergent(term->operands[0])) {
-                                any_div = 1;
-                                break;
-                            }
-                        }
-                    }
                 } else if (I->op == BIR_LOAD) {
                     /* Load from divergent address -> divergent */
                     if (nops > 0 && val_is_divergent(get_op(I, 0)))
@@ -353,10 +526,21 @@ static void divergence_analysis(const bir_func_t *F)
                 }
             }
         }
+        if (!changed) changed = dv_ctrl(F, nb);
+    }
+
+    memset(s_lp_bot, 0, nb);
+    for (uint32_t b = 0; b < nb; b++) {
+        uint32_t t = blk_suc(F, b, 0);
+        const bir_inst_t *T = blk_trm(F->first_block + b);
+        if (t != DV_NONE && T->op == BIR_BR_COND && trm_div(F, b) &&
+            s_blk_pos[t] <= s_blk_pos[b]) s_lp_bot[t] = 1;
     }
 }
 
 /* ---- Virtual Register Allocation ---- */
+
+static void isel_refuse(const char *what);
 
 static void amd_cap(const char *what, unsigned lim)
 {
@@ -402,8 +586,13 @@ static uint32_t new_vrd(int is_vec, int is_div)
  * VGPR (is_vector=1) but uniform (!divergent). */
 static uint32_t map_bir_val(uint32_t bir_inst, int is_vector)
 {
-    if (bir_inst < BIR_MAX_INSTS && S.amd->val_vreg[bir_inst] != 0xFFFFFFFF)
+    if (bir_inst < BIR_MAX_INSTS && S.amd->val_vreg[bir_inst] != 0xFFFFFFFF) {
+        if (is_vector) {
+            S.amd->val_file[bir_inst] = 1;
+            S.amd->reg_file[S.amd->val_vreg[bir_inst]] = 1;
+        }
         return S.amd->val_vreg[bir_inst];
+    }
     int div = (bir_inst < BIR_MAX_INSTS) ? is_divergent(bir_inst) : is_vector;
     uint32_t v = new_vrd(is_vector, div);
     if (bir_inst < BIR_MAX_INSTS) {
@@ -1011,8 +1200,74 @@ static uint16_t fcmp_to_vcmp(uint8_t pred)
     }
 }
 
+static void use_cnt(const bir_func_t *F)
+{
+    const bir_module_t *M = S.bir;
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        memset(&s_nuse[B->first_inst], 0, B->num_insts);
+    }
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+            const bir_inst_t *I = &M->insts[B->first_inst + ii];
+            uint32_t nops = get_num_ops(I);
+            for (uint32_t k = 0; k < nops; k++) {
+                uint32_t v = op_isv(I, k) ? get_op(I, k) : BIR_VAL_NONE;
+                if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+                v = BIR_VAL_INDEX(v);
+                if (v < M->num_insts && s_nuse[v] < 2) s_nuse[v]++;
+            }
+        }
+    }
+}
+
+static int cmp_brs(uint32_t idx)
+{
+    const bir_inst_t *T = blk_trm(S.current_bir_block);
+    return T != NULL && T->op == BIR_BR_COND && s_nuse[idx] == 1 &&
+           T->operands[0] == BIR_MAKE_VAL(idx);
+}
+
+#define BR_NONE 0
+#define BR_VCC  1
+#define BR_SCC  2
+
+static int br_cmp(uint32_t val)
+{
+    if (val == BIR_VAL_NONE || BIR_VAL_IS_CONST(val)) return BR_NONE;
+    uint32_t idx = BIR_VAL_INDEX(val);
+    const bir_block_t *B = &S.bir->blocks[S.current_bir_block];
+    if (idx < B->first_inst || idx - B->first_inst >= B->num_insts) return BR_NONE;
+    const bir_inst_t *C = &S.bir->insts[idx];
+    if ((C->op != BIR_ICMP && C->op != BIR_FCMP) || !cmp_brs(idx)) return BR_NONE;
+
+    int vec = C->op == BIR_FCMP || is_divergent(idx);
+    moperand_t s0 = resolve_val(C->operands[0], vec);
+    moperand_t s1 = resolve_val(C->operands[1], vec);
+    if (!vec && s0.kind != MOP_VREG_V && s1.kind != MOP_VREG_V) {
+        emit0_2(icmp_to_scmp(C->subop), s0, s1);
+        return BR_SCC;
+    }
+    s0 = ensure_vgpr(s0);
+    s1 = ensure_vgpr(s1);
+    emit0_2(C->op == BIR_FCMP ? fcmp_to_vcmp(C->subop) : icmp_to_vcmp(C->subop),
+            s0, s1);
+    return BR_VCC;
+}
+
+static void br_vcc(uint32_t val)
+{
+    if (br_cmp(val)) return;
+    moperand_t cond = resolve_val(val, 1);
+    moperand_t vcond = ensure_vgpr(cond);
+    /* VOPC: immediate must be SRC0 (VSRC1 is VGPR-only). NE is commutative. */
+    emit0_2(AMD_V_CMP_NE_U32, mop_imm(0), vcond);
+}
+
 static void isel_icmp(uint32_t idx, const bir_inst_t *I, int div)
 {
+    if (cmp_brs(idx)) return;
     moperand_t src0 = resolve_val(I->operands[0], div);
     moperand_t src1 = resolve_val(I->operands[1], div);
     uint32_t vr = map_bir_val(idx, div);
@@ -1056,6 +1311,7 @@ static void isel_icmp(uint32_t idx, const bir_inst_t *I, int div)
 
 static void isel_fcmp(uint32_t idx, const bir_inst_t *I)
 {
+    if (cmp_brs(idx)) return;
     /* FCMP is always vector */
     moperand_t src0 = ensure_vgpr(resolve_val(I->operands[0], 1));
     moperand_t src1 = ensure_vgpr(resolve_val(I->operands[1], 1));
@@ -1729,6 +1985,47 @@ static void isel_global_ref(uint32_t idx, const bir_inst_t *I)
     emit1(AMD_V_MOV_B32, mop_vreg_v((uint16_t)vr), mop_imm(0));
 }
 
+static uint32_t ex_save(void)
+{
+    if (!S.mf->exec_w) return new_vreg(0);
+    if (S.esave_base == 0xFFFF) {
+        S.esave_base = S.next_param_sgpr;
+        if (S.esave_base & 1) S.esave_base++;
+    }
+    uint32_t saved = S.esave_base + S.div_depth * 2;
+    if (saved + 1 >= AMD_MAX_SGPRS) saved = AMD_MAX_SGPRS - 2;
+    if (S.div_depth + 1 > S.max_ddep)
+        S.max_ddep = (uint16_t)(S.div_depth + 1);
+    return saved;
+}
+
+static void lp_push(uint32_t head)
+{
+    uint32_t n = S.bir->funcs[S.func_idx].num_blocks;
+    uint32_t end = DV_NONE;
+    for (uint32_t i = 0; i < n; i++) {
+        const bir_inst_t *T = blk_trm(S.func_first_block + i);
+        if (T != NULL && T->op == BIR_BR_COND && T->operands[1] == head &&
+            S.block_map[S.func_first_block + i] >= S.block_map[head])
+            end = T->operands[2];
+    }
+    if (end == DV_NONE || S.div_depth >= MAX_DIV_REGIONS) {
+        isel_refuse("a do-while nested this deeply");
+        return;
+    }
+    uint32_t saved = ex_save();
+    emit1(S.mf->exec_w ? AMD_S_AND_SAVEEXEC_B64 : AMD_S_AND_SAVEEXEC_B32,
+          S.mf->exec_w ? mop_sgpr((uint16_t)saved) : mop_vreg_s((uint16_t)saved),
+          mop_special(AMD_SPEC_EXEC));
+    S.div_stack[S.div_depth].saved_vreg = saved;
+    S.div_stack[S.div_depth].false_bir = end;
+    S.div_stack[S.div_depth].merge_bir = end;
+    S.div_stack[S.div_depth].cond_bir = S.current_bir_block;
+    S.div_stack[S.div_depth].has_else = 0;
+    S.div_stack[S.div_depth].in_then = 1;
+    S.div_depth++;
+}
+
 static void isel_branch(const bir_inst_t *I)
 {
     uint32_t target_bir = I->operands[0];
@@ -1768,13 +2065,17 @@ static void isel_branch(const bir_inst_t *I)
                     uint16_t sv = (uint16_t)S.div_stack[di - 1].saved_vreg;
                     moperand_t sv_op = S.mf->exec_w ?
                         mop_sgpr(sv) : mop_vreg_s(sv);
-                    emit2(S.mf->exec_w ? AMD_S_OR_B64 : AMD_S_OR_B32,
-                          mop_special(AMD_SPEC_EXEC),
-                          mop_special(AMD_SPEC_EXEC), sv_op);
+                    emit2f(S.mf->exec_w ? AMD_S_OR_B64 : AMD_S_OR_B32,
+                           mop_special(AMD_SPEC_EXEC),
+                           mop_special(AMD_SPEC_EXEC), sv_op, AMD_FLAG_EDGE);
                 }
             }
         }
     }
+
+    if (s_lp_bot[target_bir - S.func_first_block] &&
+        S.block_map[target_bir] > S.current_mb)
+        lp_push(target_bir);
 
     /* Fallthrough: if target is the next physical block, skip the branch */
     uint32_t target_mb = S.block_map[target_bir];
@@ -1805,14 +2106,31 @@ static void isel_br_cond(const bir_inst_t *I, int cond_div)
        wave — EXEC can't save them. andn2 benches just the returners, wave plays
        on, and a ragged launch keeps the tail of its last wave. */
     if (cond_div && blk_is_kret(true_bir)) {
-        moperand_t cond  = resolve_val(I->operands[0], 1);
-        moperand_t vcond = ensure_vgpr(cond);
-        emit0_2(AMD_V_CMP_NE_U32, mop_imm(0), vcond);   /* vcc = returning lanes */
-        emit2(S.mf->exec_w ? AMD_S_ANDN2_B64 : AMD_S_ANDN2_B32,
-              mop_special(AMD_SPEC_EXEC),
-              mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC));
+        br_vcc(I->operands[0]);   /* vcc = returning lanes */
+        emit2f(S.mf->exec_w ? AMD_S_ANDN2_B64 : AMD_S_ANDN2_B32,
+               mop_special(AMD_SPEC_EXEC),
+               mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC),
+               AMD_FLAG_EDGE);
         /* Lanes left run the body; an all-out wave falls through to s_endpgm. */
         emit0_1(AMD_S_CBRANCH_EXECNZ, mop_label(false_mb));
+        return;
+    }
+
+    if (cond_div && true_mb <= S.current_mb) {
+        if (S.div_depth == 0 || S.div_stack[S.div_depth - 1].merge_bir != false_bir) {
+            isel_refuse("a per-lane branch back to an earlier block");
+            return;
+        }
+        br_vcc(I->operands[0]);
+        emit2(S.mf->exec_w ? AMD_S_XOR_B64 : AMD_S_XOR_B32,
+              mop_special(AMD_SPEC_VCC),
+              mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC));
+        emit2f(S.mf->exec_w ? AMD_S_ANDN2_B64 : AMD_S_ANDN2_B32,
+               mop_special(AMD_SPEC_EXEC),
+               mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC),
+               AMD_FLAG_EDGE);
+        emit0_1(AMD_S_CBRANCH_EXECZ, mop_label(false_mb));
+        emit0_1(AMD_S_BRANCH, mop_label(true_mb));
         return;
     }
 
@@ -1820,35 +2138,31 @@ static void isel_br_cond(const bir_inst_t *I, int cond_div)
         /* Divergent branch: EXEC mask save/restore pattern.
            Both paths execute sequentially — true lanes first, then false.
            Nature's way of saying "why not both?" */
-        moperand_t cond = resolve_val(I->operands[0], 1);
-        moperand_t vcond = ensure_vgpr(cond);
-        /* VOPC: immediate must be SRC0 (VSRC1 is VGPR-only). NE is commutative. */
-        emit0_2(AMD_V_CMP_NE_U32, mop_imm(0), vcond);
-
-        uint32_t saved;
-        if (S.mf->exec_w) {
-            /* Wave64: reuse SGPR pairs by depth — dead after merge */
-            if (S.esave_base == 0xFFFF) {
-                S.esave_base = S.next_param_sgpr;
-                if (S.esave_base & 1) S.esave_base++;
-            }
-            saved = S.esave_base + S.div_depth * 2;
-            if (saved + 1 >= AMD_MAX_SGPRS) saved = AMD_MAX_SGPRS - 2;
-            if (S.div_depth + 1 > S.max_ddep)
-                S.max_ddep = (uint16_t)(S.div_depth + 1);
-            emit1(AMD_S_AND_SAVEEXEC_B64,
-                  mop_sgpr((uint16_t)saved), mop_special(AMD_SPEC_VCC));
-        } else {
-            saved = new_vreg(0);
-            emit1(AMD_S_AND_SAVEEXEC_B32,
-                  mop_vreg_s((uint16_t)saved), mop_special(AMD_SPEC_VCC));
-        }
-        emit0_1(AMD_S_CBRANCH_EXECZ, mop_label(false_mb));
-        /* Fall through to true block (next in layout) */
+        br_vcc(I->operands[0]);
 
         /* Merge point: operand[3] if available, else fall back to false */
         uint32_t merge_bir = (I->num_operands >= 4) ?
                               I->operands[3] : false_bir;
+        if (true_bir == merge_bir && false_bir != merge_bir) {
+            emit2(S.mf->exec_w ? AMD_S_XOR_B64 : AMD_S_XOR_B32,
+                  mop_special(AMD_SPEC_VCC),
+                  mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC));
+            false_bir = merge_bir;
+            false_mb  = S.block_map[merge_bir];
+        }
+
+        uint32_t saved, sx;
+        saved = ex_save();
+        if (S.mf->exec_w) {
+            sx = emit1(AMD_S_AND_SAVEEXEC_B64,
+                  mop_sgpr((uint16_t)saved), mop_special(AMD_SPEC_VCC));
+        } else {
+            sx = emit1(AMD_S_AND_SAVEEXEC_B32,
+                  mop_vreg_s((uint16_t)saved), mop_special(AMD_SPEC_VCC));
+        }
+        S.amd->minsts[sx].flags |= AMD_FLAG_EDGE;
+        emit0_1(AMD_S_CBRANCH_EXECZ, mop_label(false_mb));
+        /* Fall through to true block (next in layout) */
         int has_else = (merge_bir != false_bir);
 
         if (S.div_depth < MAX_DIV_REGIONS) {
@@ -1862,15 +2176,22 @@ static void isel_br_cond(const bir_inst_t *I, int cond_div)
         }
     } else {
         /* Uniform branch: compare and branch on SCC */
-        moperand_t cond = resolve_val(I->operands[0], 0);
-        /* Guard: cond landed in VGPR — yank to SGPR via readfirstlane.
-         * Branch is uniform so all lanes agree; lane 0 is gospel. */
-        if (cond.kind == MOP_VGPR || cond.kind == MOP_VREG_V) {
-            uint32_t sv = new_vreg(0);
-            emit1(AMD_V_READFIRSTLANE_B32, mop_vreg_s((uint16_t)sv), cond);
-            cond = mop_vreg_s((uint16_t)sv);
+        int how = br_cmp(I->operands[0]);
+        if (how == BR_VCC) {
+            emit2(S.mf->exec_w ? AMD_S_AND_B64 : AMD_S_AND_B32,
+                  mop_special(AMD_SPEC_VCC),
+                  mop_special(AMD_SPEC_EXEC), mop_special(AMD_SPEC_VCC));
+        } else if (how == BR_NONE) {
+            moperand_t cond = resolve_val(I->operands[0], 0);
+            /* Guard: cond landed in VGPR — yank to SGPR via readfirstlane.
+             * Branch is uniform so all lanes agree; lane 0 is gospel. */
+            if (cond.kind == MOP_VGPR || cond.kind == MOP_VREG_V) {
+                uint32_t sv = new_vreg(0);
+                emit1(AMD_V_READFIRSTLANE_B32, mop_vreg_s((uint16_t)sv), cond);
+                cond = mop_vreg_s((uint16_t)sv);
+            }
+            emit0_2(AMD_S_CMP_NE_U32, cond, mop_imm(0));
         }
-        emit0_2(AMD_S_CMP_NE_U32, cond, mop_imm(0));
         emit0_1(AMD_S_CBRANCH_SCC1, mop_label(true_mb));
         emit0_1(AMD_S_BRANCH, mop_label(false_mb));
     }
@@ -1954,14 +2275,14 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
         if (!BIR_VAL_IS_CONST(pred_val) && pred_val != BIR_VAL_NONE) {
             uint32_t pi = BIR_VAL_INDEX(pred_val);
             if (pi < BIR_MAX_INSTS && S.amd->val_vreg[pi] == 0xFFFFFFFF)
-                map_bir_val(pi, div);
+                map_bir_val(pi, is_divergent(pi));
         }
         if (npairs == 2) {
             emit_minst(AMD_PSEUDO_PHI, 1, 4, ops, 0);
             npairs = 0;
         }
         ops[1 + npairs * 2] = mop_label(S.block_map[pred_blk]);
-        ops[2 + npairs * 2] = resolve_val(pred_val, div);
+        ops[2 + npairs * 2] = resolve_val(pred_val, 0);
         npairs++;
     }
     emit_minst(AMD_PSEUDO_PHI, 1, (uint8_t)(npairs * 2), ops, 0);
@@ -2354,7 +2675,6 @@ static const uint16_t mfma_op_tab[] = {
 #define MF_A  240u   /* up to 4,   4-aligned */
 #define MF_B  244u   /* up to 4,   4-aligned */
 
-static void isel_refuse(const char *what);
 
 static void mf_ldst(int store, uint32_t ptr_val, uint16_t phys, int32_t off)
 {
@@ -2665,8 +2985,19 @@ static void isel_function(uint32_t fi)
     /* No kernel calls it? Chuck the code in the bin */
     if (!(F->cuda_flags & CUDA_GLOBAL) && !S.reach[fi]) return;
 
+    if (F->num_blocks > BLK_ORD_MAX) {
+        amd_cap("blocks in one function", (unsigned)BLK_ORD_MAX);
+        return;
+    }
+
+    /* Build execution-order block list. Nested diamonds must be fully
+     * contained within their parent's then/else regions, otherwise the
+     * hardware falls through into someone else's merge block. */
+    uint32_t n_exec = build_blk_ord(F, M);
+
     /* Divergence analysis for this function */
-    divergence_analysis(F);
+    divergence_analysis(F, n_exec);
+    use_cnt(F);
 
     /* Create machine function */
     if (A->num_mfuncs >= AMD_MAX_MFUNCS) {
@@ -2703,11 +3034,6 @@ static void isel_function(uint32_t fi)
             MF->r1_mode |= (1u << 26) | (1u << 27);
     }
     S.mf = MF;
-
-    /* Build execution-order block list. Nested diamonds must be fully
-     * contained within their parent's then/else regions, otherwise the
-     * hardware falls through into someone else's merge block. */
-    uint32_t n_exec = build_blk_ord(F, M);
 
     /* Pre-create machine blocks in execution order */
     for (uint32_t i = 0; i < n_exec; i++) {
@@ -2766,6 +3092,8 @@ static void isel_function(uint32_t fi)
                       mop_special(AMD_SPEC_EXEC),
                       mop_special(AMD_SPEC_EXEC), sv_op);
                 /* Pop the region */
+                if (di != S.div_depth)
+                    isel_refuse("a per-lane break out of a loop");
                 S.div_depth--;
             }
         }

@@ -390,7 +390,8 @@ typedef struct {
     uint32_t    cur_emf;
     uint8_t     vprt;
     uint8_t     sass;
-    uint8_t     vp_pad[2];
+    uint8_t     sm;
+    uint8_t     vp_pad[1];
 
     /* Block-hit instrumentation (diagnostic) */
     uint8_t     bkhit;      /* emit atom.add at each block label */
@@ -415,6 +416,8 @@ typedef struct {
 #define NV_SYM_MAX  BIR_SYM_MAX
 
 int  nv_gsym(const bir_module_t *M, uint32_t gi, char *out, int size);
+#define NV_SM_DEF 89u
+
 int  nv_compile(const bir_module_t *bir, nv_module_t *nv);
 int  nv_vchk(const nv_module_t *nv);
 int  nv_sass(nv_module_t *nv, const char *path, int text);

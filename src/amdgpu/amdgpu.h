@@ -354,6 +354,7 @@ typedef struct {
 #define AMD_FLAG_GLC     0x0001
 #define AMD_FLAG_SLC     0x0002
 #define AMD_FLAG_DLC     0x0004
+#define AMD_FLAG_EDGE    0x0008
 
 /* Waitcnt flag values (stored in flags for s_waitcnt) */
 #define AMD_WAIT_VMCNT0       0x0100   /* wait for all VM ops */

@@ -892,9 +892,9 @@ static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
     return z;
 }
 
-/* tl.zeros and tl.full take the shape as a tuple and the dtype as dtype=;
- * sema reads nothing else, so any other spelling would lower as an int32
- * without a word. Refuse it instead. */
+/* tl.zeros and tl.full take the shape as a tuple or a list and the dtype as
+ * dtype=; sema reads nothing else, so any other spelling would lower as an
+ * int32 without a word. Refuse it instead. */
 static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[call]);
@@ -903,9 +903,10 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     for (uint32_t i = 1; i < nk; i++) {
         uint32_t k = l_kid(L, call, i);
         if (L->parser->nodes[k].kind == TN_NK_KEYWORD) continue;
-        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE) {
+        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE &&
+            L->parser->nodes[k].kind != TN_NK_LIST) {
             l_err(L, 95, l_tok(L, call),
-                  "tl.zeros/tl.full shape must be a tuple");
+                  "tl.zeros/tl.full shape must be a tuple or list");
             return -1;
         }
         npos++;

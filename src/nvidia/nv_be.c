@@ -14,10 +14,16 @@ typedef struct {
     int bkhit;
     int sass;
     int cubin;
+    uint32_t sm;
 } nv_opts_t;
 
+static const struct { const char *flag; uint32_t sm; } nv_sms[] = {
+    { "--sm80", 80u }, { "--sm86", 86u }, { "--sm89", 89u }
+};
+
 static const char *const nv_flags[] = {
-    "--nvidia-ptx", "--nvidia-sass", "--nvidia-cubin", "--bkhit", NULL
+    "--nvidia-ptx", "--nvidia-sass", "--nvidia-cubin", "--bkhit",
+    "--sm80", "--sm86", "--sm89", NULL
 };
 
 static int nv_parse(const char *arg, const char *next, void *o)
@@ -36,6 +42,8 @@ static int nv_parse(const char *arg, const char *next, void *o)
         return 0;
     }
     if (strcmp(arg, "--bkhit")      == 0) { p->bkhit = 1; return 0; }
+    for (size_t i = 0; i < sizeof nv_sms / sizeof nv_sms[0]; i++)
+        if (strcmp(arg, nv_sms[i].flag) == 0) p->sm = nv_sms[i].sm;
     return 0;
 }
 
@@ -49,6 +57,7 @@ static int nv_isel(const struct bir_module *M, const be_cfg_t *cfg,
     nv_module_t *nvm = calloc(1, sizeof(*nvm));
     if (nvm == NULL) return BE_ENOMEM;
     nvm->sass = (uint8_t)(p->sass | p->cubin);
+    nvm->sm = (uint8_t)(p->sm != 0u ? p->sm : NV_SM_DEF);
     if (nv_compile((const bir_module_t *)M, nvm) != BC_OK
      || nv_vchk(nvm) != BC_OK) {
         free(nvm);

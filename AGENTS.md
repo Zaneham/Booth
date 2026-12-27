@@ -82,7 +82,7 @@ so you do not need a GPU. Using it only as the emulator is fine.
 
     latimer run --host cpu k.cubin   # translator
     latimer emu k.cubin              # emulator
-    sh tests/emu/run_lt.sh nvidia    # what CI runs, also rdna and cdna
+    sh tests/emu/run_lt.sh nvidia    # what CI runs, also ampere, rdna and cdna
 
 A new `tests/*.cu` file is run by these jobs too, so it has to pass there
 or have a line in `tests/emu/lt_skip.txt`. If your change makes a held-out

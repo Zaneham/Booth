@@ -20,19 +20,25 @@
  * Proper phi elimination: insert copies at predecessor block ends.
  * For each PSEUDO_PHI with operands [(pred, src), ...], insert
  * PSEUDO_COPY dst, srcN at the end of each predecessor (before its
- * terminator). Then NOP the PHI. Cycles are mercifully rare from our
- * frontend, so we don't break them — yet.
+ * branch and any EXEC write that goes with it). Then drop the PHI.
+ * Boissinot et al., "Revisiting Out-of-SSA Translation", CGO 2009.
  */
 
-#define PHI_MAX_COPIES 4096
+#define PHI_MAX_COPIES (1u << 16)
 
 typedef struct {
-    uint32_t   pred_mb;
+    uint32_t   mb;
     moperand_t dst;
     moperand_t src;
 } phi_copy_t;
 
 static phi_copy_t phi_copies[PHI_MAX_COPIES];
+static phi_copy_t phi_tops[PHI_MAX_COPIES];
+static phi_copy_t phi_grp[PHI_MAX_COPIES];
+static phi_copy_t phi_seq[PHI_MAX_COPIES * 2u];
+static uint32_t   phi_wait[PHI_MAX_COPIES];
+static uint8_t    phi_done[PHI_MAX_COPIES];
+static uint8_t    phi_two[AMD_MAX_MBLOCKS];
 
 /* Is this instruction a block terminator? */
 static int is_terminator(uint16_t op)
@@ -43,87 +49,213 @@ static int is_terminator(uint16_t op)
            op == AMD_S_SETPC_B64;
 }
 
+static void phi_full(amd_module_t *A, const char *what, unsigned lim)
+{
+    if (!A->enc_err) (void)be_fail(BC_E545, "amdgpu", what, lim);
+    A->enc_err = 1;
+}
+
+static moperand_t phi_tmp(amd_module_t *A, uint16_t like)
+{
+    moperand_t o;
+    uint32_t v = A->vreg_count;
+    memset(&o, 0, sizeof o);
+    if (v >= AMD_MAX_VREGS - 1) {
+        phi_full(A, "virtual registers", (unsigned)AMD_MAX_VREGS);
+        v = AMD_MAX_VREGS - 1;
+    } else {
+        A->vreg_count = v + 1;
+    }
+    A->reg_file[v] = A->reg_file[like];
+    if (vr_div(A, like)) vr_sdiv(A, (uint16_t)v);
+    o.kind = A->reg_file[like] ? MOP_VREG_V : MOP_VREG_S;
+    o.reg_num = (uint16_t)v;
+    return o;
+}
+
+static uint32_t phi_bot(const amd_module_t *A, const mblock_t *B)
+{
+    uint32_t at = B->num_insts;
+    for (uint32_t ii = B->num_insts; ii > 0; ii--) {
+        const minst_t *mi = &A->minsts[B->first_inst + ii - 1];
+        if (is_terminator(mi->op) || mi->flags == AMD_FLAG_EDGE) at = ii - 1;
+        else if (mi->op < AMD_S_CMP_EQ_U32 || mi->op > AMD_S_CMP_NE_I32) break;
+    }
+    return at;
+}
+
+static uint32_t phi_top(const amd_module_t *A, const mblock_t *B)
+{
+    uint32_t at = 0;
+    for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+        const minst_t *mi = &A->minsts[B->first_inst + ii];
+        int ex = mi->num_defs > 0 && mi->operands[0].kind == MOP_SPECIAL &&
+                 mi->operands[0].imm == AMD_SPEC_EXEC;
+        if (mi->flags == AMD_FLAG_EDGE) break;
+        if (ex) at = ii + 1;
+        else if (mi->op != AMD_PSEUDO_DEF && mi->op != AMD_S_CBRANCH_EXECZ) break;
+        else if (at == ii && at > 0) at = ii + 1;
+    }
+    return at;
+}
+
+static uint32_t phi_ord(amd_module_t *A, uint32_t n)
+{
+    uint32_t left = 0, out = 0;
+
+    for (uint32_t i = 0; i < n; i++) {
+        uint16_t d = op_vreg(&phi_grp[i].dst);
+        phi_done[i] = op_vreg(&phi_grp[i].src) == d;
+        for (uint32_t j = 0; j < i && !phi_done[i]; j++)
+            if (op_vreg(&phi_grp[j].dst) == d) phi_done[i] = 1;
+        left += !phi_done[i];
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        phi_wait[i] = 0;
+        for (uint32_t j = 0; j < n && !phi_done[i]; j++)
+            if (!phi_done[j] && op_vreg(&phi_grp[j].src) == op_vreg(&phi_grp[i].dst))
+                phi_wait[i]++;
+    }
+
+    KA_GUARD(g, 2 * n + 1);
+    while (left > 0 && g--) {
+        uint32_t pick = n, any = n;
+        for (uint32_t i = n; i > 0; i--) {
+            if (phi_done[i - 1]) continue;
+            any = i - 1;
+            if (phi_wait[i - 1] == 0) pick = i - 1;
+        }
+        if (pick == n) {
+            /* After you. No, after you. I fetched a third chair. */
+            uint16_t d = op_vreg(&phi_grp[any].dst);
+            moperand_t t = phi_tmp(A, d);
+            phi_seq[out].dst = t;
+            phi_seq[out++].src = phi_grp[any].dst;
+            for (uint32_t j = 0; j < n; j++)
+                if (!phi_done[j] && op_vreg(&phi_grp[j].src) == d) phi_grp[j].src = t;
+            phi_wait[any] = 0;
+            pick = any;
+        }
+        phi_seq[out].dst = phi_grp[pick].dst;
+        phi_seq[out++].src = phi_grp[pick].src;
+        phi_done[pick] = 1;
+        left--;
+        uint16_t u = op_vreg(&phi_grp[pick].src);
+        for (uint32_t k = 0; k < n && u != 0xFFFF; k++)
+            if (!phi_done[k] && op_vreg(&phi_grp[k].dst) == u) phi_wait[k]--;
+    }
+    return out;
+}
+
+static void phi_put(amd_module_t *A, uint32_t b, uint32_t rel,
+                    const phi_copy_t *c, uint32_t n)
+{
+    mblock_t *B = &A->mblocks[b];
+    uint32_t at = B->first_inst + rel;
+    if (n > AMD_MAX_MINSTS - A->num_minsts) {
+        phi_full(A, "machine instructions", (unsigned)AMD_MAX_MINSTS);
+        return;
+    }
+    memmove(&A->minsts[at + n], &A->minsts[at],
+            (A->num_minsts - at) * sizeof(minst_t));
+    for (uint32_t i = 0; i < n; i++) {
+        minst_t *mi = &A->minsts[at + i];
+        memset(mi, 0, sizeof(minst_t));
+        mi->op = AMD_PSEUDO_COPY;
+        mi->num_defs = 1;
+        mi->num_uses = 1;
+        mi->operands[0] = c[i].dst;
+        mi->operands[1] = c[i].src;
+    }
+    A->num_minsts += n;
+    B->num_insts += n;
+    for (uint32_t later = b + 1; later < A->num_mblocks; later++)
+        A->mblocks[later].first_inst += n;
+}
+
 void amdgpu_phi_elim(amd_module_t *A)
 {
-    uint32_t nc = 0;
+    uint32_t nc = 0, nt = 0;
 
-    /* Phase 1: collect copies from PHIs, NOP the PHIs */
-    for (uint32_t i = 0; i < A->num_minsts; i++) {
-        minst_t *mi = &A->minsts[i];
-        if (mi->op != AMD_PSEUDO_PHI) continue;
-
-        moperand_t dst = mi->operands[0];
-        for (uint8_t p = 0; p + 1 < mi->num_uses && nc < PHI_MAX_COPIES; p += 2) {
-            uint32_t off = mi->num_defs + p;
-            if (off + 1 >= MINST_MAX_OPS) break;
-            if (mi->operands[off].kind != MOP_LABEL) continue;
-
-            phi_copies[nc].pred_mb = (uint32_t)mi->operands[off].imm;
-            phi_copies[nc].dst = dst;
-            phi_copies[nc].src = mi->operands[off + 1];
-            nc++;
+    for (uint32_t b = 0; b < A->num_mblocks; b++) {
+        const mblock_t *B = &A->mblocks[b];
+        phi_two[b] = 0;
+        for (uint32_t ii = phi_bot(A, B); ii < B->num_insts; ii++) {
+            uint16_t op = A->minsts[B->first_inst + ii].op;
+            if (is_terminator(op) && op != AMD_S_BRANCH && op != AMD_S_ENDPGM &&
+                op != AMD_S_SETPC_B64)
+                phi_two[b] = 1;
         }
-        mi->op = AMD_S_NOP;
-        mi->num_defs = 0;
-        mi->num_uses = 0;
+    }
+
+    for (uint32_t b = 0; b < A->num_mblocks; b++) {
+        const mblock_t *B = &A->mblocks[b];
+        uint16_t cur = 0xFFFF;
+        moperand_t to = {0};
+
+        for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+            minst_t *mi = &A->minsts[B->first_inst + ii];
+            if (mi->op != AMD_PSEUDO_PHI) continue;
+
+            if (op_vreg(&mi->operands[0]) != cur) {
+                int lost = 0;
+                cur = op_vreg(&mi->operands[0]);
+                to = mi->operands[0];
+                for (uint32_t jj = ii; jj < B->num_insts; jj++) {
+                    const minst_t *mj = &A->minsts[B->first_inst + jj];
+                    if (mj->op != AMD_PSEUDO_PHI || op_vreg(&mj->operands[0]) != cur) break;
+                    for (uint32_t p = 1; p + 1 <= mj->num_uses && p + 1 < MINST_MAX_OPS; p += 2) {
+                        uint32_t pb = (uint32_t)mj->operands[p].imm;
+                        if (mj->operands[p].kind == MOP_LABEL && pb >= b &&
+                            pb < A->num_mblocks && phi_two[pb]) lost = 1;
+                    }
+                }
+                if (lost && nt < PHI_MAX_COPIES) {
+                    to = phi_tmp(A, cur);
+                    phi_tops[nt].mb = b;
+                    phi_tops[nt].dst = mi->operands[0];
+                    phi_tops[nt++].src = to;
+                } else if (lost) {
+                    phi_full(A, "phi copies", PHI_MAX_COPIES);
+                }
+            }
+
+            for (uint32_t p = 1; p + 1 <= mi->num_uses && p + 1 < MINST_MAX_OPS; p += 2) {
+                uint32_t pb = (uint32_t)mi->operands[p].imm;
+                if (mi->operands[p].kind != MOP_LABEL || pb >= A->num_mblocks) continue;
+                if (nc >= PHI_MAX_COPIES) {
+                    phi_full(A, "phi copies", PHI_MAX_COPIES);
+                    break;
+                }
+                phi_copies[nc].mb  = pb;
+                phi_copies[nc].dst = to;
+                phi_copies[nc++].src = mi->operands[p + 1];
+            }
+            mi->op = AMD_PSEUDO_DEF;
+            mi->num_defs = 0;
+            mi->num_uses = 0;
+        }
     }
 
     if (nc == 0) return;
 
-    /* Phase 2: count copies per predecessor block */
     static uint32_t cpb[AMD_MAX_MBLOCKS]; /* copies per block */
     memset(cpb, 0, A->num_mblocks * sizeof(uint32_t));
-    for (uint32_t i = 0; i < nc; i++) {
-        if (phi_copies[i].pred_mb < A->num_mblocks)
-            cpb[phi_copies[i].pred_mb]++;
-    }
+    for (uint32_t i = 0; i < nc; i++) cpb[phi_copies[i].mb]++;
 
-    /* Phase 3: insert copies before terminators, processing blocks in
-       reverse order so shifts don't affect already-processed blocks. */
+    /* Blocks go in reverse so shifts don't affect the ones still to do. */
     for (uint32_t mb = A->num_mblocks; mb > 0; mb--) {
-        uint32_t b = mb - 1;
-        uint32_t copies_here = cpb[b];
-        if (copies_here == 0) continue;
-        if (A->num_minsts + copies_here > AMD_MAX_MINSTS) continue;
+        uint32_t b = mb - 1, n = 0;
 
-        mblock_t *B = &A->mblocks[b];
+        for (uint32_t i = 0; i < nc && n < cpb[b]; i++)
+            if (phi_copies[i].mb == b) phi_grp[n++] = phi_copies[i];
+        if (n > 0)
+            phi_put(A, b, phi_bot(A, &A->mblocks[b]), phi_seq, phi_ord(A, n));
 
-        /* Find insertion point: before trailing terminators */
-        uint32_t insert_rel = B->num_insts;
-        for (uint32_t ii = B->num_insts; ii > 0; ii--) {
-            if (is_terminator(A->minsts[B->first_inst + ii - 1].op))
-                insert_rel = ii - 1;
-            else
-                break;
-        }
-        uint32_t insert_abs = B->first_inst + insert_rel;
-
-        /* Shift tail of instruction array to make room */
-        uint32_t tail_len = A->num_minsts - insert_abs;
-        memmove(&A->minsts[insert_abs + copies_here],
-                &A->minsts[insert_abs],
-                tail_len * sizeof(minst_t));
-
-        /* Insert copies */
-        uint32_t ci = 0;
-        for (uint32_t i = 0; i < nc && ci < copies_here; i++) {
-            if (phi_copies[i].pred_mb != b) continue;
-            minst_t *copy = &A->minsts[insert_abs + ci];
-            memset(copy, 0, sizeof(minst_t));
-            copy->op = AMD_PSEUDO_COPY;
-            copy->num_defs = 1;
-            copy->num_uses = 1;
-            copy->operands[0] = phi_copies[i].dst;
-            copy->operands[1] = phi_copies[i].src;
-            ci++;
-        }
-
-        A->num_minsts += copies_here;
-        B->num_insts += copies_here;
-
-        /* Update first_inst for all subsequent blocks */
-        for (uint32_t later = b + 1; later < A->num_mblocks; later++)
-            A->mblocks[later].first_inst += copies_here;
+        n = 0;
+        while (n < nt && phi_tops[nt - 1 - n].mb == b) n++;
+        nt -= n;
+        if (n > 0) phi_put(A, b, phi_top(A, &A->mblocks[b]), &phi_tops[nt], n);
     }
 }
 
