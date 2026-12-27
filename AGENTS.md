@@ -10,6 +10,8 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     kath run --cpu kernel.cu # force the CPU
     kath build kernel.cu -o out.o
     kath bench kernel.cu
+    kath dump kernel.hsaco   # read any AMD object back as assembly
+    kath asm kernel.s -o kernel.hsaco
     kath --help              # every backend and flag
 
 ## Working on Booth
