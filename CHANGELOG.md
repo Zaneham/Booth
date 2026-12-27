@@ -17,6 +17,13 @@ Booth — Changelog
   its source is skipped outside loops, so no x86 fixture spills more
   (0xr3kt, 2026-12-22)
 
+- #199: Loop-invariant code motion (`-flicm`, on from `-O2`) lifts an
+  instruction out of a loop when its operands do not change across trips,
+  so it runs once instead of every iteration. Pure arithmetic may move
+  speculatively; a divide or a load only moves when it dominates every
+  loop exit, and a load also needs a loop that writes no memory
+  (Torch4084, 2026-12-23)
+
 - #197: jump threading follows a branch through a `phi` of `i1` instead
   of stopping at constants, so `while (a && b)` and `||` branch on the
   compare itself: no `selp` into 0/1 and no `setp.ne` reading it back.
@@ -76,6 +83,13 @@ Booth — Changelog
   to the end of `.text`, which Latimer refused in files with more than one
   kernel
   (Zane Hambly, 2026-12-25)
+- #325: on NVIDIA, a byte held in a 16-bit register is masked before it is
+  widened, compared, divided, shifted right or tested, so
+  `(unsigned char)(t + 250)` is 2 and not 258. Casts between bytes or shorts
+  and 64-bit ints compile there too. On every backend a byte or short used
+  as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
+  `__ffs` or `__brev` is promoted to `int` first
+  (Dan, 2026-12-24)
 
 ### Tenstorrent
 
@@ -102,11 +116,24 @@ Booth — Changelog
   `tl.?`
   (Goldloli, 2026-12-21)
 
+- #341: a value turned into a `bool` is compared with zero. It used to keep
+  its low bit, so `bool b = 2` was false, and a float condition was read as if
+  it were an integer
+  (Raahil Russell, 2026-12-24)
+
 - #221: In Triton, `tl.assume(cond)` and `tl.debug_barrier()` are accepted as
   hints and produce no code. Both used to stop at E126 as unknown intrinsics.
   `tl.assume` still checks its condition, and a wrong argument count is refused
   with E134
   (Dan, 2026-12-22)
+
+- #324: both arms of `?:` are converted to their common type. The result
+  used to take the type of the first arm and leave the other one as it was,
+  so `c ? 3 : f` gave the bits of the float read as an integer
+  (Raahil Russell, 2026-12-24)
+
+- #80: In Triton, `a, b = c, d` gives each name its own value, so `a, b = b, a` swaps
+  (antmhernandez, 2026-12-26)
 
 - #191: In Triton, `/` on ints is a float divide, `//` on floats rounds down
   and `x != x` is true for a NaN. `x /= n` and `x //= n` go the same way, and
@@ -115,6 +142,11 @@ Booth — Changelog
   use `//` there. The NVIDIA backend still has no unordered compare, so
   `x != x` stays false for a NaN on that target
   (Claniel, 2026-12-22)
+
+- #340: a `case` label is a constant of the type the selector promotes to.
+  NVIDIA refused a `switch` on a `char` or `short`, and at `-O0` a negative
+  label was compared with the number of an instruction on AMD and NVIDIA
+  (Raahil Russell, 2026-12-24)
 
 - #223: In Triton, an `if` is refused as "if/else not yet lowered" instead of
   falling into the `for` lowerer and being reported as a malformed `for`, or
@@ -127,6 +159,11 @@ Booth — Changelog
   Runtime scalars and tile elements still truncate
   (rajvveer, reported and reviewed by Zaneham, 2026-12-23)
 
+- #342: an enumerator can be given a constant expression. Anything but a
+  plain literal, `-5` included, was ignored and the enumerator got the next
+  value in line. One Booth cannot fold is now an error
+  (Raahil Russell, 2026-12-24)
+
 - #216: In Triton, `tl.range(...)` and `tl.static_range(...)` work as `for`
   iterables the same as the builtin `range()`. Their scheduling keywords
   (`num_stages=`, `loop_unroll_factor=` and the rest) are hints and are
@@ -137,6 +174,11 @@ Booth — Changelog
   int. An all-int call used to convert to `f32`, run the float op and hand
   back a float, so anything that wanted an int afterwards got a float
   (Torch4084, 2026-12-21)
+
+- #339: unary `+`, `-` and `~` promote a narrow operand to `int` first. With
+  `c` an `unsigned char` of 200, `~c` was 55 and `+c` was -56, and `-(a < b)`
+  was 1
+  (Raahil Russell, 2026-12-24)
 
 - #209: In Triton, `ptr - n` steps back `n` elements and keeps the pointer
   type. It used to subtract from the address as an integer, so
@@ -178,6 +220,11 @@ Booth — Changelog
   unchanged
   (lumpenop, 2026-12-19)
 
+- #343: `a op= b` is worked out in the type `a op b` has and then converted
+  to the type of `a`. `b` was converted first, so `i *= 1.5f` multiplied by
+  1, and `>>=` on an `unsigned char` of 200 shifted in ones
+  (Raahil Russell, 2026-12-24)
+
 - #186: `tl.math.exp(x)` and the rest of Triton's `tl.math` namespace resolve to the
   same intrinsics as their short `tl.` spellings, so a kernel written against
   the submodule builds instead of stopping at E126. A name `tl.math` does not
@@ -216,13 +263,17 @@ Booth — Changelog
   and on 2-D tiles, with `other=` or zero for the lanes left out
   (Zane Hambly, 2026-12-24)
 
-- #352: `if`, `elif` and `else` lower in Triton kernels, on scalars and
-  around 2-D tiles, including a `return` from one arm. A test known at
-  compile time, such as `if K > 2` on a `tl.constexpr`, picks its arm and
-  takes no branch. A tile as the test, a `return` inside a loop and a name
-  whose arms disagree on type are refused. So is a parameter that a loop
-  reassigns, which used to lose the value from one pass to the next
-  (Kaan, 2026-12-26)
+- #281: Comparing two ints of different widths converts both to the type C
+  compares them in, so `int < int64_t` builds for AMD instead of being
+  refused. The other targets built it with the operands as they were and
+  the sign of the left one, which could give the wrong answer. `-1 < 1u` is
+  false now, as in C
+  (tlmreact, 2026-12-23)
+- #366: Triton kernels get their parameter types and constexpr values from the
+  file, not from parameter names (Zane Hambly, 2026-12-26)
+- #381: `assert` works in device code, trapping when it fails and vanishing
+  under `NDEBUG` (Zane Hambly, 2026-12-27)
+- #352: Triton kernels can use `if`, `elif` and `else` (Kaan, 2026-12-26)
 
 ### CI and tests
 
@@ -238,6 +289,11 @@ Booth — Changelog
   for every AMD generation from CDNA 2 to RDNA 4, as PTX and as a cubin,
   and each is run on Latimer's translator and under its emulator
   (Zane Hambly, 2026-12-24)
+
+- #355: the `dif` tests also build each kernel with g++ and compare against
+  it, which found that character escapes such as `'\n'` read as a backslash
+  and that compares with a NaN were wrong on the CPU, both fixed here
+  (Zane Hambly, 2026-12-26)
 
 ## Booth 0.6.1
 

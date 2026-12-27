@@ -156,8 +156,8 @@ uint32_t bir_insert(bir_module_t *M, uint32_t block_idx, uint32_t pos,
 
     /* 5. Remap every value reference that pointed past `at`. We walk
      *    ALL instructions: one before the insertion point can still
-     *    reference an instruction after it. The freshly-inserted ones
-     *    carry no value operands, so walking them is a no-op. */
+     *    reference an instruction after it, and the freshly-inserted
+     *    ones carry pre-insert indices that slide like any other. */
     for (i = 0; i < M->num_insts; i++)
         remap_inst(M, &M->insts[i], at, n);
 

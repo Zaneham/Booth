@@ -480,8 +480,10 @@ static void s_bind_assign_target(tn_sema_t *S, uint32_t target_idx,
 
     if (t->kind == TN_NK_TUPLE) {
         uint32_t nk = s_nkids(t);
+        /* Each name declares itself, so that each keeps its own value. */
         for (uint32_t i = 0; i < nk; i++) {
-            s_bind_assign_target(S, s_kid(S, target_idx, i), assign_node);
+            uint32_t kid = s_kid(S, target_idx, i);
+            s_bind_assign_target(S, kid, kid);
         }
         return;
     }
@@ -495,6 +497,87 @@ static void s_bind_assign_target(tn_sema_t *S, uint32_t target_idx,
 /* Walk a single AST node, recursing into children and handling the
  * structural roles each node kind plays in name resolution. */
 
+static int s_cint(const tn_lex_t *X, const tn_tok_t *t, int *out)
+{
+    int64_t v = 0;
+
+    if (t->len == 0 || t->len > 10) return 0;
+    for (uint32_t i = 0; i < t->len; i++) {
+        char c = X->src[t->off + i];
+        if (c < '0' || c > '9') return 0;
+        v = v * 10 + (c - '0');
+    }
+    if (v > 0x7FFFFFFF) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+static int s_csite(const tn_sema_t *S, const tn_tok_t *fn,
+                   const tn_tok_t *pn, int *out)
+{
+    const tn_lex_t *X = S->parser->lex;
+    uint32_t nt = X->num_tokens;
+    int found = 0, val = 0;
+
+    for (uint32_t i = 0; i + 1 < nt; i++) {
+        const tn_tok_t *t = &X->tokens[i];
+        uint32_t j = i + 1;
+        int depth = 0;
+
+        if (t->kind != TN_TOK_IDENT || t->len != fn->len
+            || memcmp(X->src + t->off, X->src + fn->off, fn->len) != 0
+            || X->tokens[j].kind != TN_TOK_LBRACK) continue;
+        for (; j < nt; j++) {
+            int k = X->tokens[j].kind;
+            if (k == TN_TOK_LBRACK) depth++;
+            else if (k == TN_TOK_RBRACK && --depth == 0) break;
+        }
+        j++;
+        if (j >= nt || X->tokens[j].kind != TN_TOK_LPAREN) continue;
+        depth = 0;
+        for (; j + 3 < nt; j++) {
+            const tn_tok_t *a = &X->tokens[j];
+            int k = a->kind, v = 0;
+
+            if (k == TN_TOK_LPAREN || k == TN_TOK_LBRACK
+                || k == TN_TOK_LBRACE) { depth++; continue; }
+            if (k == TN_TOK_RPAREN || k == TN_TOK_RBRACK
+                || k == TN_TOK_RBRACE) {
+                if (--depth == 0) break;
+                continue;
+            }
+            if (depth != 1 || k != TN_TOK_IDENT || a->len != pn->len
+                || memcmp(X->src + a->off, X->src + pn->off, pn->len) != 0
+                || X->tokens[j + 1].kind != TN_TOK_ASSIGN) continue;
+            if (X->tokens[j + 2].kind != TN_TOK_INT
+                || (X->tokens[j + 3].kind != TN_TOK_COMMA
+                    && X->tokens[j + 3].kind != TN_TOK_RPAREN)
+                || !s_cint(X, &X->tokens[j + 2], &v)
+                || (found && v != val)) return 0;
+            found = 1;
+            val = v;
+        }
+    }
+    *out = val;
+    return found;
+}
+
+static int s_ccfg(const tn_sema_t *S, const tn_tok_t *pn, int *out)
+{
+    const tn_lex_t *X = S->parser->lex;
+
+    for (uint32_t i = 0; i + 2 < X->num_tokens; i++) {
+        const tn_tok_t *t = &X->tokens[i];
+
+        if (t->kind == TN_TOK_STRING && t->len == pn->len + 2
+            && memcmp(X->src + t->off + 1, X->src + pn->off, pn->len) == 0
+            && X->tokens[i + 1].kind == TN_TOK_COLON
+            && X->tokens[i + 2].kind == TN_TOK_INT)
+            return s_cint(X, &X->tokens[i + 2], out);
+    }
+    return 0;
+}
+
 static void s_walk(tn_sema_t *S, uint32_t node_idx)
 {
     const tn_parse_t *P = S->parser;
@@ -505,7 +588,13 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
     switch (n->kind) {
     case TN_NK_MODULE: {
         for (uint32_t i = 0; i < nk; i++) {
-            s_walk(S, s_kid(S, node_idx, i));
+            uint32_t kid = s_kid(S, node_idx, i);
+            int kk = kid < P->num_nodes ? P->nodes[kid].kind : TN_NK_PASS;
+            int errs = S->num_errors;
+            s_walk(S, kid);
+            if (kk != TN_NK_FUNCDEF && kk != TN_NK_IMPORT
+                && kk != TN_NK_IMPORT_FROM && kk != TN_NK_DECORATOR)
+                S->num_errors = errs;
         }
         return;
     }
@@ -516,6 +605,13 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
         return;
 
     case TN_NK_FUNCDEF: {
+        const tn_tok_t *ft = s_name_tok(S, node_idx);
+        uint32_t slot = 0;
+        int mine = ft && (S->rkl == 0 ? S->nfn == 0
+                          : (ft->len == S->rkl
+                             && memcmp(P->lex->src + ft->off, S->rk,
+                                       S->rkl) == 0));
+        S->nfn++;
         s_push_scope(S);
         /* Children are params then Block. Bind params, then walk the
          * body which itself contains the inner statements. */
@@ -561,6 +657,19 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
                     }
                     int lv = s_const_int(S, pk);
                     if (lv >= 0) default_val = lv;
+                }
+                if (is_constexpr && default_val < 0) {
+                    int cv = -1;
+                    if (mine && slot < 32 && S->rvs[slot]) cv = S->rv[slot];
+                    else if (tk && ft && !s_csite(S, ft, tk, &cv)
+                             && !s_ccfg(S, tk, &cv)) cv = -1;
+                    if (cv >= 0) {
+                        default_val = cv;
+                        S->cx_ext[kid] = 1;
+                    }
+                    slot++;
+                } else if (!is_constexpr) {
+                    slot++;
                 }
                 if (is_constexpr && default_val >= 0) {
                     S->node_const_val[kid] = default_val;
@@ -1015,6 +1124,25 @@ static void s_set_shape(tn_sema_t *S, uint32_t node_idx, tn_shape_t sh)
     S->node_shape[node_idx] = sh;
 }
 
+/* Names resolve to the first Assign, so a rebind updates it. In a, b = x, y
+ * each name takes the shape of its own value. */
+static void s_target_shapes(tn_sema_t *S, uint32_t tgt, uint32_t src,
+                            tn_shape_t v)
+{
+    const tn_parse_t *P = S->parser;
+    if (P->nodes[tgt].kind == TN_NK_NAME)
+        s_set_shape(S, S->node_sym_aux[tgt], v);
+    if (P->nodes[tgt].kind != TN_NK_TUPLE) return;
+    uint32_t n = s_nkids(&P->nodes[tgt]);
+    if (n != s_nkids(&P->nodes[src])) return;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t name = s_kid(S, tgt, i);
+        if (P->nodes[name].kind == TN_NK_NAME)
+            s_set_shape(S, S->node_sym_aux[name],
+                        S->node_shape[s_kid(S, src, i)]);
+    }
+}
+
 /* Shape rule for an intrinsic Call. */
 
 static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
@@ -1336,10 +1464,8 @@ static void s_infer_stmt(tn_sema_t *S, uint32_t node_idx)
         if (nk >= 2) {
             tn_shape_t v = s_infer_expr(S, s_kid(S, node_idx, 1));
             s_set_shape(S, node_idx, v);
-            /* Names resolve to the first Assign, so a rebind updates it. */
-            uint32_t tgt = s_kid(S, node_idx, 0);
-            if (P->nodes[tgt].kind == TN_NK_NAME)
-                s_set_shape(S, S->node_sym_aux[tgt], v);
+            s_target_shapes(S, s_kid(S, node_idx, 0),
+                            s_kid(S, node_idx, 1), v);
         }
         return;
 

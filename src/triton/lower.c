@@ -22,9 +22,8 @@
  * Not yet: multi-block grids (one block per call), masks on 2-D tiles, while
  * loops, break and continue, rank-2 reductions.
  *
- * Type policy is crude: a param whose name ends in _ptr is f32*, a
- * tl.constexpr param is i32, everything else is i32, float literals are
- * f32. Use-site type inference comes later. */
+ * A parameter takes its type from how the kernel uses it. One with no use
+ * that says anything is f32* if its name ends in _ptr and i32 otherwise. */
 
 #include "triton.h"
 #include "backend.h"
@@ -344,9 +343,10 @@ static uint32_t l_shadow(tn_lower_t *L, uint32_t decl, uint8_t *pyint)
 {
     const tn_node_t *d = &L->parser->nodes[decl];
     *pyint = 0;
-    if (d->kind != TN_NK_ASSIGN && d->kind != TN_NK_AUG_ASSIGN)
+    if (d->kind != TN_NK_ASSIGN && d->kind != TN_NK_AUG_ASSIGN &&
+        d->kind != TN_NK_NAME)
         return BIR_VAL_NONE;
-    uint32_t tgt = l_kid(L, decl, 0);
+    uint32_t tgt = d->kind == TN_NK_NAME ? decl : l_kid(L, decl, 0);
     if (L->parser->nodes[tgt].kind != TN_NK_NAME) return BIR_VAL_NONE;
     const tn_tok_t *t = l_ident(L, tgt);
     uint32_t nk = l_nkids(&L->parser->nodes[L->cur_def]);
@@ -1775,9 +1775,9 @@ static int l_tile_fits(const tn_lower_t *L, const tn_tile_t *D,
 
 /* Bind a name to a tile. A name that already has scratch of the right shape
  * and type is stored through, which is what carries it round a loop. */
-static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
+static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, uint32_t tgt,
+                        uint32_t value, int ti)
 {
-    uint32_t tgt = l_kid(L, node_idx, 0);
     uint32_t decl = (L->parser->nodes[tgt].kind == TN_NK_NAME)
                     ? L->sema->node_sym_aux[tgt] : node_idx;
     if (decl >= TN_MAX_NODES) return;
@@ -1792,7 +1792,7 @@ static void l_tile_bind(tn_lower_t *L, uint32_t node_idx, int ti)
         return;
     }
     if (l_carry(L, tgt, decl)) return;
-    if (l_is_fill(L, l_kid(L, node_idx, 1))) l_tile_back(L, t);
+    if (l_is_fill(L, value)) l_tile_back(L, t);
     l_note(L, decl);
     L->node_val[decl] = BIR_VAL_NONE;
     L->node_tile[decl] = ti;
@@ -1811,10 +1811,61 @@ static void l_tile_exit(tn_lower_t *L)
     }
 }
 
+/* a, b = x, y. Every value is read before any name is bound, as in
+ * Python, so a, b = b, a swaps. */
+#define TN_UNPACK_MAX 8
+
+static void l_unpack(tn_lower_t *L, uint32_t node_idx)
+{
+    uint32_t tgt = l_kid(L, node_idx, 0);
+    uint32_t src = l_kid(L, node_idx, 1);
+    const tn_node_t *s = &L->parser->nodes[src];
+    uint32_t n = l_nkids(&L->parser->nodes[tgt]);
+    uint32_t val[TN_UNPACK_MAX];
+    int tile[TN_UNPACK_MAX];
+    uint8_t pyint[TN_UNPACK_MAX];
+
+    int ok = (s->kind == TN_NK_TUPLE || s->kind == TN_NK_LIST) &&
+             l_nkids(s) == n && n <= TN_UNPACK_MAX;
+    for (uint32_t i = 0; ok && i < n; i++)
+        ok = L->parser->nodes[l_kid(L, tgt, i)].kind == TN_NK_NAME;
+    if (!ok) {
+        l_err(L, 139, l_tok(L, tgt),
+              "only names unpack, from as many values, up to 8");
+        return;
+    }
+
+    for (uint32_t i = 0; i < n && i < TN_UNPACK_MAX; i++) {
+        uint32_t e = l_kid(L, src, i);
+        val[i] = BIR_VAL_NONE;
+        tile[i] = -1;
+        pyint[i] = 0;
+        if (L->tile_mode && L->sema->node_shape[e].rank >= 1) {
+            if (l_tile(L, e, &tile[i]) != 0) return;
+            continue;
+        }
+        val[i] = l_expr(L, e);
+        if (val[i] == BIR_VAL_NONE) return;
+        pyint[i] = L->pyint[e];
+    }
+
+    for (uint32_t i = 0; i < n && i < TN_UNPACK_MAX; i++) {
+        uint32_t name = l_kid(L, tgt, i);
+        if (tile[i] >= 0)
+            l_tile_bind(L, node_idx, name, l_kid(L, src, i), tile[i]);
+        else
+            l_rebnd(L, name, L->sema->node_sym_aux[name], val[i], pyint[i]);
+    }
+}
+
 static void l_assign(tn_lower_t *L, uint32_t node_idx)
 {
     uint32_t value_node = l_kid(L, node_idx, 1);
     uint32_t tgt = l_kid(L, node_idx, 0);
+    if (tgt && L->parser->nodes[tgt].kind == TN_NK_TUPLE) {
+        l_unpack(L, node_idx);
+        return;
+    }
     if (tgt && L->parser->nodes[tgt].kind != TN_NK_NAME) {
         l_err(L, 139, l_tok(L, tgt), "assignment target kind not yet lowered");
         return;
@@ -1823,7 +1874,8 @@ static void l_assign(tn_lower_t *L, uint32_t node_idx)
      * the name's declaring node; references resolve through node_tile. */
     if (L->tile_mode && L->sema->node_shape[value_node].rank >= 1){
         int ti;
-        if (l_tile(L, value_node, &ti)==0) l_tile_bind(L, node_idx, ti);
+        if (l_tile(L, value_node, &ti)==0)
+            l_tile_bind(L, node_idx, tgt, value_node, ti);
         return;
     }
     uint32_t v = l_expr(L, value_node);
@@ -2355,6 +2407,374 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
+/* ---- Parameter types from use ---- */
+
+/* Python never says what anything is. Fine. I'll work it out myself. */
+
+enum { PK_NONE, PK_INT, PK_FLT, PK_PTR };
+enum { PF_DEM = 1, PF_BD = 2, PF_FD = 4 };
+enum { PE_PTR = 1, PE_INT = 2, PE_FLT = 4, PE_IEL = 8 };
+
+#define PI_PASSES 24
+
+static int l_pkof(uint8_t ev)
+{
+    return (ev & PE_PTR) ? PK_PTR : (ev & PE_INT) ? PK_INT
+         : (ev & PE_FLT) ? PK_FLT : PK_NONE;
+}
+
+static int l_pjn(int a, int b)
+{
+    if (a == PK_PTR || b == PK_PTR) return PK_PTR;
+    if (a == PK_FLT || b == PK_FLT) return PK_FLT;
+    return (a == PK_INT && b == PK_INT) ? PK_INT : PK_NONE;
+}
+
+static int l_ppar(const tn_lower_t *L, uint32_t node)
+{
+    uint32_t a;
+
+    if (L->parser->nodes[node].kind != TN_NK_NAME
+        || L->sema->node_sym_kind[node] != TN_SYM_PARAM) return -1;
+    a = L->sema->node_sym_aux[node];
+    return (a < 32 && !L->pcx[a]) ? (int)a : -1;
+}
+
+static int l_pset(uint8_t *at, uint8_t bits)
+{
+    if ((*at & bits) == bits) return 0;
+    *at |= bits;
+    return 1;
+}
+
+static int l_pintr(const tn_lower_t *L, uint32_t call)
+{
+    uint32_t callee;
+
+    if (l_nkids(&L->parser->nodes[call]) == 0) return TN_TLI_NONE;
+    callee = l_kid(L, call, 0);
+    if (L->sema->node_sym_kind[callee] != TN_SYM_INTRINSIC) return TN_TLI_NONE;
+    return (int)L->sema->node_sym_aux[callee];
+}
+
+static int l_pkcal(tn_lower_t *L, uint32_t node)
+{
+    uint32_t a, b;
+    int id = l_pintr(L, node);
+
+    switch (id) {
+    case TN_TLI_ARANGE: case TN_TLI_PROGRAM_ID: case TN_TLI_NUM_PROGRAMS:
+    case TN_TLI_CDIV: case TN_TLI_RANGE: case TN_TLI_STATIC_RANGE:
+        return PK_INT;
+    case TN_TLI_LOAD:
+        a = l_argn(L, node, "pointer", 0);
+        if (a == 0) return PK_FLT;
+        b = L->pr[a];
+        return (b < 32 && (L->pev[b] & PE_IEL)) ? PK_INT : PK_FLT;
+    case TN_TLI_EXP: case TN_TLI_EXP2: case TN_TLI_LOG: case TN_TLI_LOG2:
+    case TN_TLI_SQRT: case TN_TLI_RSQRT: case TN_TLI_SIN: case TN_TLI_COS:
+    case TN_TLI_TAN: case TN_TLI_TANH: case TN_TLI_ERF: case TN_TLI_FDIV:
+    case TN_TLI_ZEROS: case TN_TLI_FULL: case TN_TLI_ZEROS_LIKE:
+        return PK_FLT;
+    case TN_TLI_SUM: case TN_TLI_MAX: case TN_TLI_MIN: case TN_TLI_ABS:
+        a = l_pos_arg(L, node, 0);
+        return a ? L->pk[a] : PK_NONE;
+    case TN_TLI_MAXIMUM: case TN_TLI_MINIMUM:
+        a = l_pos_arg(L, node, 0);
+        b = l_pos_arg(L, node, 1);
+        return (a && b) ? l_pjn(L->pk[a], L->pk[b]) : PK_NONE;
+    case TN_TLI_WHERE:
+        a = l_argn(L, node, "x", 1);
+        b = l_argn(L, node, "y", 2);
+        return (a && b) ? l_pjn(L->pk[a], L->pk[b]) : PK_NONE;
+    default:
+        return PK_NONE;
+    }
+}
+
+static int l_pkind(tn_lower_t *L, uint32_t node)
+{
+    const tn_node_t *n = &L->parser->nodes[node];
+    uint32_t nk = l_nkids(n), a;
+    int sk;
+
+    switch (n->kind) {
+    case TN_NK_LITERAL:
+        return n->flags == TN_LIT_INT ? PK_INT
+             : n->flags == TN_LIT_FLOAT ? PK_FLT : PK_NONE;
+    case TN_NK_NAME:
+        sk = L->sema->node_sym_kind[node];
+        a = L->sema->node_sym_aux[node];
+        if (sk == TN_SYM_LOOPVAR) return PK_INT;
+        if (sk == TN_SYM_LOCAL && a < L->parser->num_nodes) return L->pk[a];
+        if (sk == TN_SYM_PARAM && a < 32)
+            return L->pcx[a] ? PK_INT : l_pkof(L->pev[a]);
+        return PK_NONE;
+    case TN_NK_UNOP:
+        return nk > 0 ? L->pk[l_kid(L, node, 0)] : PK_NONE;
+    case TN_NK_COMPARE:
+    case TN_NK_BOOLOP:
+        return PK_INT;
+    case TN_NK_BINOP:
+        if (nk < 2) return PK_NONE;
+        if (n->flags == TN_BOP_DIV) return PK_FLT;
+        return l_pjn(L->pk[l_kid(L, node, 0)], L->pk[l_kid(L, node, 1)]);
+    case TN_NK_CALL:
+        return l_pkcal(L, node);
+    default:
+        return PK_NONE;
+    }
+}
+
+static int l_pdem(tn_lower_t *L, uint32_t node, int late)
+{
+    const tn_node_t *n = &L->parser->nodes[node];
+    int ch = 0, p = l_ppar(L, node);
+    uint32_t a, b, side, oth, d;
+
+    if (p >= 0) {
+        ch |= l_pset(&L->pev[p], PE_PTR);
+        if (L->pr[node] != p) { L->pr[node] = (uint8_t)p; ch = 1; }
+        return ch;
+    }
+    if (n->kind == TN_NK_NAME
+        && L->sema->node_sym_kind[node] == TN_SYM_LOCAL) {
+        d = L->sema->node_sym_aux[node];
+        if (d >= L->parser->num_nodes) return 0;
+        ch |= l_pset(&L->pf[d], PF_DEM);
+        if (L->pr[node] != L->pr[d]) { L->pr[node] = L->pr[d]; ch = 1; }
+        return ch;
+    }
+    if (n->kind != TN_NK_BINOP || l_nkids(n) < 2
+        || (n->flags != TN_BOP_ADD && n->flags != TN_BOP_SUB)) return 0;
+    a = l_kid(L, node, 0);
+    b = l_kid(L, node, 1);
+    if (L->pk[b] == PK_INT || L->pk[b] == PK_FLT) side = a;
+    else if (L->pk[a] == PK_INT || L->pk[a] == PK_FLT) side = b;
+    else if (L->pk[a] == PK_PTR) side = a;
+    else if (L->pk[b] == PK_PTR) side = b;
+    /* ptr + offsets or offsets + ptr? The left one's the pointer. Fight me. */
+    else if (late) side = a;
+    else return 0;
+    oth = side == a ? b : a;
+    ch |= l_pset(&L->pf[side], PF_DEM);
+    if (L->pr[node] != L->pr[side]) { L->pr[node] = L->pr[side]; ch = 1; }
+    p = l_ppar(L, oth);
+    if (p >= 0) ch |= l_pset(&L->pev[p], PE_INT);
+    return ch;
+}
+
+static int l_ppair(tn_lower_t *L, uint32_t s, uint32_t o)
+{
+    const tn_node_t *sn = &L->parser->nodes[s];
+    int p = l_ppar(L, s), ok = L->pk[o], ch = 0;
+
+    if (p >= 0) {
+        if (ok == PK_PTR
+            || (ok == PK_INT && L->parser->nodes[o].kind != TN_NK_LITERAL))
+            ch |= l_pset(&L->pev[p], PE_INT);
+        if (ok == PK_FLT) ch |= l_pset(&L->pev[p], PE_FLT);
+        return ch;
+    }
+    if (ok == PK_FLT && L->pk[s] == PK_NONE
+        && (sn->kind == TN_NK_BINOP || sn->kind == TN_NK_UNOP))
+        ch |= l_pset(&L->pf[s], PF_FD);
+    return ch;
+}
+
+static int l_ppas(tn_lower_t *L, uint32_t a, uint32_t b)
+{
+    uint32_t d;
+    int ch = 0;
+
+    if (L->parser->nodes[a].kind != TN_NK_NAME
+        || L->sema->node_sym_kind[a] != TN_SYM_LOCAL) return ch;
+    d = L->sema->node_sym_aux[a];
+    if (d >= L->parser->num_nodes) return ch;
+    if (L->pf[d] & PF_DEM) {
+        ch |= l_pset(&L->pf[b], PF_DEM);
+        if (L->pr[b] < 32 && L->pr[d] != L->pr[b]) {
+            L->pr[d] = L->pr[b];
+            ch = 1;
+        }
+    }
+    if (L->pf[d] & PF_BD) ch |= l_pset(&L->pf[b], PF_BD);
+    if (L->pk[d] == PK_NONE && L->pk[b] != PK_NONE) {
+        L->pk[d] = L->pk[b];
+        ch = 1;
+    }
+    return ch;
+}
+
+static int l_pnasg(tn_lower_t *L, uint32_t node)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[node]), a, b, n;
+    const tn_node_t *t, *v;
+    int ch = 0;
+
+    if (nk < 2) return 0;
+    a = l_kid(L, node, 0);
+    b = l_kid(L, node, 1);
+    t = &L->parser->nodes[a];
+    v = &L->parser->nodes[b];
+    if (t->kind != TN_NK_TUPLE) return l_ppas(L, a, b);
+    n = l_nkids(t);
+    if ((v->kind != TN_NK_TUPLE && v->kind != TN_NK_LIST)
+        || l_nkids(v) != n) return 0;
+    for (uint32_t i = 0; i < n && i < 32; i++)
+        ch |= l_ppas(L, l_kid(L, a, i), l_kid(L, b, i));
+    return ch;
+}
+
+static int l_pnaug(tn_lower_t *L, uint32_t node)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[node]), a, b;
+    int ch = 0, p;
+
+    if (nk < 2) return 0;
+    a = l_kid(L, node, 0);
+    b = l_kid(L, node, 1);
+    if (L->pk[node] == PK_NONE && L->pk[a] != PK_NONE) {
+        L->pk[node] = L->pk[a];
+        ch = 1;
+    }
+    if (L->pf[node] & PF_BD) ch |= l_pset(&L->pf[a], PF_BD);
+    if (!(L->pf[node] & PF_DEM)) return ch;
+    ch |= l_pset(&L->pf[a], PF_DEM);
+    if (L->pr[a] < 32 && L->pr[node] != L->pr[a]) {
+        L->pr[node] = L->pr[a];
+        ch = 1;
+    }
+    p = l_ppar(L, b);
+    if (p >= 0) ch |= l_pset(&L->pev[p], PE_INT);
+    return ch;
+}
+
+static int l_pncal(tn_lower_t *L, uint32_t node)
+{
+    uint32_t nk = l_nkids(&L->parser->nodes[node]), a, b;
+    int ch = 0, id, p;
+
+    id = l_pintr(L, node);
+    if (id == TN_TLI_LOAD || id == TN_TLI_STORE) {
+        a = l_argn(L, node, "pointer", 0);
+        if (a) ch |= l_pset(&L->pf[a], PF_DEM);
+        b = l_kwarg(L, node, "mask");
+        if (b) ch |= l_pset(&L->pf[b], PF_BD);
+        if (id == TN_TLI_LOAD && (L->pf[node] & PF_BD) && a
+            && L->pr[a] < 32)
+            ch |= l_pset(&L->pev[L->pr[a]], PE_IEL);
+    } else if (id == TN_TLI_WHERE) {
+        a = l_argn(L, node, "condition", 0);
+        if (a) ch |= l_pset(&L->pf[a], PF_BD);
+    } else if (id == TN_TLI_ARANGE || id == TN_TLI_RANGE
+               || id == TN_TLI_STATIC_RANGE || id == TN_TLI_CDIV) {
+        for (uint32_t i = 1; i < nk; i++) {
+            p = l_ppar(L, l_kid(L, node, i));
+            if (p >= 0) ch |= l_pset(&L->pev[p], PE_INT);
+        }
+    } else if (id == TN_TLI_EXP || id == TN_TLI_EXP2 || id == TN_TLI_LOG
+               || id == TN_TLI_LOG2 || id == TN_TLI_SQRT
+               || id == TN_TLI_RSQRT || id == TN_TLI_SIN
+               || id == TN_TLI_COS || id == TN_TLI_TAN
+               || id == TN_TLI_TANH || id == TN_TLI_ERF) {
+        a = l_pos_arg(L, node, 0);
+        p = a ? l_ppar(L, a) : -1;
+        if (p >= 0) ch |= l_pset(&L->pev[p], PE_FLT);
+        else if (a && L->pk[a] == PK_NONE) ch |= l_pset(&L->pf[a], PF_FD);
+    }
+    return ch;
+}
+
+static int l_pnode(tn_lower_t *L, uint32_t node, int late)
+{
+    const tn_node_t *n = &L->parser->nodes[node];
+    uint32_t nk = l_nkids(n), a, b, d;
+    int ch = 0, k, p;
+
+    k = l_pkind(L, node);
+    if (k != PK_NONE && n->kind != TN_NK_ASSIGN && L->pk[node] != k) {
+        L->pk[node] = (uint8_t)k;
+        ch = 1;
+    }
+    if (L->pf[node] & PF_DEM) ch |= l_pdem(L, node, late);
+
+    switch (n->kind) {
+    case TN_NK_ASSIGN:
+        ch |= l_pnasg(L, node);
+        break;
+    case TN_NK_AUG_ASSIGN:
+        ch |= l_pnaug(L, node);
+        break;
+    case TN_NK_NAME:
+        if ((L->pf[node] & PF_BD)
+            && L->sema->node_sym_kind[node] == TN_SYM_LOCAL) {
+            d = L->sema->node_sym_aux[node];
+            if (d < L->parser->num_nodes) ch |= l_pset(&L->pf[d], PF_BD);
+        }
+        break;
+    case TN_NK_UNOP:
+        if (nk < 1 || !(L->pf[node] & PF_FD)) break;
+        a = l_kid(L, node, 0);
+        p = l_ppar(L, a);
+        if (p >= 0) ch |= l_pset(&L->pev[p], PE_FLT);
+        else if (L->pk[a] == PK_NONE) ch |= l_pset(&L->pf[a], PF_FD);
+        break;
+    case TN_NK_BINOP:
+    case TN_NK_COMPARE:
+        if (nk < 2) break;
+        a = l_kid(L, node, 0);
+        b = l_kid(L, node, 1);
+        ch |= l_ppair(L, a, b);
+        ch |= l_ppair(L, b, a);
+        if (!(L->pf[node] & PF_FD)) break;
+        for (int s = 0; s < 2; s++) {
+            uint32_t kid = s ? b : a;
+            const tn_node_t *kn = &L->parser->nodes[kid];
+            p = l_ppar(L, kid);
+            if (p >= 0) ch |= l_pset(&L->pev[p], PE_FLT);
+            else if (L->pk[kid] == PK_NONE
+                     && (kn->kind == TN_NK_BINOP || kn->kind == TN_NK_UNOP))
+                ch |= l_pset(&L->pf[kid], PF_FD);
+        }
+        break;
+    case TN_NK_CALL:
+        ch |= l_pncal(L, node);
+        break;
+    default:
+        break;
+    }
+    return ch;
+}
+
+/* I'm a backend person. What am I doing in here. */
+static void l_pinf(tn_lower_t *L, uint32_t fn)
+{
+    const tn_parse_t *P = L->parser;
+    uint32_t lo = P->nodes[fn].tok_off;
+    uint32_t hi = lo + P->nodes[fn].tok_len;
+    int late = 0;
+
+    memset(L->pev, 0, sizeof L->pev);
+    for (uint32_t i = 0; i < P->num_nodes && i < TN_MAX_NODES; i++) {
+        L->pk[i] = PK_NONE;
+        L->pf[i] = 0;
+        L->pr[i] = 0xFF;
+    }
+    for (int pass = 0; pass < PI_PASSES; pass++) {
+        int ch = 0;
+        for (uint32_t i = 0; i < P->num_nodes && i < TN_MAX_NODES; i++) {
+            uint32_t at = (pass & 1) ? P->num_nodes - 1 - i : i;
+            if (at == fn || P->nodes[at].tok_off < lo
+                || P->nodes[at].tok_off >= hi) continue;
+            ch |= l_pnode(L, at, late);
+        }
+        if (ch) continue;
+        if (late) break;
+        late = 1;
+    }
+}
+
 /* ---- Function lowering ---- */
 
 static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
@@ -2392,14 +2812,23 @@ static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
     for (int j = 0; j < 32; j++) {
         L->param_remap[j] = 0xFF;
         L->param_const[j] = -1;
+        L->pcx[j] = 0;
     }
+    for (uint32_t i = 0; i < nk && i < 32; i++) {
+        uint32_t kid = l_kid(L, node_idx, i);
+        uint32_t pkn = l_nkids(&P->nodes[kid]);
+        if (P->nodes[kid].kind != TN_NK_PARAM) continue;
+        for (uint32_t j = 0; j < pkn; j++) {
+            uint32_t anno = l_kid(L, kid, j);
+            if (L->sema->node_sym_kind[anno] == TN_SYM_TYPE
+                && L->sema->node_sym_aux[anno] == TN_TLI_CONSTEXPR)
+                L->pcx[i] = 1;
+        }
+    }
+    l_pinf(L, node_idx);
     for (uint32_t i = 0; i < nk && i < 32 && num_params < 32; i++) {
         uint32_t kid = l_kid(L, node_idx, i);
         if (P->nodes[kid].kind == TN_NK_PARAM) {
-            /* Default type policy: a parameter whose name ends in
-             * "_ptr" gets f32*, a tl.constexpr-annotated scalar stays
-             * i32, everything else is treated as i32. Real type
-             * inference comes later. */
             uint32_t pname_tok = P->nodes[kid].tok_off;
             while (pname_tok < P->lex->num_tokens &&
                    P->lex->tokens[pname_tok].kind != TN_TOK_IDENT)
@@ -2433,20 +2862,22 @@ static void l_funcdef(tn_lower_t *L, uint32_t node_idx, int is_kernel)
                  * 0xFF in the remap tells l_name to return a literal. */
                 L->param_remap[i] = 0xFF;
                 L->param_const[i] = L->sema->node_const_val[kid];
+                if (L->sema->cx_ext[kid]) param_types[num_params++] = L->t_i32;
             } else if (is_constexpr) {
                 /* Constexpr without a default keeps a runtime slot, so
                  * existing fixtures (vadd's BLOCK_SIZE) still work. */
                 (void)l_ifit(L, kid);
                 L->param_remap[i] = (uint8_t)num_params;
                 param_types[num_params++] = L->t_i32;
-            } else if (is_ptr) {
-                L->param_remap[i] = (uint8_t)num_params;
-                param_types[num_params++] = L->t_ptr_f32;
             } else {
-                /* Default: assume i32 scalar for things like
-                 * n_elements that look like sizes. */
+                uint8_t ev = L->pev[i];
+                uint32_t ty = (ev & PE_PTR)
+                            ? ((ev & PE_IEL) ? L->t_ptr_i32 : L->t_ptr_f32)
+                            : (ev & PE_INT) ? L->t_i32
+                            : (ev & PE_FLT) ? L->t_f32
+                            : is_ptr ? L->t_ptr_f32 : L->t_i32;
                 L->param_remap[i] = (uint8_t)num_params;
-                param_types[num_params++] = L->t_i32;
+                param_types[num_params++] = ty;
             }
         }
     }
