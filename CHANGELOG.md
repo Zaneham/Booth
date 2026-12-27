@@ -127,6 +127,8 @@ Booth — Changelog
   phi is gone (Zane Hambly, 2026-12-27)
 - #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
   as 64 (Zane Hambly, 2026-12-28)
+- #444: kath dump and kath asm read and write AMD objects
+  (Zane Hambly, 2026-12-28)
 
 ### Tenstorrent
 

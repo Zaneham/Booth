@@ -871,10 +871,76 @@ static int verb_cuda(int argc, char **argv)
     return rc == 0 ? 0 : 1;
 }
 
+/* ---- dump and asm ---- */
+
+enum { HEADN = 4096, BEMAX = 64 };
+
+static const be_desc_t *whose(const char *verb, const char *path,
+                              char *what, size_t cap)
+{
+    static unsigned char head[HEADN];
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) {
+        fprintf(stderr, "kath %s: cannot open %s\n", verb, path);
+        return NULL;
+    }
+    n = fread(head, 1, sizeof head, f);
+    fclose(f);
+    for (int i = 0; i < BEMAX && be_list[i] != NULL; i++) {
+        const be_desc_t *b = be_list[i];
+        if (b->sniff != NULL && b->sniff(head, n, what, cap)) return b;
+    }
+    fprintf(stderr, "kath %s: %s is not a file any backend here "
+            "knows how to read\n", verb, path);
+    return NULL;
+}
+
+static int verb_dump(int argc, char *argv[])
+{
+    char what[96];
+    const be_desc_t *be;
+
+    if (argc < 3 || argc > 4) {
+        fprintf(stderr, "usage: kath dump <file> [kernel]\n");
+        return 2;
+    }
+    be = whose("dump", argv[2], what, sizeof what);
+    if (be == NULL) return 1;
+    if (be->dump == NULL) {
+        fprintf(stderr, "kath dump: %s is %s, and Booth cannot read those "
+                "back yet\n", argv[2], what);
+        return 1;
+    }
+    printf("// %s: %s\n", argv[2], what);
+    return be->dump(argv[2], argc == 4 ? argv[3] : NULL) == 0 ? 0 : 1;
+}
+
+static int verb_asm(int argc, char *argv[])
+{
+    char what[96];
+    const be_desc_t *be;
+
+    if (argc != 5 || !streq(argv[3], "-o")) {
+        fprintf(stderr, "usage: kath asm <file.s> -o <file>\n");
+        return 2;
+    }
+    be = whose("asm", argv[2], what, sizeof what);
+    if (be == NULL) return 1;
+    if (be->asmb == NULL) {
+        fprintf(stderr, "kath asm: %s is %s, and Booth cannot assemble "
+                "those yet\n", argv[2], what);
+        return 1;
+    }
+    return be->asmb(argv[2], argv[4]) == 0 ? 0 : 1;
+}
+
 int booth_is_verb(const char *s)
 {
     return streq(s, "run") || streq(s, "build") || streq(s, "doctor")
-        || streq(s, "cuda") || streq(s, "bench");
+        || streq(s, "cuda") || streq(s, "bench")
+        || streq(s, "dump") || streq(s, "asm");
 }
 
 int booth_verb(int argc, char *argv[])
@@ -884,5 +950,7 @@ int booth_verb(int argc, char *argv[])
     if (streq(argv[1], "doctor")) return verb_doctor();
     if (streq(argv[1], "cuda"))   return verb_cuda(argc, argv);
     if (streq(argv[1], "bench"))  return verb_bench(argc, argv);
+    if (streq(argv[1], "dump"))   return verb_dump(argc, argv);
+    if (streq(argv[1], "asm"))    return verb_asm(argc, argv);
     return 2;
 }
