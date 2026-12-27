@@ -97,6 +97,7 @@ Booth generates code for the following targets. This is codegen support; the sil
 
 - **AMD CDNA 2** (gfx90a, MI250)
 - **AMD CDNA 3** (gfx942, MI300X)
+- **AMD RDNA 1** (gfx1010 family)
 - **AMD RDNA 2** (gfx1030 family)
 - **AMD RDNA 3** (gfx1100 family, gfx1150 family)
 - **AMD RDNA 4** (gfx1200 family)

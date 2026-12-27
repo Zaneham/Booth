@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - set: rdna
-            name: AMD RDNA (gfx1030, gfx1100, gfx1150, gfx1200)
+            name: AMD RDNA (gfx1010, gfx1030, gfx1100, gfx1150, gfx1200)
           - set: cdna
             name: AMD CDNA (gfx90a, gfx942)
           - set: nvidia
