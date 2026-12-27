@@ -9,10 +9,11 @@ SECS=${SECS:-20}
 
 SET=${1:-}
 case $SET in
-rdna)   TAGS="gfx1030 gfx1100 gfx1150 gfx1200" ;;
+rdna)   TAGS="gfx1010 gfx1030 gfx1100 gfx1150 gfx1200" ;;
 cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
-*)      echo "usage: run_lt.sh rdna|cdna|nvidia"; exit 2 ;;
+ampere) TAGS="sm80 sm86" ;;
+*)      echo "usage: run_lt.sh rdna|cdna|nvidia|ampere"; exit 2 ;;
 esac
 
 mkdir -p "$OUT"
@@ -43,6 +44,7 @@ build() {
     case $tag in
     ptx)   fl="--nvidia-ptx" ;;
     cubin) fl="--nvidia-cubin" ;;
+    sm*)   fl="--nvidia-cubin --$tag" ;;
     *)     fl="--amdgpu-bin --$tag" ;;
     esac
     timeout "$SECS" "$KATH" $fl "tests/$k.cu" -o "$OUT/$k.$tag" >/dev/null 2>&1 && return 0

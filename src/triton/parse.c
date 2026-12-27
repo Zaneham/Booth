@@ -1237,15 +1237,87 @@ void tn_parse_init(tn_parse_t *P, const tn_lex_t *L)
     (void)sentinel;
 }
 
+/* ---- Host Python ---- */
+
+static int p_djit(tn_parse_t *P)
+{
+    for (int d = 1; d < 64; d++) {
+        const tn_tok_t *t = p_peek(P, d);
+        if (t->kind == TN_TOK_NEWLINE || t->kind == TN_TOK_EOF
+            || t->kind == TN_TOK_LPAREN) return 0;
+        if (t->kind == TN_TOK_IDENT && t->len == 3
+            && memcmp(P->lex->src + t->off, "jit", 3) == 0) return 1;
+    }
+    return 0;
+}
+
+/* The torch half of the file is somebody else's problem. */
+static void p_hskip(tn_parse_t *P)
+{
+    uint32_t left = P->lex->num_tokens;
+    int depth = 0;
+
+    while (!p_at(P, TN_TOK_NEWLINE) && !p_at(P, TN_TOK_EOF) && left > 0) {
+        p_advance(P);
+        left--;
+    }
+    p_skip_newlines(P);
+    if (!p_at(P, TN_TOK_INDENT)) return;
+    do {
+        if (p_at(P, TN_TOK_INDENT)) depth++;
+        else if (p_at(P, TN_TOK_DEDENT)) depth--;
+        p_advance(P);
+        if (left > 0) left--;
+    } while (depth > 0 && !p_at(P, TN_TOK_EOF) && left > 0);
+}
+
+static uint32_t p_htry(tn_parse_t *P)
+{
+    uint32_t cur = P->cur, nn = P->num_nodes, ne = P->num_extra;
+    uint32_t ks = P->kid_scratch_top;
+    int errs = P->num_errors;
+    uint32_t s = p_stmt(P);
+
+    if (P->num_errors == errs) return s;
+    P->cur = cur;
+    P->num_nodes = nn;
+    P->num_extra = ne;
+    P->kid_scratch_top = ks;
+    P->num_errors = errs;
+    p_hskip(P);
+    return 0;
+}
+
+static uint32_t p_top(tn_parse_t *P, int *armed)
+{
+    int k = p_peek(P, 0)->kind;
+
+    if (k == TN_TOK_AT && p_djit(P)) {
+        *armed = 1;
+        return p_stmt(P);
+    }
+    if (k == TN_TOK_KW_DEF) {
+        int go = *armed;
+        *armed = 0;
+        if (go) return p_stmt(P);
+        p_hskip(P);
+        return 0;
+    }
+    if (k == TN_TOK_KW_IMPORT || k == TN_TOK_KW_FROM || k == TN_TOK_NEWLINE)
+        return p_stmt(P);
+    return p_htry(P);
+}
+
 int tn_parse(tn_parse_t *P)
 {
     uint32_t sb = P->kid_scratch_top;
     uint32_t mod = p_alloc(P, TN_NK_MODULE);
+    int armed = 0;
     P->root = mod;
     p_skip_newlines(P);
     uint32_t guard = 0;
     while (!p_at(P, TN_TOK_EOF) && guard < TN_MAX_NODES) {
-        uint32_t s = p_stmt(P);
+        uint32_t s = p_top(P, &armed);
         if (s != 0) p_push_kid(P, s);
         p_skip_newlines(P);
         guard++;

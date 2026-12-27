@@ -60,6 +60,7 @@ typedef enum {
 #define LT_NV_PE      6u
 #define LT_MAX_NVXD   4u
 
+#define LT_NV_R1      1u
 #define LT_NV_R20     20u
 #define LT_NV_R21     21u
 #define LT_NV_ARG0    4u
@@ -72,7 +73,9 @@ typedef enum {
 
 #define LT_MAX_NVBB   1024u
 #define LT_NV_NBW     16u
-#define LT_NV_NJB     16u
+#define LT_NV_NJB     15u
+#define LT_NV_KJLO    6u
+#define LT_NV_KJHI    12u
 #define LT_MAX_NVRG   2048u
 #define LT_MAX_NVBK   4096u
 #define LT_MAX_NVST   2048u
@@ -111,6 +114,7 @@ extern const char *const lt_nv_nsrc;
 #define LT_NV_RGLB 0u
 #define LT_NV_RRET 1u
 #define LT_NV_RTGT 2u
+#define LT_NV_RVPF 3u
 
 typedef struct {
     uint32_t at;
@@ -199,6 +203,7 @@ typedef struct {
 typedef struct {
     uint32_t nbb;
     uint32_t cur;
+    uint8_t  leaf;
     uint16_t bs[LT_MAX_NVBB + 1u];
     uint16_t s0[LT_MAX_NVBB];
     uint16_t s1[LT_MAX_NVBB];
@@ -206,6 +211,7 @@ typedef struct {
     uint16_t v1[LT_MAX_NVBB];
     uint8_t  tk[LT_MAX_NVBB];
     uint8_t  fw[LT_MAX_NVBB];
+    uint8_t  cv[LT_MAX_NVBB];
     uint16_t po[LT_MAX_NVBB + 1u];
     uint16_t pe[2u * LT_MAX_NVBB];
     lt_nbs_t dom[LT_MAX_NVBB];
@@ -284,6 +290,10 @@ void lt_nvprm(uint64_t *w, uint32_t d, uint32_t a, uint32_t sel, uint32_t b);
 void lt_nvpop(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvbrv(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvflo(uint64_t *w, uint32_t d, uint32_t s);
+typedef struct { const uint64_t *w; uint32_t n; } lt_nvsr_t;
+
+extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem, lt_nvfdiv;
+
 void lt_nvstp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp,
               uint32_t sgn);
 void lt_nvsti(uint64_t *w, uint32_t pd, uint32_t a, uint32_t imm, uint32_t cmp,
@@ -361,6 +371,7 @@ void lt_nvbrk(uint64_t *w, uint32_t bar, uint32_t p, uint32_t nt);
 void lt_nvbrs(uint64_t *w, uint32_t rb, uint32_t cnt);
 
 lt_res_t lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len,
-                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd);
+                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd,
+                  uint32_t sm);
 
 #endif /* LT_NV_H */

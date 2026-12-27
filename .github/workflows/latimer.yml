@@ -15,14 +15,16 @@ jobs:
       matrix:
         include:
           - set: rdna
-            name: AMD RDNA (gfx1030, gfx1100, gfx1150, gfx1200)
+            name: AMD RDNA (gfx1010, gfx1030, gfx1100, gfx1150, gfx1200)
           - set: cdna
             name: AMD CDNA (gfx90a, gfx942)
           - set: nvidia
             name: NVIDIA (PTX and cubin, sm_89)
+          - set: ampere
+            name: NVIDIA Ampere (cubin, sm_80, sm_86)
     env:
-      LT_VER: 0.1.3
-      LT_SHA: bc89ba68b7b9b275e41bd4572e0b53d468540189a595ff5d2ec064c48228f8fb
+      LT_VER: 0.1.4
+      LT_SHA: c7b03a45c99b1d211b3c94b071ddbec6ef91eaf6c71d53da0d44fcb3b60d6875
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +38,10 @@ jobs:
           echo "$LT_SHA  $tar" | sha256sum -c -
           tar xzf "$tar"
           echo "$PWD/latimer-$LT_VER-linux-x86_64" >> "$GITHUB_PATH"
+
+      - name: sastab.c still matches the .s files
+        if: matrix.set == 'nvidia'
+        run: make sastab && git diff --exit-code src/nvidia/sastab.c
 
       - name: Kernels on the translator and the emulator
         run: sh tests/emu/run_lt.sh ${{ matrix.set }}

@@ -1291,6 +1291,23 @@ static int pp_try_include(const char *dir, const char *name,
     return 0;
 }
 
+/* ---- <cassert> ---- */
+
+static int pp_asrt(preproc_t *pp, const char *name)
+{
+    static const char par[1][BC_MAX_IDENT] = { "x" };
+    static const uint32_t plen[1] = { 1u };
+    static const char off[] = "((void)0)";
+    static const char on[] = "do { if (!(x)) __trap(); } while (0)";
+    const char *body;
+
+    if (strcmp(name, "cassert") != 0 && strcmp(name, "assert.h") != 0)
+        return 0;
+    body = pp_find_macro(pp, "NDEBUG", 6u) ? off : on;
+    return pp_define_macro(pp, "assert", 6u, body, (uint32_t)strlen(body),
+                           1, par, plen, 0) == BC_OK;
+}
+
 static void pp_dir_include(preproc_t *pp)
 {
     pp_skip_hspace(pp);
@@ -1347,6 +1364,9 @@ static void pp_dir_include(preproc_t *pp)
             found = pp_try_include(dir, include_name, fullpath, BC_MAX_PATH);
         }
     }
+
+    if (!found && !pp->keepinc && pp_asrt(pp, include_name))
+        return;
 
     if (!found) {
         if (pp->keepinc) {

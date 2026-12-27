@@ -1032,8 +1032,8 @@ TH_REG("rpi", 34, "the Tensix host is told its element count", rpi34)
 static void rpi35(void)
 {
     static const char *const src =
-        "__constant__ int t[2] = { 7, 9 };\n"
-        "__global__ void k(int *o, int m){ o[0] = t[m]; }\n";
+        "__global__ void k(int *o, int m)\n"
+        "{ o[0] = __syncthreads_count(m); }\n";
     static const char *const hosts[] = { "--cpu", "--rv64", NULL };
     const char *path = scratch("rpi35.cu", src);
     char cmd[512];
@@ -6705,14 +6705,16 @@ static void rpi332(void)
         "__global__ void k(int *o, int n)\n"
         "{ int i = threadIdx.x; o[i] = s7(i, n, i + 1, i + 2, i + 3, i + 4, i + 5); }\n");
     char cmd[512];
+    int32_t o[8];
 
     CHNE(path, NULL);
     snprintf(cmd, sizeof cmd, "%s --cpu %s -o build/rpi332.o", BC_BIN, path);
-    CHNE(th_run(cmd, obuf, (int)sizeof obuf), 0);
-    CHNE(strstr(obuf, "E541"), NULL);
+    CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+    CHECK(rpi_run("build/rpi332.o", "k", "i32:5", o));
+    for (int t = 0; t < 8; t++) CHEQ(o[t], t > 5 ? 2 * t + 3 : 3 * t + 12);
     PASS();
 }
-TH_REG("rpi", 332, "a device call with too many args refuses", rpi332)
+TH_REG("rpi", 332, "a device call spills its extra args", rpi332)
 
 /* #237: a bra whose target is the instruction after it did nothing */
 static void rpi333(void)
@@ -6799,3 +6801,60 @@ static void rpi340(void)
     PASS();
 }
 TH_REG("rpi", 340, "#187 a loop-carried Triton tile refuses", rpi340)
+
+static size_t rpismr(const char *mode, const char *fl, const char *cu,
+                     const char *out, unsigned char *b, size_t max)
+{
+    char   cmd[512];
+    size_t n;
+    FILE  *f;
+
+    remove(out);
+    snprintf(cmd, sizeof cmd, "%s %s %s %s -o %s", BC_BIN, mode, fl, cu, out);
+    if (th_run(cmd, obuf, (int)sizeof obuf) != 0) return 0;
+    f = fopen(out, "rb");
+    if (f == NULL) return 0;
+    n = fread(b, 1, max, f);
+    fclose(f);
+    return n;
+}
+
+static void rpi341(void)
+{
+    static const struct { const char *fl, *tgt; unsigned sm; } t[] = {
+        { "",       ".target sm_89", 89 },
+        { "--sm80", ".target sm_80", 80 },
+        { "--sm86", ".target sm_86", 86 },
+        { "--sm89", ".target sm_89", 89 }
+    };
+    static unsigned char a[65536], b[65536];
+    const char *cu = "examples/cmake/vadd.cu";
+    size_t na = rpismr("--nvidia-cubin", "", cu, "build/rpi341.cubin",
+                       a, sizeof a);
+
+    CHECK(na > 64 && na < sizeof a);
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        size_t n = rpismr("--nvidia-ptx", t[i].fl, cu, "build/rpi341.ptx",
+                          b, sizeof b - 1);
+        int    d = 0;
+
+        CHECK(n > 0);
+        b[n] = '\0';
+        CHNE(strstr((char *)b, t[i].tgt), NULL);
+        n = rpismr("--nvidia-cubin", t[i].fl, cu, "build/rpi341.cubin",
+                   b, sizeof b);
+        CHEQ(n, na);
+        CHEQ(b[49], t[i].sm);
+        for (size_t k = 0; k < n; k++) {
+            if (a[k] == b[k]) continue;
+            CHEQ(a[k], 89);
+            CHEQ(b[k], t[i].sm);
+            d++;
+        }
+        CHEQ(d, t[i].sm == 89 ? 0 : 2);
+    }
+    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi341.cubin",
+                b, sizeof b), 0);
+    PASS();
+}
+TH_REG("rpi", 341, "--sm80 and --sm86 stamp the PTX and the cubin", rpi341)
