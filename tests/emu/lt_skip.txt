@@ -45,6 +45,8 @@ iss411e ampere ptx on cpu: the front end refused six
 iss411e cdna ptx on cpu: the front end refused six
 iss411e nvidia ptx on cpu: the front end refused six
 iss411e rdna ptx on cpu: the front end refused six
+iss444d ampere sm80 on cpu: the front end refused k
+iss444d nvidia ptx on emu disagrees with ptx
 many_args ampere kath refuses sm80
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
