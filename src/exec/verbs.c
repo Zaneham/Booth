@@ -31,6 +31,8 @@ typedef struct {
     const char *fwd[MAXFWD];
     int ninc, ndef, nfwd;
     int obj, pic, fb;
+    const char *smf;
+    uint32_t sm;
 } cuo_t;
 
 static const char VADD_SRC[] =
@@ -228,10 +230,32 @@ static int cvt_ml(const char *file, char *out, size_t n)
 static const char *g_opt;
 static const char *g_rarg;
 
+static const char *nv_smf(void)
+{
+    static uint32_t sm;
+    static int      done;
+
+    if (!done) {
+        rt_dev_t d;
+
+        done = 1;
+        if (rt_open(&d, "nvptx") == RT_OK) {
+            sm = rt_arch(&d);
+            rt_shut(&d);
+        }
+    }
+    if (sm >= 80u && sm < 86u) return "--sm80";
+    if (sm >= 86u && sm < 89u) return "--sm86";
+    return NULL;
+}
+
 static int compile3(const char *ffe, const char *bflag, const char *file,
                     const char *out, kath_out_t *ko)
 {
-    char *av[10]; int n = 0;
+    char *av[12]; int n = 0;
+    const char *smf = NULL;
+
+    if (bflag && streq(bflag, "--nvidia-ptx")) smf = nv_smf();
     av[n++] = (char *)"kath";
     if (ffe)   av[n++] = (char *)ffe;
     if (ffe && g_rarg && streq(ffe, "--triton")) {
@@ -239,6 +263,7 @@ static int compile3(const char *ffe, const char *bflag, const char *file,
         av[n++] = (char *)g_rarg;
     }
     if (bflag) av[n++] = (char *)bflag;
+    if (smf)   av[n++] = (char *)smf;
     if (g_opt) av[n++] = (char *)g_opt;
     av[n++] = (char *)file;
     av[n++] = (char *)"-o";
@@ -515,6 +540,8 @@ static int verb_build(int argc, char **argv)
         bflag = t_flag(target);
         ext = t_ext(target);
         if (npass < MAXPASS) pass[npass++] = bflag;
+        if (streq(target, "nvptx") && nv_smf() != NULL && npass < MAXPASS)
+            pass[npass++] = nv_smf();
     }
 
     char outbuf[PATHN];
@@ -651,6 +678,7 @@ static int cuda1(const char *flag, const char *file, const char *out,
     av[n++] = (char *)"kath";
     av[n++] = (char *)flag;
     if (fat != NULL) { av[n++] = (char *)"--fatbin"; av[n++] = (char *)fat; }
+    else if (F->smf != NULL) av[n++] = (char *)F->smf;
     for (int i = 0; i < F->ninc; i++) {
         av[n++] = (char *)"-I";
         av[n++] = (char *)F->inc[i];
@@ -729,6 +757,14 @@ static int cufull(const char *s)
         || streq(s, "--no-sched");
 }
 
+static uint32_t cusm(const char *s)
+{
+    if (streq(s, "--sm80")) return 80u;
+    if (streq(s, "--sm86")) return 86u;
+    if (streq(s, "--sm89")) return 89u;
+    return 0u;
+}
+
 static int cuparse(int argc, char **argv, cuo_t *O)
 {
     for (int i = 2; i < argc; i++) {
@@ -763,6 +799,11 @@ static int cuparse(int argc, char **argv, cuo_t *O)
             O->fwd[O->nfwd++] = argv[++i];
             continue;
         }
+        if (cusm(argv[i]) != 0u) {
+            O->smf = argv[i];
+            O->sm  = cusm(argv[i]);
+            continue;
+        }
         if (cufull(argv[i])) {
             if (O->nfwd >= MAXFWD) return cutoo(argv[i], MAXFWD);
             O->fwd[O->nfwd++] = argv[i];
@@ -786,11 +827,13 @@ static int verb_cuda(int argc, char **argv)
 
     memset(&O, 0, sizeof O);
     O.fb = 1;
+    O.sm = 89u;
     rc = cuparse(argc, argv, &O);
     if (rc != 0) return rc;
     if (O.file == NULL) {
         fprintf(stderr, "usage: kath cuda <file.cu> [-c] [-fPIC] [-o out]"
                 " [-I dir] [-D name[=val]] [--lang file]"
+                " [--sm80|--sm86|--sm89]"
                 " [--ptx-fallback|--no-ptx-fallback]\n");
         return 2;
     }
@@ -816,7 +859,7 @@ static int verb_cuda(int argc, char **argv)
         fprintf(stderr, "kath cuda: ==== PTX FALLBACK ==== %s\n"
                 "kath cuda: SASS refused a kernel here, see the refusals above; "
                 "PTX carries this unit and no SASS is in its fatbin\n", file);
-    if (rc == 0) rc = hg_fat(nocub ? NULL : cub, ptx, 89u, fat);
+    if (rc == 0) rc = hg_fat(nocub ? NULL : cub, ptx, O.sm, fat);
     if (rc == 0) rc = cuda1("--cuda-host", file, cpp, fat, &O);
     if (rc == 0) {
         rc = O.obj ? cc_obj(cpp, out, &O, O.pic)

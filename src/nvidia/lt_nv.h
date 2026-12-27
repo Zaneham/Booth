@@ -367,6 +367,7 @@ void lt_nvbrk(uint64_t *w, uint32_t bar, uint32_t p, uint32_t nt);
 void lt_nvbrs(uint64_t *w, uint32_t rb, uint32_t cnt);
 
 lt_res_t lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len,
-                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd);
+                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd,
+                  uint32_t sm);
 
 #endif /* LT_NV_H */

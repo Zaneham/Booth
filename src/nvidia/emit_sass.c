@@ -3684,7 +3684,7 @@ static int sacomp(nv_module_t *nv, int text)
     gd.bytes = sast.gby;
     gd.gtot  = sast.gtot;
     if (lt_nvcub(sast.img, LT_MAX_NVIMG, &sast.ilen, sast.kt,
-                 sast.nk, sast.ng ? &gd : NULL) != LT_OK) {
+                 sast.nk, sast.ng ? &gd : NULL, nv->sm) != LT_OK) {
         (void)be_fail(BC_E608, "nvptx", sast.name);
         return 1;
     }
@@ -3710,9 +3710,9 @@ static uint32_t satxt(char *out, uint32_t max)
     uint32_t n = 0;
     int      k;
 
-    k = snprintf(out, max, "// Booth SASS listing for %s, sm_89\n"
+    k = snprintf(out, max, "// Booth SASS listing for %s, sm_%u\n"
                  "// %u registers, %u bytes shared, %u bytes local\n\n",
-                 sast.name, (unsigned)sast.k.nreg,
+                 sast.name, (unsigned)sast.M->sm, (unsigned)sast.k.nreg,
                  (unsigned)sast.k.smem, (unsigned)sast.k.lmem);
     if (k < 0 || (uint32_t)k >= max) return 0;
     n = (uint32_t)k;

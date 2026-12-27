@@ -96,6 +96,7 @@ typedef struct rt_desc {
     void   (*hfre)  (void *dev, void *hp);
     void   (*trak)  (void *dev, rt_ptr p, size_t n, const char *lbl, int fl);
     const char *(*errs)(int rc);
+    uint32_t (*arch)(const void *dev);
 } rt_desc_t;
 
 /* NULL-terminated, and bounded so a missing terminator cannot walk off it.
@@ -131,5 +132,6 @@ void   rt_hfre  (rt_dev_t *dev, void *hp);
 void   rt_trak  (rt_dev_t *dev, rt_ptr p, size_t n, const char *lbl, int fl);
 
 const char *rt_errs(const rt_dev_t *dev, int rc);
+uint32_t    rt_arch(const rt_dev_t *dev);
 
 #endif /* BOOTH_EXEC_H */
