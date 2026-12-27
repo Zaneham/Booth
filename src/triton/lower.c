@@ -1845,24 +1845,33 @@ static void l_block(tn_lower_t *L, uint32_t node_idx)
     }
 }
 
+/* The value of a constant i32, including the 0 - k that unary minus
+ * lowers to. Returns 1 when v has a value here. */
+static int l_cint(const tn_lower_t *L, uint32_t v, int64_t *out)
+{
+    const bir_module_t *M = L->bir;
+    if (BIR_VAL_IS_CONST(v)) {
+        const bir_const_t *C = &M->consts[BIR_VAL_INDEX(v)];
+        if (C->kind != BIR_CONST_INT) return 0;
+        *out = C->d.ival;
+        return 1;
+    }
+    const bir_inst_t *I = &M->insts[BIR_VAL_INDEX(v)];
+    if (I->op != BIR_SUB || I->num_operands != 2) return 0;
+    uint32_t ao = I->operands[0], bo = I->operands[1];
+    if (!BIR_VAL_IS_CONST(ao) || !BIR_VAL_IS_CONST(bo)) return 0;
+    const bir_const_t *A = &M->consts[BIR_VAL_INDEX(ao)];
+    const bir_const_t *B = &M->consts[BIR_VAL_INDEX(bo)];
+    if (A->kind != BIR_CONST_INT || B->kind != BIR_CONST_INT) return 0;
+    *out = A->d.ival - B->d.ival;
+    return 1;
+}
+
 /* Is v a constant <= 0? -1 reaches here as 0 - 1, not as a literal. */
 static int l_npos(const tn_lower_t *L, uint32_t v)
 {
-    const bir_module_t *M = L->bir;
-    uint32_t ops[2] = { v, BIR_VAL_NONE };
-    int64_t k[2] = { 0, 0 };
-    if (!BIR_VAL_IS_CONST(v)) {
-        const bir_inst_t *I = &M->insts[BIR_VAL_INDEX(v)];
-        if (I->op != BIR_SUB || I->num_operands != 2) return 0;
-        ops[0] = I->operands[0]; ops[1] = I->operands[1];
-    }
-    for (int i = 0; i < 2 && ops[i] != BIR_VAL_NONE; i++) {
-        if (!BIR_VAL_IS_CONST(ops[i])) return 0;
-        const bir_const_t *C = &M->consts[BIR_VAL_INDEX(ops[i])];
-        if (C->kind != BIR_CONST_INT) return 0;
-        k[i] = C->d.ival;
-    }
-    return k[0] - k[1] <= 0;
+    int64_t k;
+    return l_cint(L, v, &k) && k <= 0;
 }
 
 /* Read the bounds of a range-like call: `range(...)`, `tl.range(...)`
@@ -1896,6 +1905,35 @@ static int l_for_bounds(tn_lower_t *L, uint32_t iter,
     if (nargs < 3 && has_kstep) *step = kstep;
     return *start != BIR_VAL_NONE && *stop != BIR_VAL_NONE &&
            *step != BIR_VAL_NONE;
+}
+
+/* The loop keeps going while k has not reached stop in the direction of
+ * the step: k < stop when step > 0, k > stop when step < 0. A constant
+ * step picks its one compare here; a run-time step picks one at run time.
+ * A step of 0 has no direction, so the loop runs zero times. */
+static uint32_t l_for_test(tn_lower_t *L, uint32_t k, uint32_t stop, uint32_t step)
+{
+    int64_t sv;
+    if (l_cint(L, step, &sv) && sv != 0) {
+        uint32_t c = l_emit(L, BIR_ICMP, L->t_i32,
+                            sv > 0 ? BIR_ICMP_SLT : BIR_ICMP_SGT);
+        l_op(L, c, k); l_op(L, c, stop);
+        return c;
+    }
+    uint32_t zero = l_const_i32(L, 0);
+    uint32_t up = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, up, step); l_op(L, up, zero);
+    uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT);
+    l_op(L, lt, k); l_op(L, lt, stop);
+    uint32_t gt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, gt, k); l_op(L, gt, stop);
+    uint32_t dir = l_emit(L, BIR_SELECT, L->t_i32, 0);
+    l_op(L, dir, up); l_op(L, dir, lt); l_op(L, dir, gt);
+    uint32_t nz = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_NE);
+    l_op(L, nz, step); l_op(L, nz, zero);
+    uint32_t r = l_emit(L, BIR_AND, L->t_i32, 0);
+    l_op(L, r, dir); l_op(L, r, nz);
+    return r;
 }
 
 /* Lower `for k in range(start, stop, step)` or the `tl.range(...)` /
@@ -1940,7 +1978,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     L->cur_block = head;
     uint32_t kphi = l_emit(L, BIR_PHI, L->t_i32, 0);
     l_op(L, kphi, pre); l_op(L, kphi, start);                       /* [preheader: start] */
-    uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); l_op(L,cond,kphi); l_op(L,cond,stop);
+    uint32_t cond = l_for_test(L, kphi, stop, step);
     uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0); l_op(L,brc,cond);  /* [0]=cond */
 
     uint32_t bodyb = l_new_block(L, "for.body"); l_op(L, brc, bodyb);                   /* [1]=true */

@@ -99,6 +99,9 @@ Booth — Changelog
 
 ### Frontend
 
+- #372: A Triton loop with a constant step tests its bound with one
+  compare (Torch4084, 2026-12-27)
+
 - #256: CUDA switches keep cases and `default` past the 64th label. Large
   switches also keep their local variables when the control-flow graph
   exceeds mem2reg’s edge limit
