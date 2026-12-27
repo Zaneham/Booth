@@ -38,6 +38,7 @@ iss324 ampere sm80 on emu: the emulator: emulated, 2 problems
 iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss325 cdna gfx90a on cpu: the front end refused k
 iss325 rdna gfx1030 on cpu: the front end refused k
+iss375 ampere sm80 on emu: the emulator: emulated, 2 problems
 iss375 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss381 ampere sm80 on cpu: the front end refused k
 iss381 cdna gfx90a on cpu: the front end refused k
