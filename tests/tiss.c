@@ -5,6 +5,31 @@
 
 static char obuf[TH_BUFSZ];
 
+/* Occurrences of needle inside the block that starts at label, which
+ * ends at the next blank line. -1 when the label is not there. */
+static int bcnt(const char *ir, const char *label, const char *needle)
+{
+    const char *b = strstr(ir, label);
+    const char *e;
+    int n = 0;
+
+    if (b == NULL) return -1;
+    e = strstr(b, "\n\n");
+    for (const char *p = strstr(b, needle);
+         p != NULL && (e == NULL || p < e); p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+/* Same as bcnt, but starting at `from` so a later function can be
+ * checked after an earlier one with the same block labels. */
+static int bcnt_from(const char *ir, const char *from, const char *label,
+                     const char *needle)
+{
+    const char *s = strstr(ir, from);
+    return s == NULL ? -1 : bcnt(s, label, needle);
+}
+
 static int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
@@ -48,6 +73,26 @@ static void iss191(void)
     PASS();
 }
 TH_REG("iss", 191, "Triton /, // and != follow Python", iss191)
+
+/* The first four lanes are `lo` and the last four `hi` after they swap, on
+ * top of x = 14 and y = 3, which also swap. */
+static void iss80(void)
+{
+    static const int32_t want[8] = {
+        314100, 314101, 314102, 314103, 314004, 314005, 314006, 314007
+    };
+    int32_t o[8];
+    int n = 0;
+
+    CHECK(is_run("tests/iss80.py", "unpack", o));
+    CHEQ(memcmp(o, want, sizeof want), 0);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/iss80_bad.py", obuf, TH_BUFSZ), 0);
+    for (const char *p = obuf; (p = strstr(p, "only names unpack")) != NULL; p++) n++;
+    CHEQ(n, 3);
+    PASS();
+}
+TH_REG("iss", 80, "Triton unpacks a, b = c, d", iss80)
 
 /* break, continue, r[0] = 5.0 and a loop that counts down all compiled and
  * did nothing, and a step of 0 never stopped. */
@@ -265,6 +310,37 @@ static void iss246(void)
 }
 TH_REG("iss", 246, "x86 64-bit constants and 32-bit umulhi", iss246)
 
+/* Every branch of a switch needs its own compare in front of it. */
+static void iss345(void)
+{
+    static const int ncase[] = { 3, 40 };
+    static char bout[1 << 15];
+
+    for (int t = 0; t < 2; t++) {
+        FILE *f = fopen("build/iss345.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(int *o, int x){ switch (x){\n", f);
+        for (int i = 0; i < ncase[t]; i++)
+            fprintf(f, "case %d: o[%d] = 1; break;\n", i, i);
+        fputs("} }\n", f);
+        CHEQ(fclose(f), 0);
+
+        CHEQ(th_run(BC_BIN " --amdgpu build/iss345.cu", bout,
+                    (int)sizeof bout), 0);
+        const char *p = bout;
+        for (int i = 0; i < ncase[t]; i++) {
+            const char *c = strstr(p, "s_cmp_eq_u32");
+            const char *b = strstr(p, "s_cbranch_scc1");
+            CHNE(c, NULL);
+            CHNE(b, NULL);
+            CHECK(c < b);
+            p = b + 1;
+        }
+    }
+    PASS();
+}
+TH_REG("iss", 345, "amd keeps every compare of a switch", iss345)
+
 static int is_obj(const char *src, const char *krn, const char *flags,
                   const char *args, int32_t out[8])
 {
@@ -285,6 +361,34 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     fclose(f);
     return got == 8;
 }
+
+/* #199: a * b does not change across the loop, so LICM lifts it into
+ * the preheader and DCE drops the body's copy. -fno-licm keeps it where
+ * the frontend put it, and both builds must agree on the answer. */
+static void iss199(void)
+{
+    int32_t a[8], b[8];
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt(obuf, "\nentry:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 0);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nentry:\n", "= mul i32 %1, %2"), 1);
+
+    CHEQ(th_run(BC_BIN " --ir -fno-licm tests/iss199.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+    CHEQ(bcnt_from(obuf, "func @licm2(", "\nfor.body:\n", "= mul i32 %1, %2"), 1);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:3 i32:5", a));
+    CHECK(is_obj("tests/iss199.cu", "licm", "-fno-licm", "i32:3 i32:5", b));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], b[i]);
+    for (int i = 0; i < 8; i++) CHEQ(a[i], 66);
+
+    CHECK(is_obj("tests/iss199.cu", "licm", "", "i32:-2 i32:7", a));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], -50);
+    PASS();
+}
+TH_REG("iss", 199, "an invariant multiply leaves the loop", iss199)
 
 static void iss342(void)
 {
@@ -312,6 +416,27 @@ static void iss252(void)
     PASS();
 }
 TH_REG("iss", 252, "i64 split into i32 pairs, same answers", iss252)
+
+static void iss338(void)
+{
+    static const char *const opt[] = { "-O0", "-O2" };
+    FILE *f = fopen("build/iss338.cu", "w");
+    int32_t o[8];
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x) { int a[32768];\n"
+          "if (threadIdx.x != 0) return;\n"
+          "for (int i = 0; i < 8; i++) a[x + i] = i + 7;\n"
+          "for (int i = 0; i < 8; i++) o[i] = a[x + i]; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(is_obj("build/iss338.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], j + 7);
+    }
+    PASS();
+}
+TH_REG("iss", 338, "a frame of many pages is touched in order", iss338)
 
 /* tl.range and tl.static_range are the scheduled spellings of range, and
  * used to stop sema as unknown intrinsics (E126). Five kernels, so five
@@ -394,6 +519,30 @@ static void iss166(void)
 }
 TH_REG("iss", 166, "saxpy launcher kernarg layout matches emitter", iss166)
 
+/* A phi with four ways in needs a copy on each of them. */
+static void iss322(void)
+{
+    static const char *want[] = { ", 11\n", ", 22\n", ", 33\n", ", 44\n" };
+    static const char *flag[] = { "", "--ssa-ra " };
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss322.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int r = 44; switch (x){\n"
+          "case 3: r = 11; break;\n"
+          "case 5: r = 22; break;\n"
+          "case 7: r = 33; break; } o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int t = 0; t < 2; t++) {
+        char cmd[128];
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu %sbuild/iss322.cu", flag[t]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        for (int i = 0; i < 4; i++) CHNE(strstr(bout, want[i]), NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 322, "#322 amd copies every way into a phi", iss322)
+
 /* The Python spellings share the tl.* lowering, including the int path. */
 static void iss220(void)
 {
@@ -417,6 +566,36 @@ static void iss220(void)
     PASS();
 }
 TH_REG("iss", 220, "min, max and abs lower like tl. calls", iss220)
+
+/* With no default, the value from before the switch is copied on the way out
+   of the last compare, not in front of it. */
+static void iss323(void)
+{
+    static char bout[1 << 14];
+    FILE *f = fopen("build/iss323.cu", "w");
+    CHNE(f, NULL);
+    fputs("__global__ void k(int *o, int x){ int r = 44; switch (x){\n"
+          "case 3: r = 11; break;\n"
+          "case 5: r = 22; break; } o[0] = r; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx build/iss323.cu -o build/iss323.ptx",
+                bout, (int)sizeof bout), 0);
+    f = fopen("build/iss323.ptx", "rb");
+    CHNE(f, NULL);
+    size_t n = fread(bout, 1, sizeof bout - 1, f);
+    CHEQ(fclose(f), 0);
+    bout[n] = '\0';
+
+    const char *p = strstr(bout, "@%p2 bra ");
+    CHNE(p, NULL);
+    CHEQ(strstr(bout, ", 44;") > p, 1);
+    p = strchr(p, '\n');
+    CHNE(p, NULL);
+    CHEQ(strncmp(p + 1, "\tmov.u32 %r2, 44;", 17), 0);
+    PASS();
+}
+TH_REG("iss", 323, "#323 a switch with no default reaches PTX", iss323)
 
 /* Wrong arities must be refused instead of silently dropping arguments. */
 static void iss229(void)
@@ -652,6 +831,7 @@ static void iss245(void)
     CHECK(strstr(obuf, "@half(ptr<global, f32> %0, i32 %1, f32 %2, i32 %3)") != NULL);
     CHECK(strstr(obuf, "@pick(ptr<global, f32> %0, ptr<global, i32> %1, i32 %2, i32 %3)") != NULL);
     CHECK(strstr(obuf, "@tuned(ptr<global, f32> %0, i32 %1, i32 %2)") != NULL);
+    CHECK(strstr(obuf, "@both(ptr<global, f32> %0, ptr<global, f32> %1, i32 %2)") != NULL);
     CHECK(strstr(obuf, "fadd f32 %8, 8") != NULL);
     CHECK(strstr(obuf, ", 16\n") != NULL);
 
@@ -685,3 +865,399 @@ static void iss361(void)
     PASS();
 }
 TH_REG("iss", 361, "Triton zeros and full take list shapes", iss361)
+
+static void iss381(void)
+{
+    int32_t o[8];
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss381.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "    trap") != NULL);
+    CHEQ(th_run(BC_BIN " --ir -DNDEBUG tests/iss381.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "    trap") == NULL);
+
+    CHECK(is_run("tests/iss381.cu", "k i32:8", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], i + 100);
+    CHECK(!is_run("tests/iss381.cu", "k i32:5", o));
+    PASS();
+}
+TH_REG("iss", 381, "a device assert traps when it fails", iss381)
+
+static void iss384(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss384.cu", "k", o));
+    CHEQ(o[0], 5);
+    CHEQ(o[1], 6 * 10 + 9);
+    CHEQ(o[2], 5 + 1000 + 2000);
+    CHEQ(o[3], 40153);
+    CHEQ(o[4], 5715);
+    CHEQ(o[5], 3210);
+    CHEQ(o[6], 17016);
+    CHEQ(o[7], 321);
+    CHECK(th_run(BC_BIN " --ir -DMIXED tests/iss384.cu", obuf, TH_BUFSZ) != 0);
+    CHECK(strstr(obuf, "E721") != NULL);
+    PASS();
+}
+TH_REG("iss", 384, "a struct's member can be a template", iss384)
+
+static void iss385(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss385.cu", "k", o));
+    for (int i = 0; i < 4; i++) CHEQ(o[i], i + 16 + 1600);
+    for (int i = 4; i < 8; i++) CHEQ(o[i], i + 16 + 800 + 1000);
+    PASS();
+}
+TH_REG("iss", 385, "a local alias sees the constants above it", iss385)
+
+static void iss386(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss386.cu", "k", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 135 - i + i * 1000);
+    PASS();
+}
+TH_REG("iss", 386, "a const reference takes a struct temporary", iss386)
+
+static int is_sass(const char *flags, const char *src, uint32_t *top,
+                   uint32_t *home, uint32_t *lmem)
+{
+    static char txt[1 << 19];
+    char cmd[256];
+    FILE *f;
+    size_t n;
+    const char *p;
+
+    *top = *home = *lmem = 0u;
+    remove("build/iss.sass");
+    snprintf(cmd, sizeof cmd, "%s --nvidia-sass %s %s -o build/iss.sass",
+             BC_BIN, flags, src);
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    f = fopen("build/iss.sass", "rb");
+    if (!f) return 0;
+    n = fread(txt, 1, sizeof txt - 1, f);
+    fclose(f);
+    txt[n] = '\0';
+    p = strstr(txt, "bytes shared, ");
+    if (p == NULL || sscanf(p, "bytes shared, %u", lmem) != 1) return 0;
+    for (p = txt; p != NULL; p = strchr(p, '\n')) {
+        unsigned long long a, b;
+        uint32_t at, op, pd;
+
+        p += *p == '\n';
+        if (*p == '\0') break;
+        if (sscanf(p, "%x  %llx %llx", &at, &a, &b) != 3) continue;
+        op = (uint32_t)(a & 0x1FFu);
+        pd = (uint32_t)(b >> 17) & 7u;
+        if (op != 0x00Cu && op != 0x00Bu) continue;
+        if (pd > *top) *top = pd;
+        if (pd == 1u && ((a >> 32) & 0xFFu) == 0xFFu
+            && ((b >> 12) & 7u) == 5u) (*home)++;
+    }
+    return 1;
+}
+
+static int32_t is_prd(int32_t i, int np)
+{
+    uint32_t r = (uint32_t)i;
+
+    for (int z = 0; z <= i; z++) {
+        r = r * 3u + (i > 1);
+        r = r * 3u + (i > 2);
+        r = r * 3u + (i < 6);
+        r = r * 3u + (i != 4);
+        if (i < 3) r += (uint32_t)z;
+        if (np > 5) r = r * 3u + (i > 5);
+        if (np > 6) r = r * 3u + (i != 2);
+        if (np <= 7) continue;
+        if (i > 4) r ^= (uint32_t)z * 5u;
+        r = r * 3u + (i < 1);
+        r = r * 3u + (i != 7);
+        r = r * 3u + (i > 3);
+        if (i < 5) r -= 7u;
+    }
+    return (int32_t)(r + (uint32_t)i);
+}
+
+static void iss411a(void)
+{
+    static const int np[] = { 5, 6, 7, 12 };
+    static const uint32_t want[] = { 0, 1, 2, 7 };
+    uint32_t top, home, lm;
+    char fl[32];
+    int32_t o[8];
+    FILE *f;
+
+    for (int i = 0; i < 4; i++) {
+        snprintf(fl, sizeof fl, "-DNP=%d", np[i]);
+        CHECK(is_sass(fl, "tests/iss411a.cu", &top, &home, &lm));
+        CHEQ(top, 6);
+        CHECK(home >= want[i]);
+        CHECK(is_obj("tests/iss411a.cu", "k", fl, "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], is_prd(j, np[i]));
+    }
+
+    f = fopen("build/iss411ac.cu", "w");
+    CHNE(f, NULL);
+    fputs("__device__ int big(int n) { int a = n;\n", f);
+    for (int i = 0; i < 128; i++)
+        fprintf(f, "if (a > %d) a += 3; else a -= 1;\n", i);
+    fputs("return a; }\n"
+          "__global__ void k(int *o, int n) { int i = threadIdx.x + n;\n"
+          "bool a = i > 1, b = i > 2; int r = big(i);\n"
+          "o[threadIdx.x] = r * 4 + (a ? 1 : 0) + (b ? 2 : 0); }\n", f);
+    CHEQ(fclose(f), 0);
+    CHECK(is_sass("", "build/iss411ac.cu", &top, &home, &lm));
+    CHEQ(home, 2);
+}
+
+static void iss411b(void)
+{
+    static const char *const opt[] = { "-O0", "-O2", "-O2 -DALGN=64" };
+    uint32_t top, home, lm;
+    int32_t o[8];
+
+    for (int i = 0; i < 3; i++) {
+        CHECK(is_sass(opt[i], "tests/iss411b.cu", &top, &home, &lm));
+        CHNE(lm, 0);
+        CHEQ(lm & 15u, 0);
+        CHECK(is_obj("tests/iss411b.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++)
+            CHEQ(o[j], j * 110 + (j & 1) + j % 3);
+    }
+    CHECK(lm >= 128u);
+}
+
+static char sbuf[1 << 20];
+
+static size_t is_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) return 0;
+    n = fread(sbuf, 1, sizeof sbuf - 1, f);
+    fclose(f);
+    sbuf[n] = '\0';
+    return n;
+}
+
+static uint64_t is_le(size_t at, unsigned n)
+{
+    uint64_t v = 0;
+
+    if (at + n > sizeof sbuf) return 0;
+    for (unsigned k = 0; k < n; k++)
+        v |= (uint64_t)(unsigned char)sbuf[at + k] << (8u * k);
+    return v;
+}
+
+static int is_vprt(void)
+{
+    size_t sh = (size_t)is_le(40, 8);
+    unsigned ns = (unsigned)is_le(60, 2);
+    int n = 0;
+
+    for (unsigned s = 0; s < ns; s++) {
+        size_t h = sh + s * 64u, st, sy, str, off, sz;
+
+        if (is_le(h + 4, 4) != 9) continue;
+        st  = sh + (size_t)is_le(h + 40, 4) * 64u;
+        sy  = (size_t)is_le(st + 24, 8);
+        str = (size_t)is_le(sh + (size_t)is_le(st + 40, 4) * 64u + 24, 8);
+        off = (size_t)is_le(h + 24, 8);
+        sz  = (size_t)is_le(h + 32, 8);
+        for (size_t r = 0; r + 16 <= sz && r < sizeof sbuf; r += 16) {
+            uint64_t in = is_le(off + r + 8, 8);
+            size_t e = sy + (size_t)(in >> 32) * 24u;
+            size_t nm = str + (size_t)is_le(e, 4);
+
+            if ((in & 0xFFFFFFFFu) != 0x3A || is_le(e + 6, 2) != 0) continue;
+            if (nm + 8 <= sizeof sbuf && strcmp(sbuf + nm, "vprintf") == 0) n++;
+        }
+    }
+    return n;
+}
+
+static int is_slot(const char *kern, int kept)
+{
+    char hd[64];
+    const char *p, *e;
+    int n = 0;
+
+    snprintf(hd, sizeof hd, "listing for %s,", kern);
+    p = strstr(sbuf, hd);
+    if (p == NULL) return -1;
+    e = strstr(p, "listing for ");
+    e = e != NULL ? strstr(e + 1, "listing for ") : NULL;
+    for (p = strstr(p, "7945 "); p != NULL && (e == NULL || p < e);
+         p = strstr(p + 1, "7945 ")) {
+        int hi = p[-1] >= '6' && p[-1] <= '9';
+
+        hi = hi || p[-1] == 'a' || p[-1] == 'b';
+        if (hi != kept) return -1;
+        n++;
+    }
+    return n;
+}
+
+static uint32_t is_loc(const char *kern)
+{
+    char hd[64];
+    const char *p;
+    uint32_t n = 0;
+
+    snprintf(hd, sizeof hd, "listing for %s,", kern);
+    p = strstr(sbuf, hd);
+    p = p != NULL ? strstr(p, "bytes shared, ") : NULL;
+    if (p == NULL || sscanf(p, "bytes shared, %u", &n) != 1) return 0;
+    return n;
+}
+
+static void iss411c(void)
+{
+    remove("build/iss411c.cubin");
+    CHEQ(th_run(BC_BIN " --nvidia-cubin tests/iss411c.cu -o build/iss411c.cubin",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss411c.cubin") > 64);
+    CHEQ(is_vprt(), 4);
+
+    remove("build/iss411c.sass");
+    CHEQ(th_run(BC_BIN " --nvidia-sass tests/iss411c.cu -o build/iss411c.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss411c.sass") > 0);
+    CHECK(strstr(sbuf, " 32 bytes local") != NULL);
+    CHECK(is_slot("pbar", 1) > 0);
+}
+
+static void iss411d(void)
+{
+    CHEQ(th_run(BC_BIN " --nvidia-cubin tests/iss411d.cu -o build/iss411d.cubin",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "stays a call") == NULL);
+    CHECK(th_run(BC_BIN " --nvidia-cubin -DBUSY tests/iss411d.cu -o build/iss411d.cubin",
+                 obuf, TH_BUFSZ) != 0);
+    CHECK(strstr(obuf, "'idle' reaches a call cycle and stays a call") != NULL);
+
+    remove("build/iss411d.sass");
+    CHEQ(th_run(BC_BIN " --nvidia-sass -DFAR tests/iss411d.cu -o build/iss411d.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "'wide' outgrew") != NULL);
+    CHECK(is_file("build/iss411d.sass") > 0);
+    CHECK(is_slot("meet", 1) == 2);
+    CHECK(is_slot("wide", 0) > 0);
+
+    CHEQ(th_run(BC_BIN " --nvidia-sass -O0 -DFAR tests/iss411d.cu -o build/iss411d.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss411d.sass") > 0);
+    CHNE(is_loc("keep"), 0);
+    CHECK(is_loc("wide") > is_loc("keep"));
+}
+
+static void iss411e(void)
+{
+    static const char *const opt[] = { "-O0", "-O1", "-O2" };
+    uint32_t top, home, lm;
+    char cmd[256];
+
+    for (int i = 0; i < 3; i++) {
+        snprintf(cmd, sizeof cmd,
+                 "%s --nvidia-cubin -DFAR %s tests/iss411e.cu -o build/iss411e.cubin",
+                 BC_BIN, opt[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "'wide' outgrew") != NULL);
+        CHECK(is_file("build/iss411e.cubin") > 64);
+        CHEQ(is_vprt(), 4);
+    }
+    CHECK(is_sass("-O2", "tests/iss411e.cu", &top, &home, &lm));
+    CHECK(home >= 24);
+    CHECK(is_sass("-O2 -DFAR", "tests/iss411e.cu", &top, &home, &lm));
+    CHECK(home >= 60);
+    CHECK(is_file("build/iss.sass") > 0);
+    CHECK(is_loc("odd") >= 128);
+    CHECK(is_loc("both") >= 128);
+    CHEQ(is_loc("both") & 15u, 0);
+    CHECK(is_loc("wide") >= is_loc("both"));
+}
+
+static void iss411f(void)
+{
+    static const int nv[] = { 16, 300 };
+    unsigned at, reg[2] = { 0, 0 };
+    unsigned long long a, b;
+    const char *p;
+    FILE *f;
+
+    for (int i = 0; i < 2; i++) {
+        f = fopen("build/iss411f.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(unsigned *o, const unsigned *in) {\n"
+              "int i = threadIdx.x; unsigned s = 0;\n"
+              "int d0 = in[i], d1 = in[i ^ 1], d2 = in[i ^ 2], d3 = i;\n"
+              "int a = in[i ^ 3], b = in[i ^ 5], c = in[i ^ 7];\n", f);
+        for (int j = 0; j < nv[i]; j++)
+            fprintf(f, "unsigned v%d = in[(i + %d) & 31] * %du + i;\n", j, j, j);
+        fputs("asm(\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32\"\n"
+              "\" {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\"\n"
+              ": \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3)\n"
+              ": \"r\"(a), \"r\"(c), \"r\"(b), \"r\"(a), \"r\"(b), \"r\"(c));\n", f);
+        for (int j = 0; j < nv[i]; j++) fprintf(f, "s = s * 3 + v%d;\n", j);
+        fputs("o[i] = s + a + b + c; o[i + 32] = d0 ^ d1 ^ d2 ^ d3; }\n", f);
+        CHEQ(fclose(f), 0);
+
+        CHEQ(th_run(BC_BIN " --nvidia-sass build/iss411f.cu -o build/iss411f.sass",
+                    obuf, TH_BUFSZ), 0);
+        CHECK(is_file("build/iss411f.sass") > 0);
+        p = strstr(sbuf, "23c ");
+        CHNE(p, NULL);
+        while (p > sbuf && p[-1] != '\n') p--;
+        CHEQ(sscanf(p, "%x %llx %llx", &at, &a, &b), 3);
+        CHEQ((a >> 16) & 3u, 0u);
+        CHEQ((a >> 24) & 3u, 0u);
+        CHEQ((a >> 32) & 1u, 0u);
+        CHEQ((b >> 46) & 63u, 63u);
+        reg[i] = (unsigned)(a >> 24) & 0xFFu;
+    }
+    CHECK(reg[1] >= reg[0] + 2u + 2u * 10u);
+
+    for (int i = 0; i < 2; i++) {
+        f = fopen("build/iss411f.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(int *o) { int d0 = o[0], d1 = o[1],\n"
+              "d2 = o[2], d3 = o[3], a = o[4], b = o[5];\n", f);
+        fputs(i == 0
+              ? "asm(\"mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32\"\n"
+                "\" {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\"\n"
+              : "asm(\"mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32\"\n"
+                "\" {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\"\n", f);
+        fputs(": \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3)\n"
+              ": \"r\"(a), \"r\"(b), \"r\"(a)", f);
+        fputs(i == 0 ? "" : ", \"r\"(b), \"r\"(a), \"r\"(b)", f);
+        fputs("); o[0] = d0 + d1 + d2 + d3; }\n", f);
+        CHEQ(fclose(f), 0);
+        CHEQ(th_run(BC_BIN " --nvidia-sass build/iss411f.cu -o build/iss411f.sass",
+                    obuf, TH_BUFSZ), 0);
+        CHECK(is_file("build/iss411f.sass") > 0);
+        p = strstr(sbuf, "237 ");
+        CHNE(p, NULL);
+        CHEQ(sscanf(p, "237 %llx", &b), 1);
+        CHEQ((b >> 11) & 1u, (unsigned)i);
+    }
+}
+
+static void iss411(void)
+{
+    static void (*const part[6])(void) = { iss411a, iss411b, iss411c,
+                                           iss411d, iss411e, iss411f };
+    int f = nfail;
+
+    for (int i = 0; i < 6; i++) {
+        part[i]();
+        if (nfail != f) return;
+    }
+    PASS();
+}
+TH_REG("iss", 411, "SASS printf, predicates, frames and MMA", iss411)

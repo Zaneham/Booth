@@ -440,15 +440,15 @@ TH_REG("cpp", 50, "an even pair of operator() refuses by name", cpp50)
 
 static void cpp51(void)
 {
-    CHNE(cprun("struct S {\n"
+    CHEQ(cprun("struct S {\n"
                "  template<typename T> __device__ T operator()(T x) const"
                " { return x + 1; }\n"
                "};\n"
                "__global__ void k(int *o){ S s; o[0] = s(1); }\n", "--ir"), 0);
-    CHNE(strstr(obuf, "member template"), NULL);
+    CHNE(strstr(obuf, "call i32 @S$operator()$1("), NULL);
     PASS();
 }
-TH_REG("cpp", 51, "operator() as a member template says so", cpp51)
+TH_REG("cpp", 51, "operator() can be a member template", cpp51)
 
 static void cpp52(void)
 {

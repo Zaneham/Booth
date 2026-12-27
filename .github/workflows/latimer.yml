@@ -20,9 +20,11 @@ jobs:
             name: AMD CDNA (gfx90a, gfx942)
           - set: nvidia
             name: NVIDIA (PTX and cubin, sm_89)
+          - set: ampere
+            name: NVIDIA Ampere (cubin, sm_80, sm_86)
     env:
-      LT_VER: 0.1.3
-      LT_SHA: bc89ba68b7b9b275e41bd4572e0b53d468540189a595ff5d2ec064c48228f8fb
+      LT_VER: 0.1.4
+      LT_SHA: c7b03a45c99b1d211b3c94b071ddbec6ef91eaf6c71d53da0d44fcb3b60d6875
     steps:
       - uses: actions/checkout@v4
 
