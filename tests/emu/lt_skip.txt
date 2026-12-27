@@ -33,6 +33,7 @@ hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 htfn cdna gfx90a on cpu disagrees with ptx
 htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 i1esc nvidia ptx on emu: the emulator: emulated, 9 problems
+i1esc rdna gfx1030 on emu: the emulator: emulated, 1 problem
 iss197 ampere sm80 on cpu: the front end refused k
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
@@ -65,6 +66,8 @@ iss411e ampere ptx on cpu: the front end refused six
 iss411e cdna ptx on cpu: the front end refused six
 iss411e nvidia ptx on cpu: the front end refused six
 iss411e rdna ptx on cpu: the front end refused six
+iss67 cdna gfx90a on cpu: the front end refused lane
+iss67 rdna gfx1030 on cpu: the front end refused lane
 many_args ampere kath refuses sm80
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
@@ -101,6 +104,7 @@ rv_switch ampere sm80 on emu: the emulator: emulated, 2 problems
 rv_switch cdna gfx90a on cpu disagrees with ptx
 rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
+sass_shr rdna gfx1030 on emu: the emulator: emulated, 1 problem
 sret cdna gfx90a on cpu disagrees with ptx
 sret nvidia ptx on emu: the emulator: emulated, 14 problems
 sret rdna gfx1030 on cpu disagrees with ptx
@@ -120,6 +124,7 @@ test_errors ampere kath refuses ptx
 test_errors cdna kath refuses ptx
 test_errors nvidia kath refuses ptx
 test_errors rdna kath refuses ptx
+test_lds rdna gfx1200 on emu: the emulator: emulated, 1 problem
 test_mfma ampere kath refuses ptx
 test_mfma cdna kath refuses ptx
 test_mfma nvidia kath refuses ptx
