@@ -252,6 +252,7 @@ static int build_dag(uint16_t n)
     memset(s_last_use, 0xFF, sizeof(s_last_use));
     uint16_t last_store = 0xFFFF;
     uint16_t cur_epoch = 0;
+    int tail = 0;
     s_num_barriers = 0;
 
     for (uint16_t i = 0; i < n; i++) {
@@ -286,6 +287,16 @@ static int build_dag(uint16_t n)
             nd->is_load = 1;
             nd->wait_kind = load_wait_kind(op);
         }
+
+        /* A switch is a chain of compare and branch. Everything after the
+         * first SCC branch stays behind it, in the order it came in. The
+         * loads are noted above, so their waits are put back. */
+        if (tail) {
+            nd->is_pinned_start = 0;
+            nd->is_pinned_end = 1;
+            continue;
+        }
+        tail = op == AMD_S_CBRANCH_SCC0 || op == AMD_S_CBRANCH_SCC1;
 
         /* Barrier: implicit fence between scheduling regions.
          * No explicit edges -- epoch boundaries enforce ordering. */
