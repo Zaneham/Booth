@@ -285,16 +285,23 @@ static int is_float_ty(const cpu_mod_t *X,uint32_t ty){
 }
 
 /* A float compare predicate, turned into the unsigned setcc condition that
- * matches ucomiss. NaN is assumed not to show up, except in UNE, where the
- * BIR_FCMP case reads the parity flag as well. */
-static int fcmp_cc(uint8_t p){
+ * matches ucomiss. A NaN sets ZF, PF and CF together, so above is false for
+ * one and below is true. The predicates that want it the other way round
+ * compare with the operands swapped. OEQ and UNE read the parity flag as
+ * well, in the BIR_FCMP case. */
+static int fcmp_cc(uint8_t p,int *swap){
+    *swap=0;
     switch(p){
     case BIR_FCMP_OEQ: case BIR_FCMP_UEQ: return XCC_E;
     case BIR_FCMP_ONE: case BIR_FCMP_UNE: return XCC_NE;
-    case BIR_FCMP_OLT: case BIR_FCMP_ULT: return XCC_B;
-    case BIR_FCMP_OLE: case BIR_FCMP_ULE: return XCC_BE;
-    case BIR_FCMP_OGT: case BIR_FCMP_UGT: return XCC_A;
-    case BIR_FCMP_OGE: case BIR_FCMP_UGE: return XCC_AE;
+    case BIR_FCMP_OLT: *swap=1; return XCC_A;
+    case BIR_FCMP_OLE: *swap=1; return XCC_AE;
+    case BIR_FCMP_OGT: return XCC_A;
+    case BIR_FCMP_OGE: return XCC_AE;
+    case BIR_FCMP_ULT: return XCC_B;
+    case BIR_FCMP_ULE: return XCC_BE;
+    case BIR_FCMP_UGT: *swap=1; return XCC_B;
+    case BIR_FCMP_UGE: *swap=1; return XCC_BE;
     default: return XCC_NE;
     }
 }
@@ -812,12 +819,16 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
          * setcc reads them, movzx widens the bool. ---- */
         case BIR_FCMP: {
             ld_fval(X,X_XMM0,I->operands[0]); ld_fval(X,X_XMM1,I->operands[1]);
-            eb(X,0x0F);eb(X,0x2E);modrm(X,3,X_XMM0,X_XMM1);                 /* ucomiss xmm0,xmm1 */
-            int cc=fcmp_cc(I->subop);
+            int sw, cc=fcmp_cc(I->subop,&sw);
+            eb(X,0x0F);eb(X,0x2E);                                          /* ucomiss a,b or b,a */
+            modrm(X,3,sw?X_XMM1:X_XMM0,sw?X_XMM0:X_XMM1);
             eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX);         /* setcc al */
             if (I->subop==BIR_FCMP_UNE){                    /* NaN sets ZF and PF */
                 eb(X,0x0F);eb(X,0x9A);modrm(X,3,0,X_RCX);                   /* setp cl */
                 eb(X,0x08);modrm(X,3,X_RCX,X_RAX); }                        /* or al,cl */
+            if (I->subop==BIR_FCMP_OEQ){
+                eb(X,0x0F);eb(X,0x9B);modrm(X,3,0,X_RCX);                   /* setnp cl */
+                eb(X,0x20);modrm(X,3,X_RCX,X_RAX); }                        /* and al,cl */
             rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX);   /* movzx rax,al */
             st_val(X,X_RAX,ix); break; }
 
