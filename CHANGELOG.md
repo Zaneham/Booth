@@ -105,6 +105,10 @@ Booth — Changelog
   matrix multiplies, and 66 of 67 ggml-cuda files build as cubins
   (Zane Hambly, 2026-12-27)
 
+- #412: `--sm80` and `--sm86` build PTX and cubins for Ampere cards, and
+  `kath doctor`, `run` and `bench` build for the card they find
+  (Zane Hambly, 2026-12-27)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
