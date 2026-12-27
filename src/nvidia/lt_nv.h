@@ -73,7 +73,7 @@ typedef enum {
 
 #define LT_MAX_NVBB   1024u
 #define LT_NV_NBW     16u
-#define LT_NV_NJB     16u
+#define LT_NV_NJB     15u
 #define LT_NV_KJLO    6u
 #define LT_NV_KJHI    12u
 #define LT_MAX_NVRG   2048u
@@ -292,7 +292,7 @@ void lt_nvbrv(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvflo(uint64_t *w, uint32_t d, uint32_t s);
 typedef struct { const uint64_t *w; uint32_t n; } lt_nvsr_t;
 
-extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem;
+extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem, lt_nvfdiv;
 
 void lt_nvstp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp,
               uint32_t sgn);
