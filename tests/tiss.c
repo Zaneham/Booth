@@ -752,3 +752,43 @@ static void iss381(void)
     PASS();
 }
 TH_REG("iss", 381, "a device assert traps when it fails", iss381)
+
+static void iss384(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss384.cu", "k", o));
+    CHEQ(o[0], 5);
+    CHEQ(o[1], 6 * 10 + 9);
+    CHEQ(o[2], 5 + 1000 + 2000);
+    CHEQ(o[3], 40153);
+    CHEQ(o[4], 5715);
+    CHEQ(o[5], 3210);
+    CHEQ(o[6], 17016);
+    CHEQ(o[7], 321);
+    CHECK(th_run(BC_BIN " --ir -DMIXED tests/iss384.cu", obuf, TH_BUFSZ) != 0);
+    CHECK(strstr(obuf, "E721") != NULL);
+    PASS();
+}
+TH_REG("iss", 384, "a struct's member can be a template", iss384)
+
+static void iss385(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss385.cu", "k", o));
+    for (int i = 0; i < 4; i++) CHEQ(o[i], i + 16 + 1600);
+    for (int i = 4; i < 8; i++) CHEQ(o[i], i + 16 + 800 + 1000);
+    PASS();
+}
+TH_REG("iss", 385, "a local alias sees the constants above it", iss385)
+
+static void iss386(void)
+{
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss386.cu", "k", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 135 - i + i * 1000);
+    PASS();
+}
+TH_REG("iss", 386, "a const reference takes a struct temporary", iss386)
