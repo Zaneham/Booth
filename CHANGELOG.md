@@ -271,6 +271,8 @@ Booth — Changelog
   (tlmreact, 2026-12-23)
 - #366: Triton kernels get their parameter types and constexpr values from the
   file, not from parameter names (Zane Hambly, 2026-12-26)
+- #381: `assert` works in device code, trapping when it fails and vanishing
+  under `NDEBUG` (Zane Hambly, 2026-12-27)
 
 ### CI and tests
 
