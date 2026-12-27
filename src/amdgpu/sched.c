@@ -14,7 +14,7 @@
 
 /* ---- Constants ---- */
 
-#define SCHED_MAX_DEPS      32
+#define SCHED_MAX_DEPS      128
 #define SCHED_MAX_BLOCK     4096   /* max instructions per block we schedule */
 #define SCHED_MAX_BARRIERS  64
 #define SCHED_LATENCY_VMEM  80
@@ -53,7 +53,7 @@ typedef struct {
     uint8_t  wait_kind;              /* WAIT_VMEM / WAIT_SMEM / WAIT_DS */
     uint8_t  is_store;               /* memory store */
     uint8_t  is_barrier;             /* s_barrier: full fence */
-    uint8_t  deps_overflow;          /* too many deps, pin in place */
+    uint8_t  deps_overflow;          /* too many deps to record */
 } sched_node_t;
 
 /* ---- Scheduler state (static to avoid stack issues) ---- */
@@ -181,6 +181,13 @@ static int is_skip(const minst_t *mi, uint32_t left)
            left > 1 && !is_terminator(mi[1].op);
 }
 
+static int is_entry(const minst_t *mi, uint16_t epoch)
+{
+    return epoch == 0 && mi->op == AMD_V_MOV_B32 && mi->num_uses == 1 &&
+           mi->operands[1].kind == MOP_VGPR &&
+           s_last_def[PHYS_VGPR_KEY(mi->operands[1].reg_num)] == 0xFFFF;
+}
+
 static uint32_t inst_latency(uint16_t op)
 {
     if (is_vmem_write(op))   return SCHED_LATENCY_VMEM;
@@ -269,7 +276,7 @@ static int build_dag(uint16_t n)
         uint16_t op = mi->op;
 
         nd->latency = inst_latency(op);
-        nd->is_pinned_start = (uint8_t)is_pseudo_start(op);
+        nd->is_pinned_start = (uint8_t)(is_pseudo_start(op) || is_entry(mi, cur_epoch));
         nd->is_pinned_end = (uint8_t)is_terminator(op);
         nd->is_store = (uint8_t)is_store(op);
         /* Exec mask modifiers are scheduling barriers — every vector
@@ -488,12 +495,9 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     count_preds(sn);
     compute_priorities(sn);
 
-    /* Pin any node that overflowed its dep list */
-    for (uint16_t i = 0; i < sn; i++) {
-        if (s_nodes[i].deps_overflow) {
-            s_nodes[i].is_pinned_start = 1;
-        }
-    }
+    /* Too many deps to record, so leave the block in the order it came in */
+    for (uint16_t i = 0; i < sn; i++)
+        if (s_nodes[i].deps_overflow) return 0;
 
     /* Step 3: List schedule with epoch-based barrier handling.
      * Barriers divide the block into epochs. Instructions in epoch N

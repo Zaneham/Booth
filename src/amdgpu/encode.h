@@ -61,5 +61,11 @@ int amd_tgt(amd_module_t *A, uint32_t elfm);
 int amd_tnam(amd_module_t *A, const char *chip);
 int amd_dump(amd_module_t *A, const char *path, const char *kern);
 int amd_asm(amd_module_t *A, const char *src, const char *out);
+amd_module_t *amd_mnew(void);
+
+typedef struct { const char *name, *text; } amd_rtn_t;
+extern const amd_rtn_t amd_rtns[];
+extern const uint32_t  amd_nrtn;
+int amd_rtn(amd_module_t *L, const amd_module_t *A, const char *name);
 
 #endif /* BARRACUDA_AMDGPU_ENCODE_H */

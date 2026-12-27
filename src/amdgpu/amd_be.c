@@ -115,7 +115,7 @@ static uint32_t amd_warp(const void *o)
     return (uint32_t)amd_get_wave_size(p->set ? p->target : AMD_TARGET_GFX1100);
 }
 
-static amd_module_t *amd_mnew(void)
+amd_module_t *amd_mnew(void)
 {
     return calloc(1, sizeof(amd_module_t));
 }

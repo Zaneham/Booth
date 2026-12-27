@@ -49,6 +49,7 @@ static struct {
     amd_module_t *A;
     const char   *path;
     FILE         *f;
+    const char   *txt;
     uint32_t      ln;
     int           bad;
     char          buf[LINEN];
@@ -95,6 +96,12 @@ static void strip(uint32_t n)
     G.p = G.buf;
 }
 
+static int gch(void)
+{
+    if (G.txt == NULL) return fgetc(G.f);
+    return *G.txt ? (unsigned char)*G.txt++ : EOF;
+}
+
 static int rline(void)
 {
     uint32_t n = 0;
@@ -103,13 +110,13 @@ static int rline(void)
     if (G.ln >= LINES) return gerr("the file has more than %u lines", (unsigned)LINES);
     G.ln++;
     KA_GUARD(g, LINEN);
-    while (g-- && (c = fgetc(G.f)) != EOF && c != '\n') {
+    while (g-- && (c = gch()) != EOF && c != '\n') {
         if (c == 0) return gerr("this is not text, there is a zero byte in it");
         if (n >= LINEN - 1) return gerr("the line is longer than %u characters", (unsigned)LINEN - 1);
         G.buf[n++] = (char)c;
     }
     G.buf[n] = '\0';
-    if (ferror(G.f)) return gerr("cannot read the file");
+    if (G.f != NULL && ferror(G.f)) return gerr("cannot read the file");
     strip(n);
     return c != EOF || n > 0;
 }
@@ -1323,4 +1330,24 @@ int amd_asm(amd_module_t *A, const char *src, const char *out)
     A->ngfix = 0;
     A->enc_err = 0;
     return amdgpu_emit_elf(A, out) == BC_OK ? 0 : 1;
+}
+
+int amd_rtn(amd_module_t *L, const amd_module_t *A, const char *name)
+{
+    uint32_t r = 0;
+
+    while (r < amd_nrtn && strcmp(amd_rtns[r].name, name) != 0) r++;
+    if (r == amd_nrtn) return 0;
+    memset(&G, 0, sizeof G);
+    G.A = L;
+    G.path = amd_rtns[r].name;
+    G.txt = amd_rtns[r].text;
+    G.p2 = -1;
+    G.tgt = 1;
+    L->target = A->target;
+    L->elf_mach = A->elf_mach;
+    memcpy(L->chip_name, A->chip_name, sizeof L->chip_name);
+    KA_GUARD(g, LINES);
+    while (g-- && rline() && stmt()) {}
+    return gtail();
 }
