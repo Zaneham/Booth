@@ -846,3 +846,341 @@ static void iss386(void)
     PASS();
 }
 TH_REG("iss", 386, "a const reference takes a struct temporary", iss386)
+
+static int is_sass(const char *flags, const char *src, uint32_t *top,
+                   uint32_t *home, uint32_t *lmem)
+{
+    static char txt[1 << 19];
+    char cmd[256];
+    FILE *f;
+    size_t n;
+    const char *p;
+
+    *top = *home = *lmem = 0u;
+    remove("build/iss.sass");
+    snprintf(cmd, sizeof cmd, "%s --nvidia-sass %s %s -o build/iss.sass",
+             BC_BIN, flags, src);
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    f = fopen("build/iss.sass", "rb");
+    if (!f) return 0;
+    n = fread(txt, 1, sizeof txt - 1, f);
+    fclose(f);
+    txt[n] = '\0';
+    p = strstr(txt, "bytes shared, ");
+    if (p == NULL || sscanf(p, "bytes shared, %u", lmem) != 1) return 0;
+    for (p = txt; p != NULL; p = strchr(p, '\n')) {
+        unsigned long long a, b;
+        uint32_t at, op, pd;
+
+        p += *p == '\n';
+        if (*p == '\0') break;
+        if (sscanf(p, "%x  %llx %llx", &at, &a, &b) != 3) continue;
+        op = (uint32_t)(a & 0x1FFu);
+        pd = (uint32_t)(b >> 17) & 7u;
+        if (op != 0x00Cu && op != 0x00Bu) continue;
+        if (pd > *top) *top = pd;
+        if (pd == 1u && ((a >> 32) & 0xFFu) == 0xFFu
+            && ((b >> 12) & 7u) == 5u) (*home)++;
+    }
+    return 1;
+}
+
+static int32_t is_prd(int32_t i, int np)
+{
+    uint32_t r = (uint32_t)i;
+
+    for (int z = 0; z <= i; z++) {
+        r = r * 3u + (i > 1);
+        r = r * 3u + (i > 2);
+        r = r * 3u + (i < 6);
+        r = r * 3u + (i != 4);
+        if (i < 3) r += (uint32_t)z;
+        if (np > 5) r = r * 3u + (i > 5);
+        if (np > 6) r = r * 3u + (i != 2);
+        if (np <= 7) continue;
+        if (i > 4) r ^= (uint32_t)z * 5u;
+        r = r * 3u + (i < 1);
+        r = r * 3u + (i != 7);
+        r = r * 3u + (i > 3);
+        if (i < 5) r -= 7u;
+    }
+    return (int32_t)(r + (uint32_t)i);
+}
+
+static void iss9002(void)
+{
+    static const int np[] = { 5, 6, 7, 12 };
+    static const uint32_t want[] = { 0, 1, 2, 7 };
+    uint32_t top, home, lm;
+    char fl[32];
+    int32_t o[8];
+    FILE *f;
+
+    for (int i = 0; i < 4; i++) {
+        snprintf(fl, sizeof fl, "-DNP=%d", np[i]);
+        CHECK(is_sass(fl, "tests/iss9002.cu", &top, &home, &lm));
+        CHEQ(top, 6);
+        CHECK(home >= want[i]);
+        CHECK(is_obj("tests/iss9002.cu", "k", fl, "i32:0", o));
+        for (int j = 0; j < 8; j++) CHEQ(o[j], is_prd(j, np[i]));
+    }
+
+    f = fopen("build/iss9002c.cu", "w");
+    CHNE(f, NULL);
+    fputs("__device__ int big(int n) { int a = n;\n", f);
+    for (int i = 0; i < 128; i++)
+        fprintf(f, "if (a > %d) a += 3; else a -= 1;\n", i);
+    fputs("return a; }\n"
+          "__global__ void k(int *o, int n) { int i = threadIdx.x + n;\n"
+          "bool a = i > 1, b = i > 2; int r = big(i);\n"
+          "o[threadIdx.x] = r * 4 + (a ? 1 : 0) + (b ? 2 : 0); }\n", f);
+    CHEQ(fclose(f), 0);
+    CHECK(is_sass("", "build/iss9002c.cu", &top, &home, &lm));
+    CHEQ(home, 2);
+    PASS();
+}
+TH_REG("iss", 9002, "SASS predicates past P6 live in registers", iss9002)
+
+static void iss9003(void)
+{
+    static const char *const opt[] = { "-O0", "-O2", "-O2 -DALGN=64" };
+    uint32_t top, home, lm;
+    int32_t o[8];
+
+    for (int i = 0; i < 3; i++) {
+        CHECK(is_sass(opt[i], "tests/iss9003.cu", &top, &home, &lm));
+        CHNE(lm, 0);
+        CHEQ(lm & 15u, 0);
+        CHECK(is_obj("tests/iss9003.cu", "k", opt[i], "i32:0", o));
+        for (int j = 0; j < 8; j++)
+            CHEQ(o[j], j * 110 + (j & 1) + j % 3);
+    }
+    CHECK(lm >= 128u);
+    PASS();
+}
+TH_REG("iss", 9003, "a SASS stack frame keeps its alignment", iss9003)
+
+static char sbuf[1 << 20];
+
+static size_t is_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) return 0;
+    n = fread(sbuf, 1, sizeof sbuf - 1, f);
+    fclose(f);
+    sbuf[n] = '\0';
+    return n;
+}
+
+static uint64_t is_le(size_t at, unsigned n)
+{
+    uint64_t v = 0;
+
+    if (at + n > sizeof sbuf) return 0;
+    for (unsigned k = 0; k < n; k++)
+        v |= (uint64_t)(unsigned char)sbuf[at + k] << (8u * k);
+    return v;
+}
+
+static int is_vprt(void)
+{
+    size_t sh = (size_t)is_le(40, 8);
+    unsigned ns = (unsigned)is_le(60, 2);
+    int n = 0;
+
+    for (unsigned s = 0; s < ns; s++) {
+        size_t h = sh + s * 64u, st, sy, str, off, sz;
+
+        if (is_le(h + 4, 4) != 9) continue;
+        st  = sh + (size_t)is_le(h + 40, 4) * 64u;
+        sy  = (size_t)is_le(st + 24, 8);
+        str = (size_t)is_le(sh + (size_t)is_le(st + 40, 4) * 64u + 24, 8);
+        off = (size_t)is_le(h + 24, 8);
+        sz  = (size_t)is_le(h + 32, 8);
+        for (size_t r = 0; r + 16 <= sz && r < sizeof sbuf; r += 16) {
+            uint64_t in = is_le(off + r + 8, 8);
+            size_t e = sy + (size_t)(in >> 32) * 24u;
+            size_t nm = str + (size_t)is_le(e, 4);
+
+            if ((in & 0xFFFFFFFFu) != 0x3A || is_le(e + 6, 2) != 0) continue;
+            if (nm + 8 <= sizeof sbuf && strcmp(sbuf + nm, "vprintf") == 0) n++;
+        }
+    }
+    return n;
+}
+
+static int is_slot(const char *kern, int kept)
+{
+    char hd[64];
+    const char *p, *e;
+    int n = 0;
+
+    snprintf(hd, sizeof hd, "listing for %s,", kern);
+    p = strstr(sbuf, hd);
+    if (p == NULL) return -1;
+    e = strstr(p, "listing for ");
+    e = e != NULL ? strstr(e + 1, "listing for ") : NULL;
+    for (p = strstr(p, "7945 "); p != NULL && (e == NULL || p < e);
+         p = strstr(p + 1, "7945 ")) {
+        int hi = p[-1] >= '6' && p[-1] <= '9';
+
+        hi = hi || p[-1] == 'a' || p[-1] == 'b';
+        if (hi != kept) return -1;
+        n++;
+    }
+    return n;
+}
+
+static uint32_t is_loc(const char *kern)
+{
+    char hd[64];
+    const char *p;
+    uint32_t n = 0;
+
+    snprintf(hd, sizeof hd, "listing for %s,", kern);
+    p = strstr(sbuf, hd);
+    p = p != NULL ? strstr(p, "bytes shared, ") : NULL;
+    if (p == NULL || sscanf(p, "bytes shared, %u", &n) != 1) return 0;
+    return n;
+}
+
+static void iss9004(void)
+{
+    remove("build/iss9004.cubin");
+    CHEQ(th_run(BC_BIN " --nvidia-cubin tests/iss9004.cu -o build/iss9004.cubin",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss9004.cubin") > 64);
+    CHEQ(is_vprt(), 4);
+
+    remove("build/iss9004.sass");
+    CHEQ(th_run(BC_BIN " --nvidia-sass tests/iss9004.cu -o build/iss9004.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss9004.sass") > 0);
+    CHECK(strstr(sbuf, " 32 bytes local") != NULL);
+    CHECK(is_slot("pbar", 1) > 0);
+    PASS();
+}
+TH_REG("iss", 9004, "a cubin calls the driver's vprintf", iss9004)
+
+static void iss101(void)
+{
+    CHEQ(th_run(BC_BIN " --nvidia-cubin tests/iss101.cu -o build/iss101.cubin",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "stays a call") == NULL);
+    CHECK(th_run(BC_BIN " --nvidia-cubin -DBUSY tests/iss101.cu -o build/iss101.cubin",
+                 obuf, TH_BUFSZ) != 0);
+    CHECK(strstr(obuf, "'idle' reaches a call cycle and stays a call") != NULL);
+
+    remove("build/iss101.sass");
+    CHEQ(th_run(BC_BIN " --nvidia-sass -DFAR tests/iss101.cu -o build/iss101.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "'wide' outgrew") != NULL);
+    CHECK(is_file("build/iss101.sass") > 0);
+    CHECK(is_slot("meet", 1) == 2);
+    CHECK(is_slot("wide", 0) > 0);
+
+    CHEQ(th_run(BC_BIN " --nvidia-sass -O0 -DFAR tests/iss101.cu -o build/iss101.sass",
+                obuf, TH_BUFSZ), 0);
+    CHECK(is_file("build/iss101.sass") > 0);
+    CHNE(is_loc("keep"), 0);
+    CHECK(is_loc("wide") > is_loc("keep"));
+    PASS();
+}
+TH_REG("iss", 101, "a call keeps the caller's barriers", iss101)
+
+static void iss9005(void)
+{
+    static const char *const opt[] = { "-O0", "-O1", "-O2" };
+    uint32_t top, home, lm;
+    char cmd[256];
+
+    for (int i = 0; i < 3; i++) {
+        snprintf(cmd, sizeof cmd,
+                 "%s --nvidia-cubin -DFAR %s tests/iss9005.cu -o build/iss9005.cubin",
+                 BC_BIN, opt[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "'wide' outgrew") != NULL);
+        CHECK(is_file("build/iss9005.cubin") > 64);
+        CHEQ(is_vprt(), 4);
+    }
+    CHECK(is_sass("-O2", "tests/iss9005.cu", &top, &home, &lm));
+    CHECK(home >= 24);
+    CHECK(is_sass("-O2 -DFAR", "tests/iss9005.cu", &top, &home, &lm));
+    CHECK(home >= 60);
+    CHECK(is_file("build/iss.sass") > 0);
+    CHECK(is_loc("odd") >= 128);
+    CHECK(is_loc("both") >= 128);
+    CHEQ(is_loc("both") & 15u, 0);
+    CHECK(is_loc("wide") >= is_loc("both"));
+    PASS();
+}
+TH_REG("iss", 9005, "SASS predicates and frames outlive a call", iss9005)
+
+static void iss9006(void)
+{
+    static const int nv[] = { 16, 300 };
+    unsigned at, reg[2] = { 0, 0 };
+    unsigned long long a, b;
+    const char *p;
+    FILE *f;
+
+    for (int i = 0; i < 2; i++) {
+        f = fopen("build/iss9006.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(unsigned *o, const unsigned *in) {\n"
+              "int i = threadIdx.x; unsigned s = 0;\n"
+              "int d0 = in[i], d1 = in[i ^ 1], d2 = in[i ^ 2], d3 = i;\n"
+              "int a = in[i ^ 3], b = in[i ^ 5], c = in[i ^ 7];\n", f);
+        for (int j = 0; j < nv[i]; j++)
+            fprintf(f, "unsigned v%d = in[(i + %d) & 31] * %du + i;\n", j, j, j);
+        fputs("asm(\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32\"\n"
+              "\" {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\"\n"
+              ": \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3)\n"
+              ": \"r\"(a), \"r\"(c), \"r\"(b), \"r\"(a), \"r\"(b), \"r\"(c));\n", f);
+        for (int j = 0; j < nv[i]; j++) fprintf(f, "s = s * 3 + v%d;\n", j);
+        fputs("o[i] = s + a + b + c; o[i + 32] = d0 ^ d1 ^ d2 ^ d3; }\n", f);
+        CHEQ(fclose(f), 0);
+
+        CHEQ(th_run(BC_BIN " --nvidia-sass build/iss9006.cu -o build/iss9006.sass",
+                    obuf, TH_BUFSZ), 0);
+        CHECK(is_file("build/iss9006.sass") > 0);
+        p = strstr(sbuf, "23c ");
+        CHNE(p, NULL);
+        while (p > sbuf && p[-1] != '\n') p--;
+        CHEQ(sscanf(p, "%x %llx %llx", &at, &a, &b), 3);
+        CHEQ((a >> 16) & 3u, 0);
+        CHEQ((a >> 24) & 3u, 0);
+        CHEQ((a >> 32) & 1u, 0);
+        CHEQ((b >> 46) & 63u, 63);
+        reg[i] = (unsigned)(a >> 24) & 0xFFu;
+    }
+    CHECK(reg[1] >= reg[0] + 2u + 2u * 10u);
+
+    for (int i = 0; i < 2; i++) {
+        f = fopen("build/iss9006.cu", "w");
+        CHNE(f, NULL);
+        fputs("__global__ void k(int *o) { int d0 = o[0], d1 = o[1],\n"
+              "d2 = o[2], d3 = o[3], a = o[4], b = o[5];\n", f);
+        fputs(i == 0
+              ? "asm(\"mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32\"\n"
+                "\" {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\"\n"
+              : "asm(\"mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32\"\n"
+                "\" {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\"\n", f);
+        fputs(": \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3)\n"
+              ": \"r\"(a), \"r\"(b), \"r\"(a)", f);
+        fputs(i == 0 ? "" : ", \"r\"(b), \"r\"(a), \"r\"(b)", f);
+        fputs("); o[0] = d0 + d1 + d2 + d3; }\n", f);
+        CHEQ(fclose(f), 0);
+        CHEQ(th_run(BC_BIN " --nvidia-sass build/iss9006.cu -o build/iss9006.sass",
+                    obuf, TH_BUFSZ), 0);
+        CHECK(is_file("build/iss9006.sass") > 0);
+        p = strstr(sbuf, "237 ");
+        CHNE(p, NULL);
+        CHEQ(sscanf(p, "237 %llx", &b), 1);
+        CHEQ((b >> 11) & 1u, i);
+    }
+    PASS();
+}
+TH_REG("iss", 9006, "an MMA keeps its registers when others spill", iss9006)

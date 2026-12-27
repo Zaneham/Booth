@@ -41,6 +41,7 @@ typedef struct {
     uint8_t  warned[BIR_MAX_FUNCS];     /* callee already warned about */
     uint8_t  cyc[BIR_MAX_FUNCS];        /* function sits on, or reaches, a call cycle */
     uint8_t  need[BIR_MAX_FUNCS];
+    uint8_t  live[BIR_MAX_FUNCS];
     uint32_t ihwm;
     uint32_t bhwm;
     int      drop;
@@ -867,6 +868,39 @@ static int func_has_inlinable_call(const inl_t *X, uint32_t fidx)
     return 0;
 }
 
+static void klive(inl_t *X)
+{
+    const bir_module_t *M = X->M;
+    uint32_t f, b, k, it;
+
+    for (f = 0; f < M->num_funcs; f++)
+        X->live[f] = (!X->drop || (M->funcs[f].cuda_flags & CUDA_GLOBAL))
+                   ? 1 : 0;
+    if (!X->drop) return;
+
+    for (it = 0; it < INL_MAX_CGRND; it++) {
+        int grew = 0;
+        for (f = 0; f < M->num_funcs; f++) {
+            const bir_func_t *F = &M->funcs[f];
+            if (!X->live[f]) continue;
+            for (b = 0; b < F->num_blocks; b++) {
+                const bir_block_t *B = &M->blocks[F->first_block + b];
+                for (k = 0; k < B->num_insts; k++) {
+                    const bir_inst_t *I = &M->insts[B->first_inst + k];
+                    uint32_t g;
+                    if (I->op != BIR_CALL && I->op != BIR_FNREF) continue;
+                    g = call_func_index(M, I);
+                    if (g >= M->num_funcs || X->live[g]) continue;
+                    X->live[g] = 1;
+                    grew = 1;
+                }
+            }
+        }
+        if (!grew) return;
+    }
+    memset(X->live, 1, sizeof(X->live));
+}
+
 /* Warn once for each device callee still called after inlining. With the
    splice handling both straight-line and control-flow bodies, what is left
    is a callee too large for the working set, or one on a call cycle. Both
@@ -875,9 +909,10 @@ static void warn_uninlined(inl_t *X)
 {
     bir_module_t *M = X->M;
     uint32_t f, b, k;
+    klive(X);
     for (f = 0; f < M->num_funcs; f++) {
         const bir_func_t *F = &M->funcs[f];
-        if (X->need[f] != 2) continue;
+        if (X->need[f] != 2 || !X->live[f]) continue;
         for (b = 0; b < F->num_blocks; b++) {
             const bir_block_t *B = &M->blocks[F->first_block + b];
             for (k = 0; k < B->num_insts; k++) {
