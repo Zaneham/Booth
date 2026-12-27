@@ -136,6 +136,9 @@ Booth — Changelog
 
 ### Frontend
 
+- #367: a `continue` outside a loop is now an error
+  (antmhernandez, 2026-12-27)
+
 - #299: In Triton, a `for` loop with a run-time step follows the sign of the
   step. A negative step counts down to `stop`, and a zero step runs zero
   times. Before, the test always counted up, so a loop with a negative step
