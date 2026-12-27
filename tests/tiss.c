@@ -1300,9 +1300,9 @@ static void iss332(void)
              ((uint32_t)eh[50] << 16) | ((uint32_t)eh[51] << 24), machs[i]);
     }
 
-    CHEQ(th_run(BC_BIN " --ir --amdgpu --gfx1010 tests/test_warp_size.cu",
+    CHEQ(th_run(BC_BIN " --ir --amdgpu --gfx1010 --no-cfold tests/test_warp_size.cu",
                 obuf, TH_BUFSZ), 0);
-    CHNE(strstr(obuf, "store i32 32"), NULL);
+    CHNE(strstr(obuf, "icmp eq i32 32, 32"), NULL);
 
     amd_module_t *A = calloc(1, sizeof *A);
     CHECK(A != NULL);

@@ -25,5 +25,5 @@
 __global__ void k(unsigned long long *out,
                   unsigned long long a, unsigned long long b)
 {
-    out[0] = __umul64hi(a, b);
+    if (threadIdx.x == 0) out[0] = __umul64hi(a, b);
 }

@@ -1,1 +1,1 @@
-__global__ void tu_klib(int *o) { o[0] = 99; }
+__global__ void tu_klib(int *o) { if (threadIdx.x == 0) o[0] = 99; }
