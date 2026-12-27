@@ -9,7 +9,9 @@
 #define NV_MACH     190u
 #define NV_OSABI    65u
 #define NV_ABIVER   8u
-#define NV_FLAGS    0x06005904u
+#define NV_FLAGS    0x06000004u
+#define NV_CUVER    1u
+#define NV_CVSM     26u
 
 #define NV_NSYM     3u
 
@@ -439,7 +441,7 @@ static lt_res_t plan(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
 
 /* ---- Headers ---- */
 
-static void nvehdr(uint8_t *out, const lay_t *L)
+static void nvehdr(uint8_t *out, const lay_t *L, uint32_t sm)
 {
     assert(out != NULL && L != NULL);
 
@@ -451,7 +453,7 @@ static void nvehdr(uint8_t *out, const lay_t *L)
     w16(out + 18, NV_MACH);
     w32(out + 20, 1u);
     w64(out + 40, L->osh);
-    w32(out + 48, NV_FLAGS);
+    w32(out + 48, NV_FLAGS | (sm << 8));
     w16(out + 52, EHDR_SZ);
     w16(out + 58, SHDR_SZ);
     w16(out + 60, L->nsect);
@@ -482,14 +484,14 @@ static void hxtra(uint8_t *sh, const lay_t *L, uint32_t nk)
 }
 
 static void heads(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
-                  uint32_t nk, uint32_t zst, uint32_t zss)
+                  uint32_t nk, uint32_t zst, uint32_t zss, uint32_t sm)
 {
     uint8_t *sh = out + L->osh;
 
     assert(out != NULL && L != NULL);
     assert(k != NULL || nk == 0u);
 
-    nvehdr(out, L);
+    nvehdr(out, L, sm);
     shdr(sh, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     for (uint32_t i = 0; i < nk; i++) {
         const lkrn_t *K = &L->k[i];
@@ -636,7 +638,7 @@ static void gsyms(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
 
 lt_res_t
 lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
-         uint32_t nk, const lt_nvgd_t *gd)
+         uint32_t nk, const lt_nvgd_t *gd, uint32_t sm)
 {
     static str_t sst, st;
     static lay_t L;
@@ -645,6 +647,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     assert(k != NULL || nk == 0u);
 
     if (nk > LT_MAX_NVKRN) return LT_EFULL;
+    if (sm != 80u && sm != 86u && sm != 89u) return LT_EBAD;
     for (uint32_t i = 0; i < nk; i++) {
         if (k[i].name == NULL || k[i].code == NULL) return LT_EBAD;
         if (k[i].clen == 0u || (k[i].clen & 15u) != 0u) return LT_EBAD;
@@ -665,6 +668,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
 
     for (uint32_t i = 0; i < lt_nv_noten; i++)
         memcpy(out + L.off[i], lt_nv_note[i].data, lt_nv_note[i].len);
+    w16(out + L.off[NV_CUVER] + NV_CVSM, sm);
 
     gsyms(out, &L, k, nk);
 
@@ -683,7 +687,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     memcpy(out + L.ostr, st.s, st.n);
     memcpy(out + L.ossh, sst.s, sst.n);
 
-    heads(out, &L, k, nk, st.n, sst.n);
+    heads(out, &L, k, nk, st.n, sst.n, sm);
     *len = L.total;
     return LT_OK;
 }
