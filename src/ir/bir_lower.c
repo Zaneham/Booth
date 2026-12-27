@@ -11603,9 +11603,10 @@ static void lower_stmt(lower_t *L, uint32_t node)
         int old_loop = L->loop_depth;
         if (L->loop_depth < MAX_LOOPS) {
             L->break_tgt[L->loop_depth] = end_b;
-            /* A continue in here belongs to the loop outside. */
-            if (L->loop_depth > 0)
-                L->cont_tgt[L->loop_depth] = L->cont_tgt[L->loop_depth - 1];
+            /* A continue in here belongs to the loop outside.
+               Block 0 is the entry, so 0 means there is no loop. */
+            L->cont_tgt[L->loop_depth] =
+                L->loop_depth > 0 ? L->cont_tgt[L->loop_depth - 1] : 0;
             L->loop_depth++;
         }
 
@@ -11688,9 +11689,11 @@ static void lower_stmt(lower_t *L, uint32_t node)
         break;
 
     case AST_CONTINUE:
-        if (L->loop_depth > 0) {
+        if (L->loop_depth > 0 && L->cont_tgt[L->loop_depth - 1] != 0) {
             uint32_t br = emit(L, BIR_BR, bir_type_void(L->M), 1, 0);
             set_op(L, br, 0, L->cont_tgt[L->loop_depth - 1]);
+        } else {
+            lower_error(L, node, BC_E030, "continue outside a loop");
         }
         break;
 

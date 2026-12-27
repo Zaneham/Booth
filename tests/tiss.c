@@ -1452,3 +1452,29 @@ static void iss426(void)
     PASS();
 }
 TH_REG("iss", 426, "amd writes -1 as -1", iss426)
+
+static void iss367(void)
+{
+    static const char *const src[] = {
+        "__global__ void k(int *o, int n){\n"
+        "switch (n) { case 1: continue; default: break; }\n"
+        "o[0] = n; }\n",
+        /* an earlier loop must not lend its target */
+        "__global__ void k(int *o, int n){\n"
+        "for (int i = 0; i < n; i++) o[i] = i;\n"
+        "switch (n) { case 1: continue; default: break; }\n"
+        "o[0] = n; }\n",
+        "__global__ void k(int *o){ continue; o[0] = 1; }\n"
+    };
+
+    for (int i = 0; i < 3; i++) {
+        FILE *f = fopen("build/iss367.cu", "w");
+        CHNE(f, NULL);
+        fputs(src[i], f);
+        CHEQ(fclose(f), 0);
+        CHNE(th_run(BC_BIN " --ir build/iss367.cu", obuf, TH_BUFSZ), 0);
+        CHNE(strstr(obuf, "continue outside a loop"), NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 367, "#367 continue outside a loop is refused", iss367)
