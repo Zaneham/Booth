@@ -1,6 +1,7 @@
 /* cpu_exec.c -- run a --cpu object in-process, no linker, no GPU */
 
 #include "exec.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,19 +63,17 @@ void ce_tramp(void *entry, const long long *iv, const float *fv,
 
 /* ---- executable pages ---- */
 
-static unsigned char *ce_map(const unsigned char *code, size_t n)
+static unsigned char *ce_map(size_t n)
 {
     if (n == 0) return NULL;
 #ifdef _WIN32
     void *p = VirtualAlloc(NULL, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (p == NULL) return NULL;
-    memcpy(p, code, n);
     return (unsigned char *)p;
 #else
     void *p = mmap(NULL, n, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return NULL;
-    memcpy(p, code, n);
     return (unsigned char *)p;
 #endif
 }
@@ -103,9 +102,23 @@ static void ce_unmap(unsigned char *p, size_t n)
 #endif
 }
 
+#if defined(_WIN32) && defined(CE_NI)
+typedef struct { uint32_t gp, fp; char *ovf, *reg; } ce_va_t;
+
+static int __attribute__((sysv_abi)) ce_vprt(const char *fmt, const ce_va_t *va)
+{
+    return vprintf(fmt, (va_list)va->ovf);
+}
+#endif
+
 static int ce_resolve(const char *name, uint64_t *addr)
 {
 #ifdef _WIN32
+#if defined(CE_NI)
+    if (strcmp(name, "vprintf") == 0) {
+        *addr = (uint64_t)(uintptr_t)ce_vprt; return 1;
+    }
+#endif
     static const char *mods[] = { "ucrtbase.dll", "msvcrt.dll", "api-ms-win-crt-math-l1-1-0.dll" };
     for (unsigned i = 0; i < sizeof mods / sizeof mods[0]; i++) {
         HMODULE h = GetModuleHandleA(mods[i]);
@@ -183,7 +196,8 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
     size_t sym_off = 0, sym_sz = 0, sym_link = 0;
     size_t str_off = 0, str_sz = 0;
     size_t rela_off = 0, rela_sz = 0;
-    uint16_t text_idx = 0;
+    size_t ro_off = 0, ro_sz = 0;
+    uint16_t text_idx = 0, ro_idx = 0;
 
     for (uint16_t s = 0; s < shnum; s++) {
         size_t sh = (size_t)shoff + (size_t)s * shentsz;
@@ -196,8 +210,10 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
         if (strcmp(name, ".text") == 0) { text_off = (size_t)of; text_sz = (size_t)sz; text_idx = s; }
         else if (ty == 2) { sym_off = (size_t)of; sym_sz = (size_t)sz; sym_link = lk; }   /* SHT_SYMTAB */
         else if (strcmp(name, ".rela.text") == 0) { rela_off = (size_t)of; rela_sz = (size_t)sz; }
+        else if (strcmp(name, ".rodata") == 0) { ro_off = (size_t)of; ro_sz = (size_t)sz; ro_idx = s; }
     }
-    if (text_sz == 0 || text_off + text_sz > n || sym_off == 0) { free(b); return RT_EINPUT; }
+    if (text_sz == 0 || text_sz > n || text_off > n - text_sz || sym_off == 0
+        || ro_sz > n || ro_off > n - ro_sz || sym_sz > n) { free(b); return RT_EINPUT; }
 
     {
         size_t sh = (size_t)shoff + sym_link * shentsz;
@@ -221,35 +237,50 @@ static int ce_load(void *dev, const char *path, const char *kern, void *out)
     }
     if (!found) { free(b); return RT_EKERN; }
 
-    unsigned char *exec = ce_map(b + text_off, text_sz);
+    size_t stub = (text_sz + 15u) & ~(size_t)15u;
+    size_t rod = stub + (sym_sz / 24u) * 16u;
+    size_t all = rod + ro_sz;
+    unsigned char *exec = ce_map(all);
     if (exec == NULL) { free(b); return RT_EDRV; }
+    memcpy(exec, b + text_off, text_sz);
+    if (ro_sz) memcpy(exec + rod, b + ro_off, ro_sz);
 
     for (size_t ro = rela_off; rela_sz && ro + 24 <= rela_off + rela_sz && ro + 24 <= n; ro += 24) {
         uint64_t roff = 0, rinfo = 0, add = 0;
         rd64(b, n, ro + 0, &roff); rd64(b, n, ro + 8, &rinfo); rd64(b, n, ro + 16, &add);
         uint32_t rtype = (uint32_t)(rinfo & 0xffffffffu);
         uint32_t rsym  = (uint32_t)(rinfo >> 32);
-        if (CE_MACH != 62 || (rtype != 4 && rtype != 2)) { ce_unmap(exec, text_sz); free(b); return RT_EUNSUP; }
         size_t sso = sym_off + (size_t)rsym * 24;
-        uint32_t stn = 0; rd32(b, n, sso + 0, &stn);
-        const char *snm = (str_off + stn < n) ? (const char *)(b + str_off + stn) : "";
-        uint64_t saddr = 0;
-        if (!ce_resolve(snm, &saddr)) { ce_unmap(exec, text_sz); free(b); return RT_ESYM; }
+        uint32_t stn = 0; uint16_t shx = 0; uint64_t val = 0, saddr = 0;
+        if (CE_MACH != 62 || (rtype != 4 && rtype != 2)
+            || rsym >= sym_sz / 24u || !rd32(b, n, sso + 0, &stn) || !rd16(b, n, sso + 6, &shx)
+            || !rd64(b, n, sso + 8, &val)) { ce_unmap(exec, all); free(b); return RT_EUNSUP; }
+        if (ro_idx != 0 && shx == ro_idx) {
+            saddr = (uint64_t)(uintptr_t)(exec + rod) + val;
+        } else {
+            const char *snm = (str_off + stn < n) ? (const char *)(b + str_off + stn) : "";
+            unsigned char *sp = exec + stub + (size_t)rsym * 16u;
+            static const unsigned char jmp[6] = { 0xff, 0x25, 0, 0, 0, 0 };
+            if (!ce_resolve(snm, &saddr)) { ce_unmap(exec, all); free(b); return RT_ESYM; }
+            memcpy(sp, jmp, sizeof jmp);
+            memcpy(sp + 6, &saddr, 8);
+            saddr = (uint64_t)(uintptr_t)sp;
+        }
         uint64_t site = (uint64_t)(uintptr_t)(exec + roff);
         int64_t rel = (int64_t)(saddr + (uint64_t)(int64_t)add) - (int64_t)site;
         if (rel < INT32_MIN || rel > INT32_MAX || roff + 4 > text_sz) {
-            ce_unmap(exec, text_sz); free(b); return RT_EUNSUP;
+            ce_unmap(exec, all); free(b); return RT_EUNSUP;
         }
         int32_t r32 = (int32_t)rel;
         memcpy(exec + roff, &r32, 4);
     }
 
     free(b);
-    if (!ce_protect(exec, text_sz)) { ce_unmap(exec, text_sz); return RT_EDRV; }
-    __builtin___clear_cache((char *)exec, (char *)exec + text_sz);
+    if (!ce_protect(exec, all)) { ce_unmap(exec, all); return RT_EDRV; }
+    __builtin___clear_cache((char *)exec, (char *)exec + all);
 
     K->exec = exec;
-    K->size = text_sz;
+    K->size = all;
     K->entry = (size_t)entry;
     return RT_OK;
 }

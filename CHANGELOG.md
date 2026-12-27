@@ -99,6 +99,8 @@ Booth — Changelog
   as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
   `__ffs` or `__brev` is promoted to `int` first
   (Dan, 2026-12-24)
+- #392: the CPU backend emits string literals, half and double floats and
+  structs, and 51 of 67 ggml-cuda files build for it (Zane Hambly, 2026-12-27)
 
 ### Tenstorrent
 
