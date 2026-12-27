@@ -6853,8 +6853,72 @@ static void rpi341(void)
         }
         CHEQ(d, t[i].sm == 89 ? 0 : 2);
     }
-    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi341.cubin",
+    CHEQ(rpismr("--nvidia-cubin", "--sm70", cu, "build/rpi341.cubin",
                 b, sizeof b), 0);
     PASS();
 }
 TH_REG("rpi", 341, "--sm80 and --sm86 stamp the PTX and the cubin", rpi341)
+
+static unsigned rpiord(const unsigned char *b, size_t n, unsigned op)
+{
+    unsigned m = 0;
+
+    for (size_t i = 0; i + 16 <= n; i += 16) {
+        unsigned o = (unsigned)b[i] | ((unsigned)(b[i + 1] & 15u) << 8);
+
+        if (o == op)
+            m |= 1u << (((unsigned)(b[i + 9] >> 5)
+                       | ((unsigned)(b[i + 10] & 1u) << 3)) & 15u);
+    }
+    return m;
+}
+
+static void rpi342(void)
+{
+    static unsigned char b[65536];
+    const char *cu = "build/rpi342.cu";
+    size_t n;
+
+    CHNE(scratch("rpi342.cu",
+        "__global__ void k(float *p, int *q, int i)\n"
+        "{ p[i] = p[i + 1] * 2.0f; atomicAdd(q, i); }\n"), NULL);
+    n = rpismr("--nvidia-ptx", "--sm75", cu, "build/rpi342.ptx",
+               b, sizeof b - 1);
+    CHECK(n > 0);
+    b[n] = '\0';
+    CHNE(strstr((char *)b, ".target sm_75"), NULL);
+    n = rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi342.cubin",
+               b, sizeof b);
+    CHECK(n > 64);
+    CHEQ(b[49], 75);
+    CHEQ(rpiord(b, n, 0x981u), 1u << 7);
+    CHEQ(rpiord(b, n, 0x986u), 1u << 7);
+    CHEQ(rpiord(b, n, 0x9A8u), 1u << 10);
+    n = rpismr("--nvidia-cubin", "--sm80", cu, "build/rpi342.cubin",
+               b, sizeof b);
+    CHECK(n > 64);
+    CHEQ(rpiord(b, n, 0x981u), 1u << 0);
+    CHEQ(rpiord(b, n, 0x986u), 1u << 0);
+    CHEQ(rpiord(b, n, 0x9A8u), 1u << 7);
+    PASS();
+}
+TH_REG("rpi", 342, "--sm75 orders memory the way Turing spells it", rpi342)
+
+static void rpi343(void)
+{
+    static unsigned char b[65536];
+    const char *cu = "build/rpi343.cu";
+
+    CHNE(scratch("rpi343.cu",
+        "__global__ void k(__nv_bfloat16 *p, float *q)\n"
+        "{ p[0] = __float2bfloat16(q[0]); }\n"), NULL);
+    CHECK(rpismr("--nvidia-ptx", "--sm80", cu, "build/rpi343.ptx",
+                 b, sizeof b) > 0);
+    CHEQ(rpismr("--nvidia-ptx", "--sm75", cu, "build/rpi343.ptx",
+                b, sizeof b), 0);
+    CHNE(strstr(obuf, "bf16 before sm_80"), NULL);
+    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi343.cubin",
+                b, sizeof b), 0);
+    PASS();
+}
+TH_REG("rpi", 343, "bf16 refuses on --sm75", rpi343)

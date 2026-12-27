@@ -2359,6 +2359,12 @@ static uint32_t saaop(uint16_t op)
     }
 }
 
+static uint32_t saord(int at)
+{
+    if (sast.M->sm < 80u) return at ? 0xAu : 0x7u;
+    return at ? 0x7u : 0x0u;
+}
+
 static void saatom(const nv_minst_t *I)
 {
     lt_nrw_t x;
@@ -2376,7 +2382,7 @@ static void saatom(const nv_minst_t *I)
     d  = sadef(I, &x);
     ra = sasrc(I->op, &I->ops[1], SA_IMM0, 2u, &x);
     rv = sasrc(I->op, &I->ops[2], SA_IMM1, 1u, &x);
-    lt_nvatg(w, d, ra, rv, 0u, aop, 0u, 0x7u);
+    lt_nvatg(w, d, ra, rv, 0u, aop, 0u, saord(1));
     safire(w, &x, 3u);
 }
 
@@ -2615,7 +2621,10 @@ static void sahalf(const nv_minst_t *I)
     s = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
     switch (I->op) {
     case NV_CVT_F32_F16:  lt_nvh2f(w, d, s); break;
-    case NV_CVT_F16_F32:  lt_nvf2h(w, d, s, 0u); break;
+    case NV_CVT_F16_F32:
+        if (sast.M->sm < 80u) lt_nvf2f(w, d, s, 1u, 2u, 0u);
+        else                  lt_nvf2h(w, d, s, 0u);
+        break;
     case NV_CVT_BF16_F32: lt_nvf2h(w, d, s, 1u); break;
     case NV_CVT_F32_BF16: lt_nvshi(w, d, s, 16u, LT_NV_RZ, 3u, 0u, 0u); break;
     default:
@@ -2707,8 +2716,8 @@ static void samem(const nv_minst_t *I, int sp, int st)
     else if (sp == 1)        lt_nvlds(w, rv, ra, 0u, t);
     else if (sp == 2 && st)  lt_nvstl(w, ra, rv, 0u, t);
     else if (sp == 2)        lt_nvldl(w, rv, ra, 0u, t);
-    else if (st)         lt_nvstg(w, ra, rv, 0u, t, 0u);
-    else                 lt_nvldg(w, rv, ra, 0u, t, 0u);
+    else if (st)         lt_nvstg(w, ra, rv, 0u, t, saord(0));
+    else                 lt_nvldg(w, rv, ra, 0u, t, saord(0));
     safire(w, &x, st ? 2u : 3u);
 }
 
@@ -2966,6 +2975,7 @@ static void samma(const nv_minst_t *I, const nv_asm_t *A, const samm_t *m)
     uint64_t w[2];
     lt_nrw_t x;
 
+    if (sast.M->sm < 80u) { sabad(I->op, BC_E601); return; }
     if (sast.mbas == 0u || (uint32_t)A->nout != m->nd
         || (uint32_t)A->nops != n) { sabad(I->op, BC_E609); return; }
     for (uint32_t k = 0; k < (uint32_t)A->nops; k++)

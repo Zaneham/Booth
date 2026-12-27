@@ -244,6 +244,7 @@ static const char *nv_smf(void)
             rt_shut(&d);
         }
     }
+    if (sm >= 75u && sm < 80u) return "--sm75";
     if (sm >= 80u && sm < 86u) return "--sm80";
     if (sm >= 86u && sm < 89u) return "--sm86";
     return NULL;
@@ -759,6 +760,7 @@ static int cufull(const char *s)
 
 static uint32_t cusm(const char *s)
 {
+    if (streq(s, "--sm75")) return 75u;
     if (streq(s, "--sm80")) return 80u;
     if (streq(s, "--sm86")) return 86u;
     if (streq(s, "--sm89")) return 89u;
@@ -833,7 +835,7 @@ static int verb_cuda(int argc, char **argv)
     if (O.file == NULL) {
         fprintf(stderr, "usage: kath cuda <file.cu> [-c] [-fPIC] [-o out]"
                 " [-I dir] [-D name[=val]] [--lang file]"
-                " [--sm80|--sm86|--sm89]"
+                " [--sm75|--sm80|--sm86|--sm89]"
                 " [--ptx-fallback|--no-ptx-fallback]\n");
         return 2;
     }
