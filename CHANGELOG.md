@@ -113,6 +113,10 @@ Booth — Changelog
   `kath doctor`, `run` and `bench` build for the card they find
   (Zane Hambly, 2026-12-27)
 
+- #238, #399: SASS does its 32-bit divides in handwritten assembly now.
+  Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
+  (Zane Hambly, 2026-12-28)
+
 - #345: on AMD, a `switch` keeps the compare in front of each branch. The
   scheduler dropped most of them, so later cases could not be reached
   (Raahil Russell, 2026-12-24)
