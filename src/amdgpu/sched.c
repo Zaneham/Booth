@@ -163,6 +163,8 @@ static int is_store(uint16_t op)
 static int sop2_writes_scc(uint16_t op)
 {
     return op == AMD_S_ADD_U32  || op == AMD_S_SUB_U32  ||
+           op == AMD_S_ADDC_U32 || op == AMD_S_ADD_I32  ||
+           op == AMD_S_NOT_B32  || op == AMD_S_NOT_B64  ||
            op == AMD_S_AND_B32  || op == AMD_S_OR_B32   ||
            op == AMD_S_XOR_B32  || op == AMD_S_LSHL_B32 ||
            op == AMD_S_LSHR_B32 || op == AMD_S_ASHR_I32 ||
@@ -171,6 +173,12 @@ static int sop2_writes_scc(uint16_t op)
            op == AMD_S_AND_B64  || op == AMD_S_OR_B64   ||
            op == AMD_S_XOR_B64  || op == AMD_S_ANDN2_B64 ||
            op == AMD_S_ORN2_B64;
+}
+
+static int is_skip(const minst_t *mi, uint32_t left)
+{
+    return (mi->op == AMD_S_CBRANCH_EXECZ || mi->op == AMD_S_CBRANCH_EXECNZ) &&
+           left > 1 && !is_terminator(mi[1].op);
 }
 
 static uint32_t inst_latency(uint16_t op)
@@ -273,6 +281,10 @@ static int build_dag(uint16_t n)
             op == AMD_S_AND_SAVEEXEC_B32 ||
             op == AMD_S_AND_SAVEEXEC_B64)
             nd->is_barrier = 1;
+        if (is_skip(mi, (uint32_t)(n - i))) {
+            nd->is_pinned_end = 0;
+            nd->is_barrier = 1;
+        }
         for (uint8_t d = 0; !nd->is_barrier && d < mi->num_defs; d++) {
             if (mi->operands[d].kind == MOP_SPECIAL &&
                 mi->operands[d].imm == AMD_SPEC_EXEC)
@@ -735,7 +747,8 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     /* Trailing waits: loads consumed in successor blocks */
     uint16_t term_pos = fn;
     for (uint16_t i = 0; i < fn; i++) {
-        if (is_terminator(s_final[i].op)) {
+        if (is_terminator(s_final[i].op) &&
+            !is_skip(&s_final[i], (uint32_t)(fn - i))) {
             term_pos = i;
             break;
         }
