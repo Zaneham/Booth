@@ -116,6 +116,8 @@ Booth — Changelog
 - #345: on AMD, a `switch` keeps the compare in front of each branch. The
   scheduler dropped most of them, so later cases could not be reached
   (Raahil Russell, 2026-12-24)
+- #417: AMD phi copies are placed and ordered correctly, and the nop for every
+  phi is gone (Zane Hambly, 2026-12-27)
 
 ### Tenstorrent
 
