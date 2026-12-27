@@ -5,8 +5,6 @@ fdiv rdna gfx1030 on cpu disagrees with ptx
 idiv cdna gfx90a on cpu disagrees with ptx
 idiv rdna gfx1030 on cpu disagrees with ptx
 kernel set why
-bstr nvidia ptx on emu: the emulator: emulated, 1 problem
-bstride nvidia ptx on emu: the emulator: emulated, 1 problem
 callbr ampere ptx on cpu: the front end refused ker
 callbr cdna ptx on cpu: W060 norule    no lowering rule matches, st.param.u32
 callbr nvidia ptx on cpu: the front end refused brf
@@ -15,15 +13,6 @@ canonical ampere kath refuses sm80
 canonical cdna gfx90a on cpu: W065 badexec   an exec push and pop do not pair
 canonical nvidia ptx on emu: the emulator refused matmul_general
 canonical rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-cf_dead nvidia ptx on emu: the emulator: emulated, 1 problem
-comment_macro_skip nvidia ptx on emu: the emulator: emulated, 1 problem
-comment_quotes nvidia ptx on emu: the emulator: emulated, 1 problem
-ctor nvidia ptx on emu: the emulator: emulated, 1 problem
-device_calls ampere sm80 on emu disagrees with ptx
-device_calls cdna gfx90a on cpu disagrees with ptx
-device_calls nvidia ptx on emu disagrees with ptx
-device_calls rdna gfx1030 on cpu disagrees with ptx
-fnptr nvidia ptx on emu: the emulator: emulated, 1 problem
 grid_xb cdna ptx on cpu does not finish
 grid_xb rdna ptx on cpu does not finish
 hcvt cdna gfx90a on cpu: W063 noslot    an operand resolved to nothing, sel, got 635 wanted 1159
@@ -32,7 +21,6 @@ hmac cdna gfx90a on cpu disagrees with ptx
 hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 htfn cdna gfx90a on cpu disagrees with ptx
 htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-i1esc nvidia ptx on emu: the emulator: emulated, 9 problems
 iss197 ampere sm80 on cpu: the front end refused k
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
@@ -81,7 +69,6 @@ mfrg ampere kath refuses ptx
 mfrg cdna kath refuses ptx
 mfrg nvidia kath refuses ptx
 mfrg rdna kath refuses ptx
-misshdr nvidia ptx on emu: the emulator: emulated, 1 problem
 mma16 ampere kath refuses sm80
 mma16 cdna kath refuses gfx90a
 mma16 nvidia ptx on emu: the emulator: emulated, 8 problems
@@ -92,7 +79,6 @@ notgpt ampere kath refuses sm80
 notgpt cdna gfx90a on cpu: W060 norule    no lowering rule matches, ds_bpermute_b32
 notgpt nvidia ptx on emu: the emulator refused sgemm_tiled
 notgpt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-packs nvidia ptx on emu: the emulator: emulated, 1 problem
 ppovfl ampere kath refuses ptx
 ppovfl cdna kath refuses ptx
 ppovfl nvidia kath refuses ptx
@@ -102,7 +88,6 @@ rv_switch cdna gfx90a on cpu disagrees with ptx
 rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
 sret cdna gfx90a on cpu disagrees with ptx
-sret nvidia ptx on emu: the emulator: emulated, 14 problems
 sret rdna gfx1030 on cpu disagrees with ptx
 stress ampere ptx on cpu does not finish
 stress cdna ptx on cpu does not finish
@@ -110,8 +95,6 @@ stress nvidia ptx on cpu does not finish
 stress rdna ptx on cpu does not finish
 test_bitcount ampere kath refuses sm80
 test_bitcount nvidia kath refuses cubin
-test_cf nvidia ptx on emu: the emulator: emulated, 2 problems
-test_dce nvidia ptx on emu: the emulator: emulated, 1 problem
 test_diag ampere kath refuses ptx
 test_diag cdna kath refuses ptx
 test_diag nvidia kath refuses ptx
@@ -136,34 +119,24 @@ test_umulhi ampere kath refuses sm80
 test_umulhi cdna kath refuses gfx90a
 test_umulhi nvidia ptx on emu: the emulator: emulated, 1 problem
 test_umulhi rdna kath refuses gfx1030
-test_warp_size cdna gfx90a on cpu disagrees with ptx
-test_warp_size nvidia ptx on emu: the emulator: emulated, 1 problem
 tg_compat cdna gfx90a on cpu: W131 turnarg   the operand is a turn and the sine takes radians, and no rule writes the constant between, v_sin_f32_e32
 tg_compat rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-tg_elem nvidia ptx on emu: the emulator: emulated, 1 problem
-tg_fill nvidia ptx on emu: the emulator: emulated, 4 problems
+tg_fill cdna gfx90a on cpu disagrees with ptx
+tg_fill rdna gfx1010 on cpu disagrees with ptx
 tg_reduce ampere sm80 on cpu disagrees with ptx
 tg_reduce cdna gfx90a on cpu disagrees with ptx
 tg_reduce nvidia ptx on emu: the emulator refused r_2_1024_16_64
 tg_reduce rdna gfx1030 on cpu disagrees with ptx
 tg_vec4 cdna gfx90a on cpu disagrees with ptx
 tg_vec4 rdna gfx1030 on cpu disagrees with ptx
-tid_spec nvidia ptx on emu: the emulator: emulated, 1 problem
-tinygrad_add nvidia ptx on emu: the emulator: emulated, 1 problem
-tu_dup nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_g1 cdna gfx90a on cpu: the kernel faulted
-tu_g1 nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_g1 rdna gfx1030 on cpu: the kernel faulted
 tu_g2 cdna gfx90a on cpu: the kernel faulted
-tu_g2 nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_g2 rdna gfx1030 on cpu: the kernel faulted
 tu_h1 cdna gfx90a on cpu: the kernel faulted
-tu_h1 nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_h1 rdna gfx1030 on cpu: the kernel faulted
 tu_h2 cdna gfx90a on cpu: the kernel faulted
-tu_h2 nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_h2 rdna gfx1030 on cpu: the kernel faulted
-tu_lib nvidia ptx on emu: the emulator: emulated, 1 problem
 tu_use ampere kath refuses ptx
 tu_use cdna kath refuses ptx
 tu_use nvidia kath refuses ptx

@@ -7,13 +7,15 @@ extern "C" __global__ void __launch_bounds__(16) r_2_1024_16_64(float* data0, in
   int gidx1 = blockIdx.y; /* 2 */
   int lidx0 = threadIdx.x; /* 16 */
   int val0 = *(data2+(start_pos+gidx1));
-  float acc0 = 0.0f;
-  for (int ridx0 = 0; ridx0 < 64; ridx0++) {
-    int val1 = *(data1+((lidx0<<6)+ridx0));
-    float val2 = *(data3+((ridx0<<10)+gidx0+(lidx0<<16)));
-    acc0 = (acc0+(((float)(((val1!=val0)!=1)))*val2));
+  if (lidx0 < 16) {
+    float acc0 = 0.0f;
+    for (int ridx0 = 0; ridx0 < 64; ridx0++) {
+      int val1 = *(data1+((lidx0<<6)+ridx0));
+      float val2 = *(data3+((ridx0<<6)+gidx0+(lidx0<<10)));
+      acc0 = (acc0+(((float)(((val1!=val0)!=1)))*val2));
+    }
+    *(temp0+lidx0) = acc0;
   }
-  *(temp0+lidx0) = acc0;
   __syncthreads();
   if ((((bool)(lidx0))!=1)) {
     float acc1 = 0.0f;
