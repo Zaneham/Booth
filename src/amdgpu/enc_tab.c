@@ -752,7 +752,8 @@ const char *amd_onam(uint32_t gen, uint16_t op)
 
 uint32_t amd_gen(amd_target_t t)
 {
-    return t <= AMD_TARGET_GFX942 ? 0u : (uint32_t)t - AMD_TARGET_GFX942;
+    if (t <= AMD_TARGET_GFX942) return 0;
+    return t <= AMD_TARGET_GFX1030 ? 1u : (uint32_t)t - AMD_TARGET_GFX1030 + 1u;
 }
 
 const char *const amd_spcs[] = {
@@ -841,7 +842,9 @@ const uint32_t amd_nkdf = sizeof amd_kdf / sizeof amd_kdf[0];
 
 int amd_kdhas(amd_target_t t, uint32_t i)
 {
-    return i < amd_nkdf && ((amd_kdf[i].gen >> (uint32_t)t) & 1u) != 0;
+    uint32_t b = t == AMD_TARGET_GFX90A ? 0u : amd_gen(t) + 1u;
+
+    return i < amd_nkdf && ((amd_kdf[i].gen >> b) & 1u) != 0;
 }
 
 static uint32_t kdmsk(uint32_t i)

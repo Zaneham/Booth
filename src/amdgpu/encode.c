@@ -423,7 +423,7 @@ void amd_fspl(const amd_module_t *A, const minst_t *mi, amd_flop_t *x)
 static int flatok(const amd_module_t *A, const amd_flop_t *x, int scr)
 {
     if (!scr) return x->addr != NULL;
-    if (A->target == AMD_TARGET_GFX90A || A->target == AMD_TARGET_GFX1030)
+    if (A->target <= AMD_TARGET_GFX1030 && A->target != AMD_TARGET_GFX942)
         return (x->addr == NULL) != (x->base == NULL);
     return 1;
 }

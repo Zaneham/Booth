@@ -483,7 +483,7 @@ static int rangk(uint8_t fmt, int64_t v)
     else if (fmt == AMD_FMT_FLAT && t <= AMD_TARGET_GFX942) { lo = 0; hi = 4095; }
     else {
         int nb = t >= AMD_TARGET_GFX1200 ? 24 : fmt == AMD_FMT_SMEM ? 21
-               : t == AMD_TARGET_GFX1030 ? 12 : 13;
+               : t > AMD_TARGET_GFX942 && t <= AMD_TARGET_GFX1030 ? 12 : 13;
         hi = ((int64_t)1 << (nb - 1)) - 1;
         lo = -hi - 1;
     }
@@ -981,8 +981,8 @@ static int kfld(const char *s, uint32_t n)
     case KF_FSCR: K->fscr = (uint8_t)v; return 1;
     case KF_VCC:  return 1;
     case KF_XNAK:
-        return v == (t <= AMD_TARGET_GFX942) || gerr("on %s this is always %d", G.A->chip_name,
-                                                     t <= AMD_TARGET_GFX942);
+        return v == (t <= AMD_TARGET_GFX1010) || gerr("on %s this is always %d", G.A->chip_name,
+                                                      t <= AMD_TARGET_GFX1010);
     case KF_ACC:
         if (v < 4 || v % 4 != 0) return gerr("the offset is a multiple of 4, from 4 to 256");
         v = v / 4 - 1;

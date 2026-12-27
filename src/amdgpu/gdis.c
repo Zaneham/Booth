@@ -215,6 +215,7 @@ static int kload(void)
 /* ---- Operands ---- */
 
 static int isg9(void) { return D.A->target <= AMD_TARGET_GFX942; }
+static int isg10(void) { return !isg9() && D.A->target <= AMD_TARGET_GFX1030; }
 
 static int32_t sext(uint32_t v, uint32_t nb)
 {
@@ -416,7 +417,7 @@ static int dsmem(const uint32_t *w, minst_t *mi)
     } else {
         hw  = (w[0] >> 18) & 0xFF;
         bad = w[0] & 0x3E000u;
-        bad |= (w[1] >> 21) ^ (D.A->target == AMD_TARGET_GFX1030 ? 0x7D0u : 0x7C0u);
+        bad |= (w[1] >> 21) ^ (isg10() ? 0x7D0u : 0x7C0u);
         off = sext(w[1], 21);
     }
     mi->op = gop(AMD_FMT_SMEM, hw);
@@ -536,7 +537,7 @@ static void fbits(int fmt, const uint32_t *w, dflt_t *x)
         x->sve  = scr && x->sadr >= 0x80;
         if (scr) x->sadr &= 0x7F;
         x->none = x->sadr == 0x7C;
-    } else if (D.A->target == AMD_TARGET_GFX1030) {
+    } else if (isg10()) {
         x->bad |= w[0] & 0x1000u;
         x->off  = sext(w[0], 12);
         x->none = x->sadr == 0x7D;
@@ -552,7 +553,7 @@ static void fbits(int fmt, const uint32_t *w, dflt_t *x)
 static int scrva(const dflt_t *x, int *va)
 {
     *va = x->sve;
-    if (D.A->target == AMD_TARGET_GFX90A || D.A->target == AMD_TARGET_GFX1030)
+    if (D.A->target == AMD_TARGET_GFX90A || isg10())
         *va = x->none;
     return *va || x->addr == 0;
 }

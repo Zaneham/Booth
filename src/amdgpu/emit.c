@@ -2512,7 +2512,7 @@ static uint32_t kdval(const amd_module_t *A, const mfunc_t *F,
     case KF_SGPR: return F->num_sgprs;
     case KF_VCC:  return 1;
     case KF_FSCR: return A->target > AMD_TARGET_GFX942 || F->imp_sgp >= 6;
-    case KF_XNAK: return A->target <= AMD_TARGET_GFX942;
+    case KF_XNAK: return A->target <= AMD_TARGET_GFX1010;
     default:      return amd_kdget(kd, i);
     }
 }

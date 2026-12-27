@@ -1345,7 +1345,7 @@ static int is_fnd(const char *fn, char *out, int cap, const char *tgt, const cha
     return 1;
 }
 
-static const char *is_tgt[] = { "gfx1100", "gfx1030", "gfx90a", "gfx942" };
+static const char *is_tgt[] = { "gfx1100", "gfx1030", "gfx90a", "gfx942", "gfx1010" };
 
 static void iss406(void)
 {
@@ -1549,7 +1549,7 @@ static long dk_end(void)
     return 0;
 }
 
-static void iss9020(void)
+static void dk_all(void)
 {
     static const char *const src[] = {
         "tests/notgpt.cu", "tests/iss281.cu", "tests/mymathhomework.cu",
@@ -1566,7 +1566,7 @@ static void iss9020(void)
 
     CHEQ(dk_cmp("tests/mfbf.cu", "gfx90a"), 1);
     CHEQ(dk_cmp("tests/mfbf.cu", "gfx942"), 1);
-    for (int t = 0; t < 4; t++)
+    for (int t = 0; t < 5; t++)
         for (int i = 0; i < 5; i++) CHECK(dk_cmp(src[i], is_tgt[t]) > 0);
 
     CHEQ(dk_cmp("build/iss9020.cu", "gfx1100"), 2);
@@ -1598,16 +1598,14 @@ static void iss9020(void)
     CHNE(th_run(BC_BIN " dump build/iss9020.cut", dk_out, (int)sizeof dk_out), 0);
     CHNE(strstr(dk_out, "    .long 0xc0001234\n"), NULL);
     CHNE(strstr(dk_out, "\ntwo:\n"), NULL);
-    PASS();
 }
-TH_REG("iss", 9020, "kath dump reads an AMD object back", iss9020)
 
 typedef struct {
     char     f;
     unsigned v0, m0, v1, m1;
 } is_pat_t;
 
-static const is_pat_t is_pats[4][6] = {
+static const is_pat_t is_pats[5][6] = {
     { { 'a', 0x0001FE00u, 0xFFFFFE00u, 0x00000064u, ~0u },
       { 'b', 0xDC510000u, ~0u,         0x00FC0000u, 0x00FFFF00u },
       { 'b', 0xDC690000u, ~0u,         0x00FC0000u, 0xFFFF0000u },
@@ -1632,18 +1630,24 @@ static const is_pat_t is_pats[4][6] = {
       { 'c', 0x9300FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
       { 'd', 0x86EA6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
       { 'd', 0x88EA6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
+    { { 'a', 0x0001FE00u, 0xFFFFFE00u, 0x00000064u, ~0u },
+      { 'b', 0xDC304000u, ~0u,         0x007D0000u, 0x00FFFF00u },
+      { 'b', 0xDC704000u, ~0u,         0x007D0000u, 0xFFFF0000u },
+      { 'c', 0x9400FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x876A6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
+      { 'd', 0x896A6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
 };
 
 static size_t is_hso(const char *tgt, char f)
 {
     char cmd[256];
-    int w = snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --%s tests/iss9021%c.cu "
-                     "-o build/iss9021.hsaco", BC_BIN, tgt, f);
+    int w = snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --%s tests/iss9020%c.cu "
+                     "-o build/iss9020.hsaco", BC_BIN, tgt, f);
 
     if (w <= 0 || (size_t)w >= sizeof cmd) return 0;
-    remove("build/iss9021.hsaco");
+    remove("build/iss9020.hsaco");
     if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
-    return is_file("build/iss9021.hsaco");
+    return is_file("build/iss9020.hsaco");
 }
 
 static int is_pair(size_t n, const is_pat_t *p)
@@ -1656,11 +1660,11 @@ static int is_pair(size_t n, const is_pat_t *p)
     return 0;
 }
 
-static void iss9021(void)
+static void is_byts(void)
 {
     static const char many[] = "amdhsa.kernels\xDC\x00\x11";
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int seen = 0;
         size_t n;
         for (int j = 0; j < 6; j++) {
@@ -1674,9 +1678,7 @@ static void iss9021(void)
             if (memcmp(sbuf + at, many, sizeof many - 1) == 0) seen++;
         CHEQ(seen, 1);
     }
-    PASS();
 }
-TH_REG("iss", 9021, "amd bytes for literals, scratch, bfe and votes", iss9021)
 
 #define AS_T(chip) ".amdgcn_target \"amdgcn-amd-amdhsa--" chip "\"\n"
 #define AS_D ".amdhsa_kernel f\n.amdhsa_next_free_vgpr 11\n.amdhsa_next_free_sgpr 22\n"
@@ -1702,31 +1704,31 @@ static int as_same(const char *p, const char *q)
 
 static int as_src(const char *text)
 {
-    FILE *f = fopen("build/iss9022.s", "wb");
+    FILE *f = fopen("build/iss9020.s", "wb");
     int ok;
 
     if (f == NULL) return -1;
     ok = fputs(text, f) >= 0;
     if (fclose(f) != 0 || !ok) return -1;
-    remove("build/iss9022.o");
-    return th_run(BC_BIN " asm build/iss9022.s -o build/iss9022.o", obuf, TH_BUFSZ);
+    remove("build/iss9020.o");
+    return th_run(BC_BIN " asm build/iss9020.s -o build/iss9020.o", obuf, TH_BUFSZ);
 }
 
 static int as_trip(const char *src, const char *tgt)
 {
     static const char *const how[] = { "--amdgpu-bin", "--amdgpu" };
-    static const char *const out[] = { "build/iss9022.hsaco", "build/iss9022c.s" };
+    static const char *const out[] = { "build/iss9020.hsaco", "build/iss9020c.s" };
     char cmd[256];
 
     for (int i = 0; i < 2; i++) {
         int w = snprintf(cmd, sizeof cmd, BC_BIN " %s --%s %s -o %s", how[i], tgt, src, out[i]);
         if (w <= 0 || (size_t)w >= sizeof cmd || th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
     }
-    if (th_run(BC_BIN " asm build/iss9022c.s -o build/iss9022c.o", obuf, TH_BUFSZ) != 0) return 0;
-    if (!as_same("build/iss9022.hsaco", "build/iss9022c.o")) return 0;
-    if (th_run(BC_BIN " dump build/iss9022.hsaco", dk_out, (int)sizeof dk_out) != 0) return 0;
+    if (th_run(BC_BIN " asm build/iss9020c.s -o build/iss9020c.o", obuf, TH_BUFSZ) != 0) return 0;
+    if (!as_same("build/iss9020.hsaco", "build/iss9020c.o")) return 0;
+    if (th_run(BC_BIN " dump build/iss9020.hsaco", dk_out, (int)sizeof dk_out) != 0) return 0;
     if (strstr(dk_out, "    .long ") != NULL || as_src(dk_out) != 0) return 0;
-    return as_same("build/iss9022.hsaco", "build/iss9022.o");
+    return as_same("build/iss9020.hsaco", "build/iss9020.o");
 }
 
 static int as_kd(const char *path, uint32_t mask, const uint32_t *want)
@@ -1749,11 +1751,12 @@ static void as_desc(void)
     static const uint32_t rc[] = { 0x0CAF0000u, 0x84u, 0x8u };
     static const uint32_t cd[] = { 0x00AF0000u, 0x84u, 0x8u };
     static const char *const src[] = {
-        AS_T("gfx1030") "f:\ns_endpgm\n" AS_D, AS_T("gfx1100") "f:\ns_endpgm\n" AS_D
+        AS_T("gfx1030") "f:\ns_endpgm\n" AS_D, AS_T("gfx1100") "f:\ns_endpgm\n" AS_D,
+        AS_T("gfx1010") "f:\ns_endpgm\n" AS_D
     };
     char text[1024], cmd[256];
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         int w = snprintf(text, sizeof text, "%s.amdhsa_user_sgpr_kernarg_segment_ptr 1\n"
                          ".amdhsa_system_sgpr_workgroup_id_x 1\n.amdhsa_float_denorm_mode_32 3\n"
                          ".amdhsa_workgroup_processor_mode 1\n.amdhsa_memory_ordered 1\n"
@@ -1761,15 +1764,15 @@ static void as_desc(void)
                          ".end_amdhsa_kernel\n", src[i]);
         CHECK(w > 0 && (size_t)w < sizeof text);
         CHEQ(as_src(text), 0);
-        CHEQ(as_kd("build/iss9022.o", ~0u, rd), 1);
+        CHEQ(as_kd("build/iss9020.o", ~0u, rd), 1);
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int rdna = is_tgt[i][3] == '1', w;
         w = snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu-bin --%s tests/iss281.cu "
-                     "-o build/iss9022.hsaco", is_tgt[i]);
+                     "-o build/iss9020.hsaco", is_tgt[i]);
         CHECK(w > 0 && (size_t)w < sizeof cmd);
         CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
-        CHECK(as_kd("build/iss9022.hsaco", 0xFFFFFC00u, rdna ? rc : cd) > 0);
+        CHECK(as_kd("build/iss9020.hsaco", 0xFFFFFC00u, rdna ? rc : cd) > 0);
     }
 }
 
@@ -1795,13 +1798,18 @@ static const struct { const char *text, *want; } as_errs[] = {
     { "\n" AS_T("gfx9999"), ":2: Booth has no encodings for 'gfx9999'" },
     { AS_T("gfx90a") "f:\nv_add_nc_u32 v1, v2, v3\n", ":3: v_add_nc_u32 is the name on a newer chip" },
     { AS_T("gfx90a") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1010") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1030") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1010") "f:\nglobal_load_dword v1, v2, s[2:3] offset:2048\n", ":3: the offset 2048 is out" },
+    { AS_T("gfx1010") "f:\ns_endpgm\n" AS_D ".amdhsa_reserve_xnack_mask 0\n",
+      ":7: on gfx1010 this is always 1" },
 };
 
-static void iss9022(void)
+static void as_all(void)
 {
     static const char *const src[] = {
         "tests/iss281.cu", "tests/mymathhomework.cu", "tests/test_bitcount.cu",
-        "tests/iss9021a.cu", "tests/iss9021b.cu", "tests/iss9021f.cu"
+        "tests/iss9020a.cu", "tests/iss9020b.cu", "tests/iss9020f.cu"
     };
     static const char fn[] = AS_T("gfx1100")
         "; a routine\n.globl mull\n.type mull,@function\nmull:\n"
@@ -1811,18 +1819,18 @@ static void iss9022(void)
         ".insn global 0x7f, v1, v2, v3, off offset:-8 glc\n.long 0xc0001234, 1\ns_endpgm\n";
     static const uint32_t old[] = { 0x4A020702u, 0xDC520000u, 0x01020002u, 0xBFB00000u };
 
-    for (int t = 0; t < 4; t++)
+    for (int t = 0; t < 5; t++)
         for (int i = 0; i < 6; i++) CHECK(as_trip(src[i], is_tgt[t]));
     CHECK(as_trip("tests/mfbf.cu", "gfx942"));
 
     CHEQ(as_src(fn), 0);
-    CHEQ(th_run(BC_BIN " dump build/iss9022.o", dk_out, (int)sizeof dk_out), 0);
+    CHEQ(th_run(BC_BIN " dump build/iss9020.o", dk_out, (int)sizeof dk_out), 0);
     CHNE(strstr(dk_out, "\nmull:\n    v_mul_lo_u32 v0, v0, v1\n    s_setpc_b64 s[30:31]\n"), NULL);
     CHEQ(strstr(dk_out, ".amdhsa_"), NULL);
 
     CHEQ(as_src(AS_T("gfx1100") "f:\nv_add_u32_e32 v1, v2, v3\n"
                 "global_load_dword v1, v2, s[2:3]\ns_endpgm\n"), 0);
-    CHECK(as_load("build/iss9022.o", as_a) > 64);
+    CHECK(as_load("build/iss9020.o", as_a) > 64);
     {
         int hit = 0;
         for (size_t i = 0; i + sizeof old <= sizeof as_a; i += 4)
@@ -1831,32 +1839,39 @@ static void iss9022(void)
     }
 
     CHEQ(as_src(ins), 0);
-    CHECK(as_load("build/iss9022.o", as_b) > 64);
-    CHNE(th_run(BC_BIN " dump build/iss9022.o", dk_out, (int)sizeof dk_out), 0);
+    CHECK(as_load("build/iss9020.o", as_b) > 64);
+    CHNE(th_run(BC_BIN " dump build/iss9020.o", dk_out, (int)sizeof dk_out), 0);
     CHNE(strstr(dk_out, "    .insn vop2 0x3d, v1, s2, v3\n    .insn sopk 0x1c, s4, 0x1234\n"
                         "    .insn global 0x7f, v1, v2, v3, off offset:-8 glc\n"
                         "    .long 0xc0001234\n    .long 0x00000001\n"), NULL);
-    remove("build/iss9022i.o");
-    CHEQ(rename("build/iss9022.o", "build/iss9022i.o"), 0);
+    remove("build/iss9020i.o");
+    CHEQ(rename("build/iss9020.o", "build/iss9020i.o"), 0);
     {
         char *end = strstr(dk_out, "    s_endpgm\n");
         CHNE(end, NULL);
         end[13] = '\0';
         CHEQ(as_src(dk_out), 0);
     }
-    CHECK(as_same("build/iss9022i.o", "build/iss9022.o"));
-    remove("build/iss9022i.o");
+    CHECK(as_same("build/iss9020i.o", "build/iss9020.o"));
+    remove("build/iss9020i.o");
 
     for (size_t i = 0; i < sizeof as_errs / sizeof as_errs[0]; i++) {
         CHNE(as_src(as_errs[i].text), 0);
-        CHNE(strstr(obuf, "kath asm: build/iss9022.s:"), NULL);
+        CHNE(strstr(obuf, "kath asm: build/iss9020.s:"), NULL);
         CHNE(strstr(obuf, as_errs[i].want), NULL);
-        CHECK(!is_file("build/iss9022.o"));
+        CHECK(!is_file("build/iss9020.o"));
     }
     as_desc();
+}
+
+static void iss9020(void)
+{
+    dk_all();
+    is_byts();
+    as_all();
     PASS();
 }
-TH_REG("iss", 9022, "kath asm writes back what kath dump reads", iss9022)
+TH_REG("iss", 9020, "kath dump and asm read and write AMD objects", iss9020)
 
 static void iss426(void)
 {
