@@ -1263,6 +1263,7 @@ static void rs_phie(amd_module_t *A, mfunc_t *F, uint16_t nb)
 
                 /* If same color → free coalesce, no copy needed */
                 if (src_vr != 0xFFFF && rs_col[src_vr] == dst_col &&
+                    A->reg_file[src_vr] == file &&
                     !rs_spd[src_vr])
                     continue;
 

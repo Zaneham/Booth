@@ -1261,3 +1261,100 @@ static void iss411(void)
     PASS();
 }
 TH_REG("iss", 411, "SASS printf, predicates, frames and MMA", iss411)
+
+static int is_fnd(const char *fn, char *out, int cap, const char *tgt, const char *src)
+{
+    char cmd[160], lab[32];
+    snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu --%s -O2 tests/%s", tgt, src);
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    snprintf(lab, sizeof lab, "\n%s:\n", fn);
+    const char *p = strstr(obuf, lab);
+    const char *e = p ? strstr(p, "s_endpgm") : NULL;
+    if (!e || e - p >= cap) return 0;
+    memcpy(out, p, (size_t)(e - p));
+    out[e - p] = '\0';
+    return 1;
+}
+
+static const char *is_tgt[] = { "gfx1100", "gfx1030", "gfx90a", "gfx942" };
+
+static void iss406(void)
+{
+    static char fn[1 << 13];
+    for (int i = 0; i < 4; i++) {
+        CHECK(is_fnd("k", fn, (int)sizeof fn, is_tgt[i], "iss406.cu"));
+        const char *was = strstr(fn, ", 7\n");
+        const char *mask = strstr(fn, "s_and_saveexec");
+        const char *now = strstr(fn, ", 22\n");
+        const char *all = strstr(fn, "    s_or_b");
+        CHECK(was && mask && now && all);
+        CHECK(was < mask && mask < now && now < all);
+        CHECK(strstr(fn, "s_nop") == NULL);
+        CHECK(strstr(fn, "v_cndmask") == NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 406, "amd phi copies come before the mask", iss406)
+
+static void iss407(void)
+{
+    static char fn[1 << 13];
+    for (int i = 0; i < 4; i++) {
+        int r[256], n = 0, swp = 0;
+        CHECK(is_fnd("swap", fn, (int)sizeof fn, is_tgt[i], "iss407.cu"));
+        for (int j = 0; j < 256; j++) r[j] = j;
+        const char *p = strstr(fn, "    s_add_i32");
+        CHNE(p, NULL);
+        for (int g = 0; g < 16 && p; g++) {
+            int d, v;
+            if (sscanf(p, " v_mov_b32 v%d, v%d", &d, &v) == 2) {
+                CHECK(d >= 0 && d < 256 && v >= 0 && v < 256);
+                r[d] = r[v];
+                n++;
+            }
+            p = strchr(p, '\n');
+            if (p) p++;
+            if (p && strncmp(p, "    s_branch", 12) == 0) break;
+        }
+        for (int j = 0; j < 256; j++)
+            if (r[j] != j && r[r[j]] == j) swp++;
+        CHEQ(n, 3);
+        CHEQ(swp, 2);
+
+        int a, b, c, d;
+        CHECK(is_fnd("lost", fn, (int)sizeof fn, is_tgt[i], "iss407.cu"));
+        p = strstr(fn, "\n.LBB");
+        p = p ? strstr(p + 1, "\n.LBB") : NULL;
+        CHNE(p, NULL);
+        CHEQ(sscanf(p + 1, ".LBB%d: v_mov_b32 v%d, v%d", &a, &b, &c), 3);
+        p = strstr(p, "v_add");
+        CHNE(p, NULL);
+        CHEQ(sscanf(p, "%*s v%d", &d), 1);
+        CHEQ(d, c);
+        CHNE(b, c);
+    }
+    PASS();
+}
+TH_REG("iss", 407, "amd phi copies swap and keep the old value", iss407)
+
+static void iss375(void)
+{
+    static char fn[1 << 13];
+    for (int i = 0; i < 4; i++) {
+        CHECK(is_fnd("wdiv", fn, (int)sizeof fn, is_tgt[i], "iss375.cu"));
+        CHECK(strstr(fn, "s_add_i32") == NULL);
+        CHECK(strstr(fn, "v_add") != NULL);
+
+        CHECK(is_fnd("ddiv", fn, (int)sizeof fn, is_tgt[i], "iss375.cu"));
+        const char *save = strstr(fn, "s_and_saveexec");
+        const char *add  = strstr(fn, "v_add");
+        const char *drop = strstr(fn, "s_andn2_b");
+        const char *back = drop ? strstr(drop, "s_branch") : NULL;
+        const char *all  = strstr(fn, "    s_or_b");
+        CHECK(save && add && drop && back && all);
+        CHECK(save < add && add < drop && back < all);
+        CHECK(strstr(fn, "s_add_i32") == NULL);
+    }
+    PASS();
+}
+TH_REG("iss", 375, "#375 amd lanes count their own trips", iss375)

@@ -38,6 +38,7 @@ iss324 ampere sm80 on emu: the emulator: emulated, 2 problems
 iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss325 cdna gfx90a on cpu: the front end refused k
 iss325 rdna gfx1030 on cpu: the front end refused k
+iss375 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss381 ampere sm80 on cpu: the front end refused k
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
@@ -97,8 +98,6 @@ rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
 sass_bits cdna gfx90a on cpu disagrees with ptx
 sass_bits rdna gfx1030 on cpu disagrees with ptx
-sass_loop cdna gfx90a on cpu: W065 badexec   an exec push and pop do not pair
-sass_loop rdna gfx1030 on cpu: W065 badexec   an exec push and pop do not pair
 sret cdna gfx90a on cpu disagrees with ptx
 sret nvidia ptx on emu: the emulator: emulated, 14 problems
 sret rdna gfx1030 on cpu disagrees with ptx
