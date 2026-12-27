@@ -33,6 +33,9 @@ static const struct {
 } amd_parts[] = {
     { "--gfx90a",  AMD_TARGET_GFX90A,  0x3F,  "gfx90a"  },  /* CDNA 2      */
     { "--gfx942",  AMD_TARGET_GFX942,  0x54C, "gfx942"  },  /* CDNA 3      */
+    { "--gfx1010", AMD_TARGET_GFX1010, 0x33,  "gfx1010" },  /* RDNA 1      */
+    { "--gfx1011", AMD_TARGET_GFX1010, 0x34,  "gfx1011" },
+    { "--gfx1012", AMD_TARGET_GFX1010, 0x35,  "gfx1012" },
     { "--gfx1030", AMD_TARGET_GFX1030, 0x36,  "gfx1030" },  /* RDNA 2      */
     { "--gfx1031", AMD_TARGET_GFX1030, 0x37,  "gfx1031" },
     { "--gfx1032", AMD_TARGET_GFX1030, 0x38,  "gfx1032" },
@@ -58,6 +61,7 @@ static const char *const amd_flags[] = {
     "--amdgpu", "--amdgpu-bin", "--snap",
     "--no-graphcolor", "--ssa-ra", "--max-vgprs",
     "--gfx90a", "--gfx942",
+    "--gfx1010", "--gfx1011", "--gfx1012",
     "--gfx1030", "--gfx1031", "--gfx1032", "--gfx1033",
     "--gfx1034", "--gfx1035", "--gfx1036",
     "--gfx1100", "--gfx1101", "--gfx1102", "--gfx1103",

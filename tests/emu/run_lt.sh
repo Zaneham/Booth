@@ -9,7 +9,7 @@ SECS=${SECS:-20}
 
 SET=${1:-}
 case $SET in
-rdna)   TAGS="gfx1030 gfx1100 gfx1150 gfx1200" ;;
+rdna)   TAGS="gfx1010 gfx1030 gfx1100 gfx1150 gfx1200" ;;
 cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
 ampere) TAGS="sm80 sm86" ;;

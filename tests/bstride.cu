@@ -1,7 +1,7 @@
 __global__ void bglb(bool *out, const bool *in)
 {
     int i = threadIdx.x;
-    out[i] = in[i];
+    if ((i & 3) == 0) out[i] = in[i];
 }
 
 __global__ void bshr(bool *out, const bool *in)

@@ -92,6 +92,9 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #332: AMDGPU backend targets RDNA 1 (`gfx1010`, `gfx1011`, `gfx1012`)
+  (Torch4084, 2026-12-24)
+
 - #344: an AMD kernel's symbol is the size of its own code instead of running
   to the end of `.text`, which Latimer refused in files with more than one
   kernel
@@ -113,11 +116,17 @@ Booth — Changelog
   `kath doctor`, `run` and `bench` build for the card they find
   (Zane Hambly, 2026-12-27)
 
+- #238, #399: SASS does its 32-bit divides in handwritten assembly now.
+  Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
+  (Zane Hambly, 2026-12-28)
+
 - #345: on AMD, a `switch` keeps the compare in front of each branch. The
   scheduler dropped most of them, so later cases could not be reached
   (Raahil Russell, 2026-12-24)
 - #417: AMD phi copies are placed and ordered correctly, and the nop for every
   phi is gone (Zane Hambly, 2026-12-27)
+- #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
+  as 64 (Zane Hambly, 2026-12-28)
 
 ### Tenstorrent
 
@@ -331,6 +340,11 @@ Booth — Changelog
   it, which found that character escapes such as `'\n'` read as a backslash
   and that compares with a NaN were wrong on the CPU, both fixed here
   (Zane Hambly, 2026-12-26)
+
+- #380: guard shared writes and width-sensitive expressions in test fixtures
+  so they agree across wave widths and clear their Latimer emulator race
+  warnings
+  (Vishwajeet Bedse, 2026-12-27)
 
 ## Booth 0.6.1
 
