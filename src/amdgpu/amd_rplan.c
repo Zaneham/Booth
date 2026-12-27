@@ -87,6 +87,23 @@ static void rp_scan(const bir_module_t *bir, const bir_func_t *F,
 
 /* ---- Target Allocation ---- */
 
+uint32_t amd_r1md(amd_target_t tgt)
+{
+    /* RSRC1 static mode bits — computed once, OR'd into rsrc1 by emit.
+     * The per-kernel VGPR/SGPR block fields come from regalloc and
+     * get combined separately.  Target constants and per-kernel
+     * arithmetic stay in their proper lanes, like civilised traffic. */
+    uint32_t r1 = (3u << 16) |    /* FLOAT_DENORM_32 = preserve */
+                  (3u << 18) |    /* FLOAT_DENORM_16_64 = preserve */
+                  (1u << 21) |    /* DX10_CLAMP */
+                  (1u << 23);     /* IEEE_MODE */
+    if (tgt > AMD_TARGET_GFX942) {
+        r1 |= (1u << 26) |  /* WGP_MODE */
+              (1u << 27);   /* MEM_ORDERED */
+    }
+    return r1;
+}
+
 /* Stamp target-specific constants.  Every field here is a decision
  * that used to be an is_cdna() call scattered across isel and emit.
  * Now the argument happens once, up front, and everyone else just
@@ -103,18 +120,7 @@ static void rp_alloc(mfunc_t *MF, amd_target_t tgt, const rp_stat_t *st)
     MF->sgp_min  = cdna ? 2 : 0;
     MF->wavefront_size = cdna ? AMD_WAVE64 : AMD_WAVE_SIZE;
 
-    /* RSRC1 static mode bits — computed once, OR'd into rsrc1 by emit.
-     * The per-kernel VGPR/SGPR block fields come from regalloc and
-     * get combined separately.  Target constants and per-kernel
-     * arithmetic stay in their proper lanes, like civilised traffic. */
-    MF->r1_mode = (3u << 16) |    /* FLOAT_DENORM_32 = preserve */
-                  (3u << 18) |    /* FLOAT_DENORM_16_64 = preserve */
-                  (1u << 21) |    /* DX10_CLAMP */
-                  (1u << 23);     /* IEEE_MODE */
-    if (!cdna) {
-        MF->r1_mode |= (1u << 26) |  /* WGP_MODE */
-                        (1u << 27);   /* MEM_ORDERED */
-    }
+    MF->r1_mode = amd_r1md(tgt);
 
     /* Stamp dispatch/dim info from scan */
     MF->needs_dispatch = st->has_disp;

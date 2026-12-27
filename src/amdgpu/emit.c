@@ -798,6 +798,32 @@ void fin_regs(const amd_module_t *A, mfunc_t *F)
 
 /* ---- Linear Scan (fallback) ---- */
 
+void ra_fpin(amd_module_t *A, mfunc_t *F)
+{
+    mblock_t *B0 = &A->mblocks[F->first_block];
+    uint32_t pos = B0->first_inst;
+    minst_t *fp = &A->minsts[pos];
+
+    if (F->scr_sgp == 0 && F->num_sgprs > 0 && F->num_sgprs < RA_RELAY_S2)
+        F->scr_sgp = F->num_sgprs++;
+    if (F->scr_sgp == 0 || A->num_minsts + 1 >= AMD_MAX_MINSTS) {
+        A->enc_err = 1;
+        return;
+    }
+    memmove(fp + 1, fp, (A->num_minsts - pos) * sizeof(minst_t));
+    A->num_minsts++;
+    B0->num_insts++;
+    for (uint32_t b = F->first_block + 1; b < A->num_mblocks; b++)
+        A->mblocks[b].first_inst++;
+    memset(fp, 0, sizeof(minst_t));
+    fp->op = AMD_S_MOV_B32;
+    fp->num_defs = 1;
+    fp->num_uses = 1;
+    fp->operands[0].kind = MOP_SGPR;
+    fp->operands[0].reg_num = F->scr_sgp;
+    fp->operands[1].kind = MOP_IMM;
+}
+
 static void ra_lin(amd_module_t *A, uint32_t mf_idx)
 {
     mfunc_t *F = &A->mfuncs[mf_idx];
@@ -961,21 +987,6 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
      * and corrupt each other silently.  We know because k_eff read
      * 0.000 for three days while n_mat quietly aliased to zero. */
     if (ra_nspill > 0) {
-        /* Find the scratch frame-pointer SGPR by scanning for an
-         * existing scratch op.  If we're spilling, we have scratch. */
-        uint16_t scr_sgpr = 0;
-        for (uint32_t bi = 0; bi < F->num_blocks && scr_sgpr == 0; bi++) {
-            mblock_t *MB = &A->mblocks[F->first_block + bi];
-            for (uint32_t ii = 0; ii < MB->num_insts; ii++) {
-                minst_t *mi = &A->minsts[MB->first_inst + ii];
-                if (mi->op == AMD_SCRATCH_LOAD_DWORD ||
-                    mi->op == AMD_SCRATCH_STORE_DWORD) {
-                    scr_sgpr = mi->operands[1].reg_num;
-                    break;
-                }
-            }
-        }
-
         /* Account for spill area in scratch allocation */
         F->scratch_bytes += ra_nspill * 4u;
 
@@ -987,29 +998,8 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
          * left in the register.  We learned this the hard way:
          * TEA pointed to a host address, which is the GPU's
          * polite way of saying "that's not yours." */
-        if (scr_sgpr > 0) {
-            mblock_t *B0 = &A->mblocks[F->first_block];
-            uint32_t pos = B0->first_inst;
-            if (A->num_minsts + 1 < AMD_MAX_MINSTS) {
-                uint32_t tail = A->num_minsts - pos;
-                memmove(&A->minsts[pos + 1], &A->minsts[pos],
-                        tail * sizeof(minst_t));
-                A->num_minsts++;
-                B0->num_insts++;
-                for (uint32_t lb = F->first_block + 1;
-                     lb < F->first_block + F->num_blocks; lb++)
-                    A->mblocks[lb].first_inst++;
-                minst_t *fp = &A->minsts[pos];
-                memset(fp, 0, sizeof(minst_t));
-                fp->op = AMD_S_MOV_B32;
-                fp->num_defs = 1;
-                fp->num_uses = 1;
-                fp->operands[0].kind = MOP_SGPR;
-                fp->operands[0].reg_num = scr_sgpr;
-                fp->operands[1].kind = MOP_IMM;
-                fp->operands[1].imm = 0;
-            }
-        }
+        ra_fpin(A, F);
+        uint16_t scr_sgpr = F->scr_sgp;
 
         /* Process blocks backwards -- insertions shift later addresses,
          * so going backwards means we never revisit shifted territory. */
@@ -2166,12 +2156,8 @@ static void print_operand(amd_module_t *A, const moperand_t *op)
         break;
     case MOP_SPECIAL:
         switch (op->imm) {
-        case AMD_SPEC_VCC:
-            asm_append(A, A->target <= AMD_TARGET_GFX942 ? "vcc" : "vcc_lo");
-            break;
-        case AMD_SPEC_EXEC:
-            asm_append(A, A->target <= AMD_TARGET_GFX942 ? "exec" : "exec_lo");
-            break;
+        case AMD_SPEC_VCC:       asm_append(A, "vcc_lo"); break;
+        case AMD_SPEC_EXEC:      asm_append(A, "exec_lo"); break;
         case AMD_SPEC_SCC:       asm_append(A, "scc"); break;
         case AMD_SPEC_M0:        asm_append(A, "m0"); break;
         case AMD_SPEC_PRIV_BASE: asm_append(A, "src_private_base"); break;
@@ -2188,13 +2174,76 @@ static void print_sgpr_pair(amd_module_t *A, uint16_t base)
     asm_append(A, "s[%u:%u]", base, base + 1);
 }
 
-static int glabl(amd_module_t *A, uint32_t slot, char *out, int size)
+static void prn_opw(amd_module_t *A, const moperand_t *op, uint8_t w)
+{
+    moperand_t o = *op;
+
+    if (o.nreg < w) o.nreg = w;
+    if (w == 2 && o.kind == MOP_SPECIAL && o.imm == AMD_SPEC_VCC) asm_append(A, "vcc");
+    else if (w == 2 && o.kind == MOP_SPECIAL && o.imm == AMD_SPEC_EXEC) asm_append(A, "exec");
+    else print_operand(A, &o);
+}
+
+static void prn_ops(amd_module_t *A, const minst_t *mi, uint32_t n)
+{
+    for (uint32_t k = 0; k < n && k < MINST_MAX_OPS; k++) {
+        asm_append(A, k > 0 ? ", " : " ");
+        prn_opw(A, &mi->operands[k], amd_opw(A, mi, k));
+    }
+}
+
+static void prn_reg(amd_module_t *A, const moperand_t *op, uint8_t w, int *n)
+{
+    asm_append(A, (*n)++ > 0 ? ", " : " ");
+    if (op == NULL) asm_append(A, "off");
+    else prn_opw(A, op, w);
+}
+
+static void prn_mod(amd_module_t *A, const minst_t *mi, int32_t off)
+{
+    if (off != 0) asm_append(A, " offset:%d", (int)off);
+    if (mi->flags & AMD_FLAG_GLC)
+        asm_append(A, A->target == AMD_TARGET_GFX942 ? " sc0" : " glc");
+}
+
+static void prn_flat(amd_module_t *A, const minst_t *mi, uint8_t fmt)
+{
+    amd_flop_t x;
+    uint8_t w[4];
+    int n = 0;
+
+    amd_fspl(A, mi, &x);
+    amd_flw(mi->op, fmt, x.base != NULL, w);
+    if (x.dst) prn_reg(A, x.dst, w[0], &n);
+    prn_reg(A, x.addr, w[1], &n);
+    if (x.data) prn_reg(A, x.data, w[2], &n);
+    if (fmt != AMD_FMT_FLAT) prn_reg(A, x.base, w[3], &n);
+    prn_mod(A, mi, x.off);
+}
+
+static void prn_insn(amd_module_t *A, const minst_t *mi)
+{
+    amd_enc_entry_t e = amd_ient(A, mi);
+    int mem = e.fmt == AMD_FMT_DS || e.fmt == AMD_FMT_FLAT_GBL
+           || e.fmt == AMD_FMT_FLAT_SCR || e.fmt == AMD_FMT_FLAT;
+    uint32_t n = (uint32_t)mi->num_defs + mi->num_uses;
+    int32_t off = 0;
+
+    if (e.fmt >= AMD_FMT_COUNT || amd_fmtn[e.fmt] == NULL) { A->asm_bad = 1; return; }
+    asm_append(A, "    .insn %s 0x%x", amd_fmtn[e.fmt], (unsigned)e.hw_opcode);
+    for (uint32_t k = 0; k < n && k < MINST_MAX_OPS - 1; k++) {
+        const moperand_t *op = &mi->operands[k];
+        if (mem && op->kind == MOP_IMM) { off = op->imm; continue; }
+        asm_append(A, op->kind == MOP_NONE ? ", off" : ", ");
+        print_operand(A, op);
+    }
+    prn_mod(A, mi, off);
+    asm_append(A, "\n");
+}
+
+int glname(uint32_t slot, const char *nm, char *out, int size)
 {
     int n;
-    const bir_module_t *M = A->bir;
-    uint32_t gi = (slot < A->nglit) ? A->glit[slot].gi : 0;
-    const char *nm = (gi < M->num_globals && M->globals[gi].name < M->string_len)
-                   ? &M->strings[M->globals[gi].name] : "";
     int ok = 1;
 
     for (uint32_t i = 0; nm[i] != '\0' && i < 96u; i++) {
@@ -2213,25 +2262,20 @@ static int glabl(amd_module_t *A, uint32_t slot, char *out, int size)
     return (n < 0 || n >= size) ? 1 : 0;
 }
 
+static int glabl(amd_module_t *A, uint32_t slot, char *out, int size)
+{
+    const bir_module_t *M = A->bir;
+    uint32_t gi = (slot < A->nglit) ? A->glit[slot].gi : 0;
+    const char *nm = (gi < M->num_globals && M->globals[gi].name < M->string_len)
+                   ? &M->strings[M->globals[gi].name] : "";
+
+    return glname(slot, nm, out, size);
+}
+
 /* per CDNA3 12.3 S_GETPC_B64: D0.i64 = PC + 4, the next instruction's address */
 /* per CDNA3 12.1 S_ADD_U32: SCC = carry-out, the carry-in S_ADDC_U32 reads */
-static void gaddr_asm(amd_module_t *A, const minst_t *mi)
+void gadput(amd_module_t *A, uint16_t base, const char *lb)
 {
-    char lb[128];
-    uint16_t base;
-
-    if (mi->num_defs < 1 || mi->num_uses < 1 ||
-        mi->operands[0].kind != MOP_SGPR ||
-        mi->operands[1].kind != MOP_GSYM) {
-        A->asm_bad = 1;
-        return;
-    }
-    base = mi->operands[0].reg_num;
-    if (glabl(A, mi->operands[1].reg_num, lb, (int)sizeof lb)) {
-        A->asm_bad = 1;
-        return;
-    }
-
     asm_append(A, "    s_getpc_b64 ");
     print_sgpr_pair(A, base);
     asm_append(A, "\n");
@@ -2241,9 +2285,31 @@ static void gaddr_asm(amd_module_t *A, const minst_t *mi)
                base + 1, base + 1, lb);
 }
 
-static void print_minst(amd_module_t *A, const minst_t *mi)
+static void gaddr_asm(amd_module_t *A, const minst_t *mi)
+{
+    char lb[128];
+
+    if (mi->num_defs < 1 || mi->num_uses < 1 ||
+        mi->operands[0].kind != MOP_SGPR ||
+        mi->operands[1].kind != MOP_GSYM) {
+        A->asm_bad = 1;
+        return;
+    }
+    if (glabl(A, mi->operands[1].reg_num, lb, (int)sizeof lb)) {
+        A->asm_bad = 1;
+        return;
+    }
+    gadput(A, mi->operands[0].reg_num, lb);
+}
+
+void print_minst(amd_module_t *A, const minst_t *mi)
 {
     if (mi->op >= AMD_OP_COUNT) { A->asm_bad = 1; return; }
+    if (mi->op == AMD_INSN) { prn_insn(A, mi); return; }
+    if (mi->op == AMD_RAW) {
+        asm_append(A, "    .long 0x%08x\n", (unsigned)mi->operands[0].imm);
+        return;
+    }
     const amd_enc_entry_t *enc = amd_enc_ent(A, mi->op);
     if (enc->mnemonic == NULL) return;
 
@@ -2262,33 +2328,9 @@ static void print_minst(amd_module_t *A, const minst_t *mi)
     if (total > MINST_MAX_OPS) total = MINST_MAX_OPS;
 
     switch (enc->fmt) {
-    case AMD_FMT_SMEM: {
-        /* s_load_dword[x2/x4] sDst, sBase, offset */
-        if (mi->num_defs > 0) {
-            asm_append(A, " ");
-            if (mi->op == AMD_S_LOAD_DWORDX2 || mi->op == AMD_S_LOAD_DWORDX4) {
-                uint16_t base = mi->operands[0].reg_num;
-                uint16_t cnt = (mi->op == AMD_S_LOAD_DWORDX2) ? 2 : 4;
-                asm_append(A, "s[%u:%u]", base, base + cnt - 1);
-            } else {
-                print_operand(A, &mi->operands[0]);
-            }
-            asm_append(A, ", ");
-            /* Base is a pair */
-            if (mi->operands[1].kind == MOP_SGPR)
-                print_sgpr_pair(A, mi->operands[1].reg_num);
-            else
-                print_operand(A, &mi->operands[1]);
-            if (mi->num_uses > 1) {
-                asm_append(A, ", ");
-                print_operand(A, &mi->operands[2]);
-            }
-        }
-        break;
-    }
     case AMD_FMT_SOPP: {
         /* s_branch target / s_waitcnt encoding / s_endpgm / s_barrier */
-        if (mi->op == AMD_S_WAITCNT) {
+        if (mi->op == AMD_S_WAITCNT && mi->num_uses == 0) {
             uint16_t w = mi->flags;
             int vm = (w & AMD_WAIT_VMCNT0) != 0;
             int lgkm = (w & AMD_WAIT_LGKMCNT0) != 0;
@@ -2311,101 +2353,220 @@ static void print_minst(amd_module_t *A, const minst_t *mi)
         }
         break;
     }
-    case AMD_FMT_FLAT_GBL: case AMD_FMT_FLAT_SCR: case AMD_FMT_FLAT: {
-        /* Load:  global_load_dword  vDst, vOffset, sBase|off */
-        /* Store: global_store_dword vOffset, vSrc, sBase|off */
-        if (mi->num_defs > 0) {
-            asm_append(A, " ");
-            print_operand(A, &mi->operands[0]);
-            asm_append(A, ", ");
-            print_operand(A, &mi->operands[1]);
-            asm_append(A, ", ");
-            if (mi->num_uses > 1 && mi->operands[2].kind == MOP_SGPR)
-                print_sgpr_pair(A, mi->operands[2].reg_num);
-            else
-                asm_append(A, "off");
-        } else {
-            if (mi->num_uses >= 2) {
-                asm_append(A, " ");
-                print_operand(A, &mi->operands[0]);
-                asm_append(A, ", ");
-                print_operand(A, &mi->operands[1]);
-                asm_append(A, ", ");
-                if (mi->num_uses > 2 && mi->operands[2].kind == MOP_SGPR)
-                    print_sgpr_pair(A, mi->operands[2].reg_num);
-                else
-                    asm_append(A, "off");
-            }
-        }
-        if (mi->flags & AMD_FLAG_GLC) asm_append(A, " glc");
+    case AMD_FMT_FLAT_GBL: case AMD_FMT_FLAT_SCR: case AMD_FMT_FLAT:
+        prn_flat(A, mi, enc->fmt);
         break;
-    }
-    case AMD_FMT_VOP3P_MAI: {
-        /* v_mfma_*  vDst, vSrc0, vSrc1, vAccum */
-        for (uint8_t k = 0; k < total; k++) {
-            if (k > 0) asm_append(A, ",");
-            asm_append(A, " ");
-            print_operand(A, &mi->operands[k]);
-        }
-        break;
-    }
     case AMD_FMT_DS: {
-        /* ds_read_b32 vDst, vAddr [, offset] */
-        /* ds_write_b32 vAddr, vSrc [, offset] */
-        if (mi->num_defs > 0) {
-            asm_append(A, " ");
-            print_operand(A, &mi->operands[0]);
-            for (uint8_t k = mi->num_defs; k < total; k++) {
-                asm_append(A, ", ");
-                print_operand(A, &mi->operands[k]);
-            }
-        } else {
-            for (uint8_t k = 0; k < mi->num_uses && k < MINST_MAX_OPS; k++) {
-                if (k > 0) asm_append(A, ",");
-                asm_append(A, " ");
-                print_operand(A, &mi->operands[k]);
-            }
-        }
+        const moperand_t *of = &mi->operands[total > 0 ? total - 1 : 0];
+        int has = total > 0 && of->kind == MOP_IMM;
+        prn_ops(A, mi, has ? total - 1u : total);
+        if (has && of->imm != 0) asm_append(A, " offset:%d", (int)of->imm);
         break;
     }
-    case AMD_FMT_SOP1: {
-        /* s_mov_b32 sDst, sSrc */
-        /* s_setpc_b64 sBase */
-        if (mi->op == AMD_S_SETPC_B64 || mi->op == AMD_S_SWAPPC_B64) {
-            if (mi->num_uses > 0) {
-                asm_append(A, " ");
-                if (mi->operands[mi->num_defs].kind == MOP_SGPR)
-                    print_sgpr_pair(A, mi->operands[mi->num_defs].reg_num);
-                else
-                    print_operand(A, &mi->operands[mi->num_defs]);
-            }
-        } else {
-            for (uint8_t k = 0; k < total; k++) {
-                if (k > 0) asm_append(A, ",");
-                asm_append(A, " ");
-                print_operand(A, &mi->operands[k]);
-            }
-        }
+    default:
+        prn_ops(A, mi, total);
         break;
-    }
-    default: {
-        /* Generic: dst, src0, src1, ... */
-        for (uint8_t k = 0; k < total; k++) {
-            if (k > 0) asm_append(A, ",");
-            asm_append(A, " ");
-            print_operand(A, &mi->operands[k]);
-        }
-        break;
-    }
     }
 
     asm_append(A, "\n");
 }
 
+void amd_kdreg(const mfunc_t *F, amd_kernel_descriptor_t *kd)
+{
+    /* compute_pgm_rsrc1 — VGPR gran=8 (GFX90A+).
+     * SGPR encoding gran=8 (ALL GFX9), alloc gran=16 from pool.
+     * GFX10+ ignores the SGPR field entirely.
+     * GFX9/CDNA: VCC, FLAT_SCRATCH, XNACK_MASK are carved from the
+     * RSRC1 SGPR allocation, from the top down.  The block count
+     * must cover user SGPRs + 6 (VCC=2, FLAT_SCRATCH=2, XNACK=2)
+     * or the CP silently aliases them with your live registers.
+     * That's how you get aperture faults from perfectly valid code. */
+    uint32_t vgpr_blocks = (F->num_vgprs > 0)
+        ? (uint32_t)((F->num_vgprs + 7) / 8 - 1) : 0;
+    /* GFX9 SGPR encoding granularity is 8, NOT 16.  The ALLOCATION
+     * granule from the physical pool is 16, but the RSRC1 field
+     * encodes in units of 8.  LLVM getSGPREncodingGranule() = 8.
+     * Using 16 here causes the hardware to see fewer SGPRs than
+     * we actually write, aliasing user regs with VCC/FLAT_SCRATCH. */
+    uint32_t sgpr_gran = 8u;
+    uint32_t total_sgprs = F->num_sgprs + F->imp_sgp;
+    uint32_t sgpr_blocks = (total_sgprs > 0)
+        ? (uint32_t)((total_sgprs + sgpr_gran - 1) / sgpr_gran - 1) : 0;
+    if (F->sgp_min && sgpr_blocks < F->sgp_min)
+        sgpr_blocks = F->sgp_min;
+    kd->compute_pgm_rsrc1 &= ~0x3FFu;
+    kd->compute_pgm_rsrc1 |= (vgpr_blocks & 0x3F) |
+                             ((sgpr_blocks & 0xF) << 6);
+}
+
+static void kdof(const amd_module_t *A, const mfunc_t *F, amd_kernel_descriptor_t *kd)
+{
+    if (F->kdix > 0 && F->kdix <= AMD_MAX_ELFK) {
+        *kd = A->kds[F->kdix - 1];
+        return;
+    }
+    memset(kd, 0, sizeof *kd);
+    kd->group_segment_fixed_size = F->lds_bytes;
+    kd->private_segment_fixed_size = F->scratch_bytes;
+    kd->kernarg_size = F->kernarg_bytes;
+    kd->compute_pgm_rsrc1 = F->r1_mode;
+    amd_kdreg(F, kd);
+
+    /* compute_pgm_rsrc2 — [0] SCRATCH_EN, [5:1] USER_SGPR_COUNT,
+       [7] TGID_X, [8] TGID_Y, [9] TGID_Z, [12:11] VGPR_WORKITEM_ID.
+       Layout matches what isel's scan_kernel_needs() decided. */
+    {
+        uint32_t user_sgpr = 2u; /* s[0:1] = kernarg only */
+        uint32_t rsrc2 = ((F->scratch_bytes > 0) ? 1u : 0u) |
+                         (user_sgpr << 1) |
+                         (1u << 7);       /* TGID_X always enabled */
+        if (F->max_dim >= 1) rsrc2 |= (1u << 8);  /* TGID_Y */
+        if (F->max_dim >= 2) rsrc2 |= (1u << 9);  /* TGID_Z */
+        rsrc2 |= ((uint32_t)F->max_dim << 11);    /* VGPR_WORKITEM_ID */
+        kd->compute_pgm_rsrc2 = rsrc2;
+    }
+
+    /* compute_pgm_rsrc3 — ACCUM_OFFSET for CDNA (GFX90A/GFX942).
+     * Tells the HW where ArchVGPRs end and AccVGPRs begin.
+     * GFX942 unified VGPRs: all are ArchVGPR, so offset = vgpr_blocks. */
+    if (F->exec_w) {
+        uint32_t ao_gran = (A->target == AMD_TARGET_GFX942) ? 8u : 4u;
+        uint32_t accum_off = (F->num_vgprs > 0)
+            ? (uint32_t)((F->num_vgprs + ao_gran - 1) / ao_gran - 1) : 0;
+        kd->compute_pgm_rsrc3 = accum_off & 0x3F;
+    }
+
+    kd->kernel_code_properties = (1u << 3);   /* ENABLE_SGPR_KERNARG_PTR */
+}
+
+static const char *mfnam(const amd_module_t *A, const mfunc_t *F)
+{
+    return (A->bir ? A->bir->strings : A->strs) + F->name;
+}
+
+static void kargp(amd_module_t *A, mfunc_t *F, const amd_karg_t *a)
+{
+    if (A->nkarg >= AMD_MAX_KARG) { A->asm_ovf = 1; return; }
+    A->kargs[A->nkarg++] = *a;
+    F->nkarg++;
+}
+
+static void kargf(amd_module_t *A, mfunc_t *F)
+{
+    /* Hidden dispatch args — runtime populates these automatically */
+    static const amd_karg_t hargs[] = {
+        { 0,  4, "hidden_block_count_x", NULL },
+        { 4,  4, "hidden_block_count_y", NULL },
+        { 8,  4, "hidden_block_count_z", NULL },
+        { 12, 2, "hidden_group_size_x", NULL },
+        { 14, 2, "hidden_group_size_y", NULL },
+        { 16, 2, "hidden_group_size_z", NULL },
+    };
+    /* Find matching BIR function for param type info */
+    const bir_func_t *BF = NULL;
+    for (uint32_t bfi = 0; bfi < A->bir->num_funcs; bfi++)
+        if (A->bir->funcs[bfi].name == F->name) {
+            BF = &A->bir->funcs[bfi]; break;
+        }
+    uint32_t np = BF ? BF->num_params : 0;
+
+    F->karg0 = A->nkarg;
+    F->nkarg = 0;
+    for (uint32_t pi = 0; pi < np; pi++) {
+        const bir_type_t *ft = &A->bir->types[BF->type];
+        uint32_t pt_idx = A->bir->type_fields[ft->count + pi];
+        amd_karg_t a = { pi * 8, 8, "global_buffer", "global" };
+        if (A->bir->types[pt_idx].kind != BIR_TYPE_PTR) {
+            a.size = bir_bsz(A->bir, pt_idx, 8);
+            a.kind = "by_value";
+            a.space = NULL;
+        }
+        kargp(A, F, &a);
+    }
+    for (uint32_t hi = 0; hi < 6 && F->needs_dispatch; hi++) {
+        amd_karg_t a = hargs[hi];
+        a.off += np * 8;
+        kargp(A, F, &a);
+    }
+}
+
+static int kargs(amd_module_t *A)
+{
+    if (A->bir == NULL) return 1;
+    A->nkarg = 0;
+    A->asm_ovf = 0;
+    for (uint32_t fi = 0; fi < A->num_mfuncs; fi++)
+        if (A->mfuncs[fi].is_kernel) kargf(A, &A->mfuncs[fi]);
+    if (A->asm_ovf)
+        (void)be_fail(BC_E545, "amdgpu", "kernel arguments", (unsigned)AMD_MAX_KARG);
+    return !A->asm_ovf;
+}
+
+static uint32_t kdval(const amd_module_t *A, const mfunc_t *F,
+                      const amd_kernel_descriptor_t *kd, uint32_t i)
+{
+    switch (amd_kdf[i].kind) {
+    case KF_ACC:  return (amd_kdget(kd, i) + 1) * 4;
+    case KF_VGPR: return F->num_vgprs;
+    case KF_SGPR: return F->num_sgprs;
+    case KF_VCC:  return 1;
+    case KF_FSCR: return A->target > AMD_TARGET_GFX942 || F->imp_sgp >= 6;
+    case KF_XNAK: return A->target <= AMD_TARGET_GFX942;
+    default:      return amd_kdget(kd, i);
+    }
+}
+
+static void kdlost(amd_module_t *A, const mfunc_t *F, const amd_kernel_descriptor_t *kd)
+{
+    amd_kernel_descriptor_t n;
+
+    amd_kdini(A->target, &n);
+    for (uint32_t i = 0; i < amd_nkdf; i++)
+        if (amd_kdhas(A->target, i) && (amd_kdf[i].kind == KF_BIT || amd_kdf[i].kind == KF_ACC))
+            amd_kdset(&n, i, amd_kdget(kd, i));
+    amd_kdreg(F, &n);
+    n.kernel_code_entry_byte_offset = kd->kernel_code_entry_byte_offset;
+    if (memcmp(&n, kd, sizeof n) != 0) {
+        asm_append(A, "    ; this descriptor has bits no field names, kath asm"
+                   " will not write them back\n");
+        A->asm_lost = 1;
+    }
+    if (F->launch_bounds_max > 0 && F->launch_bounds_max != 1024) {
+        asm_append(A, "    ; the note's largest workgroup is %u, which has no"
+                   " directive, kath asm will write 1024\n", (unsigned)F->launch_bounds_max);
+        A->asm_lost = 1;
+    }
+}
+
+void kdput(amd_module_t *A, const mfunc_t *F)
+{
+    amd_kernel_descriptor_t kd;
+    const char *nm = mfnam(A, F);
+
+    kdof(A, F, &kd);
+    asm_append(A, "    .section .rodata,\"a\",@progbits\n    .p2align 6\n");
+    asm_append(A, "    .amdhsa_kernel %s\n", nm);
+    for (uint32_t i = 0; i < amd_nkdf; i++)
+        if (amd_kdhas(A->target, i))
+            asm_append(A, "        .amdhsa_%s %u\n", amd_kdf[i].name,
+                       (unsigned)kdval(A, F, &kd, i));
+    asm_append(A, "    .end_amdhsa_kernel\n");
+    kdlost(A, F, &kd);
+    asm_append(A, "    .k_args %s\n", nm);
+    for (uint32_t i = 0; i < F->nkarg && F->karg0 + i < A->nkarg; i++) {
+        const amd_karg_t *a = &A->kargs[F->karg0 + i];
+        asm_append(A, "        .k_arg offset:%u size:%u kind:%s", (unsigned)a->off,
+                   (unsigned)a->size, a->kind);
+        if (a->space != NULL) asm_append(A, " space:%s", a->space);
+        asm_append(A, "\n");
+    }
+    asm_append(A, "    .k_end\n    .text\n");
+}
+
 static void emit_asm_function(amd_module_t *A, uint32_t mf_idx)
 {
     const mfunc_t *F = &A->mfuncs[mf_idx];
-    const char *name = A->bir->strings + F->name;
+    const char *name = mfnam(A, F);
 
     if (F->is_kernel) {
         asm_append(A, "    .globl %s\n", name);
@@ -2429,6 +2590,7 @@ static void emit_asm_function(amd_module_t *A, uint32_t mf_idx)
             print_minst(A, &A->minsts[mi_idx]);
         }
     }
+    if (F->is_kernel) kdput(A, F);
     asm_append(A, "\n");
 }
 
@@ -2471,6 +2633,7 @@ int amdgpu_emit_asm(const amd_module_t *amd, FILE *out)
     /* We need to cast away const for the asm buffer operations */
     amd_module_t *A = (amd_module_t *)amd;
 
+    if (!kargs(A)) return BC_ERR_AMDGPU;
     A->asm_len = 0;
     A->asm_ovf = 0;
     A->asm_bad = 0;
@@ -2499,24 +2662,26 @@ int amdgpu_emit_asm(const amd_module_t *amd, FILE *out)
 
 /* ---- Msgpack Encoder (minimal, bounded) ---- */
 
-#define MP_BUF_MAX 8192
+#define MP_BUF_MAX (1u << 18)
+
+static int mp_ovf;
 
 static void mp_write(uint8_t *buf, uint32_t *pos, const void *data, uint32_t len)
 {
-    if (*pos + len > MP_BUF_MAX) return;
+    if (*pos + len > MP_BUF_MAX) { mp_ovf = 1; return; }
     memcpy(buf + *pos, data, len);
     *pos += len;
 }
 
 static void mp_fixmap(uint8_t *buf, uint32_t *pos, uint8_t count)
 {
-    if (*pos >= MP_BUF_MAX) return;
+    if (*pos >= MP_BUF_MAX) { mp_ovf = 1; return; }
     buf[(*pos)++] = (uint8_t)(0x80 | count);
 }
 
 static void mp_fixarray(uint8_t *buf, uint32_t *pos, uint8_t count)
 {
-    if (*pos >= MP_BUF_MAX) return;
+    if (*pos >= MP_BUF_MAX) { mp_ovf = 1; return; }
     buf[(*pos)++] = (uint8_t)(0x90 | count);
 }
 
@@ -2526,7 +2691,7 @@ static void mp_array(uint8_t *buf, uint32_t *pos, uint32_t count)
     if (count <= 15) {
         mp_fixarray(buf, pos, (uint8_t)count);
     } else {
-        if (*pos + 3 > MP_BUF_MAX) return;
+        if (*pos + 3 > MP_BUF_MAX) { mp_ovf = 1; return; }
         buf[(*pos)++] = 0xDC;
         buf[(*pos)++] = (uint8_t)(count >> 8);
         buf[(*pos)++] = (uint8_t)(count);
@@ -2537,7 +2702,7 @@ static void mp_fixstr(uint8_t *buf, uint32_t *pos, const char *s)
 {
     uint8_t len = (uint8_t)strlen(s);
     if (len > 31) len = 31;
-    if (*pos + 1 + len > MP_BUF_MAX) return;
+    if (*pos + 1 + len > MP_BUF_MAX) { mp_ovf = 1; return; }
     buf[(*pos)++] = (uint8_t)(0xA0 | len);
     mp_write(buf, pos, s, len);
 }
@@ -2548,12 +2713,12 @@ static void mp_str(uint8_t *buf, uint32_t *pos, const char *s)
     if (len <= 31) {
         mp_fixstr(buf, pos, s);
     } else if (len <= 255) {
-        if (*pos + 2 + len > MP_BUF_MAX) return;
+        if (*pos + 2 + len > MP_BUF_MAX) { mp_ovf = 1; return; }
         buf[(*pos)++] = 0xD9;
         buf[(*pos)++] = (uint8_t)len;
         mp_write(buf, pos, s, len);
     } else {
-        if (*pos + 3 + len > MP_BUF_MAX) return;
+        if (*pos + 3 + len > MP_BUF_MAX) { mp_ovf = 1; return; }
         buf[(*pos)++] = 0xDA;
         buf[(*pos)++] = (uint8_t)(len >> 8);
         buf[(*pos)++] = (uint8_t)(len);
@@ -2561,9 +2726,14 @@ static void mp_str(uint8_t *buf, uint32_t *pos, const char *s)
     }
 }
 
+static void mp_byte(uint8_t *buf, uint32_t *pos, uint8_t b)
+{
+    mp_write(buf, pos, &b, 1);
+}
+
 static void mp_uint(uint8_t *buf, uint32_t *pos, uint32_t val)
 {
-    if (*pos >= MP_BUF_MAX - 5) return;  /* worst case: 5 bytes */
+    if (*pos >= MP_BUF_MAX - 5) { mp_ovf = 1; return; }  /* worst case: 5 bytes */
     if (val <= 127) {
         buf[(*pos)++] = (uint8_t)val;
     } else if (val <= 0xFF) {
@@ -2691,8 +2861,31 @@ static void fwrite_pad(FILE *fp, uint32_t align)
         fputc(0, fp);
 }
 
+static void encfn(amd_module_t *A, uint32_t fi)
+{
+    mfunc_t *F = &A->mfuncs[fi];
+    uint32_t al = 1u << (F->p2al & 15u);
+
+    for (uint32_t pad = 0; A->code_len % al != 0 && A->code_len < AMD_CODE_SIZE && pad < al; pad++)
+        A->code[A->code_len++] = 0;
+    F->code_at = A->code_len;
+    encode_function(A, fi);
+    F->code_sz = A->code_len - F->code_at;
+}
+
+static const char *gldat(const amd_module_t *A, uint32_t slot)
+{
+    uint32_t gi = A->glit[slot].gi;
+
+    if (A->bir == NULL) return A->strs + gi;
+    return gi < A->bir->num_globals && A->bir->globals[gi].name < A->bir->string_len
+         ? &A->bir->strings[A->bir->globals[gi].name] : ".str";
+}
+
 int amdgpu_emit_elf(amd_module_t *A, const char *path)
 {
+    if (!kargs(A)) return BC_ERR_AMDGPU;
+
     /* First, encode all functions to binary */
     A->code_len = 0;
 
@@ -2700,8 +2893,6 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     static uint8_t rodata[16384 + AMD_GDAT_SIZE];
     uint32_t rodata_len = 0;
     static uint32_t rodata_kd_off[AMD_MAX_ELFK]; /* KD offset within .rodata */
-    static uint32_t code_offsets[AMD_MAX_ELFK];  /* code offset within .text */
-    static uint32_t code_ends[AMD_MAX_ELFK];
     uint32_t num_kernels = 0;
 
     for (uint32_t fi = 0; fi < A->num_mfuncs; fi++) {
@@ -2720,62 +2911,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         rodata_kd_off[num_kernels] = rodata_len;
 
         amd_kernel_descriptor_t kd;
-        memset(&kd, 0, sizeof(kd));
-        kd.group_segment_fixed_size = F->lds_bytes;
-        kd.private_segment_fixed_size = F->scratch_bytes;
-        kd.kernarg_size = F->kernarg_bytes;
-        kd.kernel_code_entry_byte_offset = 0; /* patched after layout */
-
-        /* compute_pgm_rsrc1 — VGPR gran=8 (GFX90A+).
-         * SGPR encoding gran=8 (ALL GFX9), alloc gran=16 from pool.
-         * GFX10+ ignores the SGPR field entirely.
-         * GFX9/CDNA: VCC, FLAT_SCRATCH, XNACK_MASK are carved from the
-         * RSRC1 SGPR allocation, from the top down.  The block count
-         * must cover user SGPRs + 6 (VCC=2, FLAT_SCRATCH=2, XNACK=2)
-         * or the CP silently aliases them with your live registers.
-         * That's how you get aperture faults from perfectly valid code. */
-        uint32_t vgpr_blocks = (F->num_vgprs > 0)
-            ? (uint32_t)((F->num_vgprs + 7) / 8 - 1) : 0;
-        /* GFX9 SGPR encoding granularity is 8, NOT 16.  The ALLOCATION
-         * granule from the physical pool is 16, but the RSRC1 field
-         * encodes in units of 8.  LLVM getSGPREncodingGranule() = 8.
-         * Using 16 here causes the hardware to see fewer SGPRs than
-         * we actually write, aliasing user regs with VCC/FLAT_SCRATCH. */
-        uint32_t sgpr_gran = 8u;
-        uint32_t total_sgprs = F->num_sgprs + F->imp_sgp;
-        uint32_t sgpr_blocks = (total_sgprs > 0)
-            ? (uint32_t)((total_sgprs + sgpr_gran - 1) / sgpr_gran - 1) : 0;
-        if (F->sgp_min && sgpr_blocks < F->sgp_min)
-            sgpr_blocks = F->sgp_min;
-        kd.compute_pgm_rsrc1 = (vgpr_blocks & 0x3F) |
-                               ((sgpr_blocks & 0xF) << 6) |
-                               F->r1_mode;
-
-        /* compute_pgm_rsrc2 — [0] SCRATCH_EN, [5:1] USER_SGPR_COUNT,
-           [7] TGID_X, [8] TGID_Y, [9] TGID_Z, [12:11] VGPR_WORKITEM_ID.
-           Layout matches what isel's scan_kernel_needs() decided. */
-        {
-            uint32_t user_sgpr = 2u; /* s[0:1] = kernarg only */
-            uint32_t rsrc2 = ((F->scratch_bytes > 0) ? 1u : 0u) |
-                             (user_sgpr << 1) |
-                             (1u << 7);       /* TGID_X always enabled */
-            if (F->max_dim >= 1) rsrc2 |= (1u << 8);  /* TGID_Y */
-            if (F->max_dim >= 2) rsrc2 |= (1u << 9);  /* TGID_Z */
-            rsrc2 |= ((uint32_t)F->max_dim << 11);    /* VGPR_WORKITEM_ID */
-            kd.compute_pgm_rsrc2 = rsrc2;
-        }
-
-        /* compute_pgm_rsrc3 — ACCUM_OFFSET for CDNA (GFX90A/GFX942).
-         * Tells the HW where ArchVGPRs end and AccVGPRs begin.
-         * GFX942 unified VGPRs: all are ArchVGPR, so offset = vgpr_blocks. */
-        if (F->exec_w) {
-            uint32_t ao_gran = (A->target == AMD_TARGET_GFX942) ? 8u : 4u;
-            uint32_t accum_off = (F->num_vgprs > 0)
-                ? (uint32_t)((F->num_vgprs + ao_gran - 1) / ao_gran - 1) : 0;
-            kd.compute_pgm_rsrc3 = accum_off & 0x3F;
-        }
-
-        kd.kernel_code_properties = (1u << 3);   /* ENABLE_SGPR_KERNARG_PTR */
+        kdof(A, F, &kd);
 
         if (rodata_len + 64 <= sizeof(rodata)) {
             memcpy(rodata + rodata_len, &kd, 64);
@@ -2783,18 +2919,15 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         }
 
         /* ---- Code → A->code (.text, 256-byte aligned for HW prefetcher) ---- */
-        for (uint32_t pad = 0; A->code_len % 256 != 0 && A->code_len < AMD_CODE_SIZE && pad < 256; pad++)
-            A->code[A->code_len++] = 0;
-        code_offsets[num_kernels] = A->code_len;
-        encode_function(A, fi);
-        code_ends[num_kernels] = A->code_len;
+        F->p2al = 8;
+        encfn(A, fi);
         num_kernels++;
     }
 
     /* Also encode device functions */
     for (uint32_t fi = 0; fi < A->num_mfuncs; fi++) {
         if (A->mfuncs[fi].is_kernel) continue;
-        encode_function(A, fi);
+        encfn(A, fi);
     }
 
     if (A->enc_err) {
@@ -2851,6 +2984,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
                     for (uint32_t ii = 0; ii < MB->num_insts && ei < n_ent; ii++) {
                         uint32_t mi_idx = MB->first_inst + ii;
                         if (mi_idx >= AMD_MAX_MINSTS) break;
+                        if (amd_ient(A, &A->minsts[mi_idx]).fmt == AMD_FMT_PSEUDO) continue;
                         uint32_t off = A->inst_off[mi_idx];
                         uint32_t ln  = 0; /* no source lines yet */
                         memcpy(dbcbuf + dbc_len,     &off, 4);
@@ -2860,11 +2994,12 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
                     }
                 }
             }
+            memcpy(dbcbuf + 4, &ei, 4);
         }
     }
 
     /* Build note section (msgpack metadata) */
-    static uint8_t note_buf[16384];
+    static uint8_t note_buf[MP_BUF_MAX + 64];
     uint32_t note_len = 0;
 
     /* Note header: name = "AMDGPU", type = NT_AMDGPU_METADATA */
@@ -2872,8 +3007,9 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     uint32_t note_name_len = 7; /* including null */
 
     /* Build msgpack payload */
-    static uint8_t mp_buf[8192];
+    static uint8_t mp_buf[MP_BUF_MAX];
     uint32_t mp_pos = 0;
+    mp_ovf = 0;
 
     mp_fixmap(mp_buf, &mp_pos, 3);
 
@@ -2888,14 +3024,16 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     mp_str(mp_buf, &mp_pos, mp_tgt);
 
     mp_fixstr(mp_buf, &mp_pos, "amdhsa.kernels");
-    uint8_t nk = (num_kernels > 15) ? 15 : (uint8_t)num_kernels;
-    mp_fixarray(mp_buf, &mp_pos, nk);
+    uint32_t nk = num_kernels;
+    mp_array(mp_buf, &mp_pos, nk);
 
     uint32_t ki = 0;
     for (uint32_t fi = 0; fi < A->num_mfuncs && ki < nk; fi++) {
         if (!A->mfuncs[fi].is_kernel) continue;
         mfunc_t *F = &A->mfuncs[fi];
-        const char *name = A->bir->strings + F->name;
+        const char *name = mfnam(A, F);
+        amd_kernel_descriptor_t kd;
+        kdof(A, F, &kd);
 
         /* Build symbol name: "name.kd" */
         char kd_name[256];
@@ -2910,16 +3048,16 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         mp_str(mp_buf, &mp_pos, kd_name);
 
         mp_str(mp_buf, &mp_pos, ".kernarg_segment_size");
-        mp_uint(mp_buf, &mp_pos, F->kernarg_bytes);
+        mp_uint(mp_buf, &mp_pos, kd.kernarg_size);
 
         mp_str(mp_buf, &mp_pos, ".kernarg_segment_align");
         mp_uint(mp_buf, &mp_pos, 8);
 
         mp_str(mp_buf, &mp_pos, ".group_segment_fixed_size");
-        mp_uint(mp_buf, &mp_pos, F->lds_bytes);
+        mp_uint(mp_buf, &mp_pos, kd.group_segment_fixed_size);
 
         mp_str(mp_buf, &mp_pos, ".private_segment_fixed_size");
-        mp_uint(mp_buf, &mp_pos, F->scratch_bytes);
+        mp_uint(mp_buf, &mp_pos, kd.private_segment_fixed_size);
 
         mp_str(mp_buf, &mp_pos, ".wavefront_size");
         mp_uint(mp_buf, &mp_pos, F->wavefront_size);
@@ -2943,70 +3081,34 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         mp_uint(mp_buf, &mp_pos, F->launch_bounds_max > 0 ? F->launch_bounds_max : 1024);
 
         mp_str(mp_buf, &mp_pos, ".uses_dynamic_stack");
-        mp_buf[mp_pos++] = 0xC2; /* msgpack false */
+        mp_byte(mp_buf, &mp_pos, (kd.kernel_code_properties & (1u << 11)) ? 0xC3 : 0xC2);
 
         /* .args — the runtime needs this to map kernarg buffer properly.
          * Without it, hipModuleLaunchKernel refuses to dispatch. */
         mp_fixstr(mp_buf, &mp_pos, ".args");
-        {
-            /* Find matching BIR function for param type info */
-            const bir_func_t *BF = NULL;
-            for (uint32_t bfi = 0; bfi < A->bir->num_funcs; bfi++)
-                if (A->bir->funcs[bfi].name == F->name) {
-                    BF = &A->bir->funcs[bfi]; break;
-                }
-            uint32_t np = BF ? BF->num_params : 0;
-            /* 6 hidden args for block_count + group_size if needed */
-            uint32_t n_hidden = F->needs_dispatch ? 6 : 0;
-            mp_array(mp_buf, &mp_pos, np + n_hidden);
-            for (uint32_t pi = 0; pi < np; pi++) {
-                int is_ptr = 0;
-                uint32_t arg_sz = 8; /* default 8-byte aligned */
-                if (BF) {
-                    const bir_type_t *ft = &A->bir->types[BF->type];
-                    uint32_t pt_idx = A->bir->type_fields[ft->count + pi];
-                    const bir_type_t *pt = &A->bir->types[pt_idx];
-                    is_ptr = (pt->kind == BIR_TYPE_PTR);
-                    if (!is_ptr) arg_sz = bir_bsz(A->bir, pt_idx, 8);
-                }
-                if (is_ptr) {
-                    mp_fixmap(mp_buf, &mp_pos, 4);
-                    mp_str(mp_buf, &mp_pos, ".address_space");
-                    mp_fixstr(mp_buf, &mp_pos, "global");
-                } else {
-                    mp_fixmap(mp_buf, &mp_pos, 3);
-                }
-                mp_fixstr(mp_buf, &mp_pos, ".offset");
-                mp_uint(mp_buf, &mp_pos, pi * 8);
-                mp_fixstr(mp_buf, &mp_pos, ".size");
-                mp_uint(mp_buf, &mp_pos, arg_sz);
-                mp_str(mp_buf, &mp_pos, ".value_kind");
-                mp_str(mp_buf, &mp_pos, is_ptr ? "global_buffer" : "by_value");
+        mp_array(mp_buf, &mp_pos, F->nkarg);
+        for (uint32_t ai = 0; ai < F->nkarg && F->karg0 + ai < A->nkarg; ai++) {
+            const amd_karg_t *a = &A->kargs[F->karg0 + ai];
+            mp_fixmap(mp_buf, &mp_pos, a->space ? 4 : 3);
+            if (a->space) {
+                mp_str(mp_buf, &mp_pos, ".address_space");
+                mp_fixstr(mp_buf, &mp_pos, a->space);
             }
-            /* Hidden dispatch args — runtime populates these automatically */
-            if (F->needs_dispatch) {
-                uint32_t hk = np * 8;
-                static const struct { const char *kind; uint32_t off; uint32_t sz; } hargs[] = {
-                    { "hidden_block_count_x", 0,  4 },
-                    { "hidden_block_count_y", 4,  4 },
-                    { "hidden_block_count_z", 8,  4 },
-                    { "hidden_group_size_x",  12, 2 },
-                    { "hidden_group_size_y",  14, 2 },
-                    { "hidden_group_size_z",  16, 2 },
-                };
-                for (uint32_t hi = 0; hi < 6; hi++) {
-                    mp_fixmap(mp_buf, &mp_pos, 3);
-                    mp_fixstr(mp_buf, &mp_pos, ".offset");
-                    mp_uint(mp_buf, &mp_pos, hk + hargs[hi].off);
-                    mp_fixstr(mp_buf, &mp_pos, ".size");
-                    mp_uint(mp_buf, &mp_pos, hargs[hi].sz);
-                    mp_str(mp_buf, &mp_pos, ".value_kind");
-                    mp_str(mp_buf, &mp_pos, hargs[hi].kind);
-                }
-            }
+            mp_fixstr(mp_buf, &mp_pos, ".offset");
+            mp_uint(mp_buf, &mp_pos, a->off);
+            mp_fixstr(mp_buf, &mp_pos, ".size");
+            mp_uint(mp_buf, &mp_pos, a->size);
+            mp_str(mp_buf, &mp_pos, ".value_kind");
+            mp_str(mp_buf, &mp_pos, a->kind);
         }
 
         ki++;
+    }
+
+    if (mp_ovf) {
+        (void)be_fail(BC_E545, "amdgpu", "bytes of kernel metadata",
+                      (unsigned)MP_BUF_MAX);
+        return BC_ERR_AMDGPU;
     }
 
     /* Assemble note section */
@@ -3079,7 +3181,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     for (uint32_t fi = 0; fi < A->num_mfuncs && ki < num_kernels
                           && ki < AMD_MAX_ELFK; fi++) {
         if (!A->mfuncs[fi].is_kernel) continue;
-        const char *name = A->bir->strings + A->mfuncs[fi].name;
+        const char *name = mfnam(A, &A->mfuncs[fi]);
         char kd[256];
         snprintf(kd, sizeof(kd), "%s.kd", name);
         uint32_t kl = (uint32_t)strlen(kd) + 1;
@@ -3103,10 +3205,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     uint32_t ngsym = (A->nglit < AMD_MAX_GLIT) ? A->nglit : AMD_MAX_GLIT;
 
     for (uint32_t gi = 0; gi < ngsym; gi++) {
-        uint32_t bg = A->glit[gi].gi;
-        const char *nm = (bg < A->bir->num_globals
-                          && A->bir->globals[bg].name < A->bir->string_len)
-                       ? &A->bir->strings[A->bir->globals[bg].name] : ".str";
+        const char *nm = gldat(A, gi);
         uint32_t nl = (uint32_t)strlen(nm) + 1;
         gl_name[gi] = strtab_len;
         if (strtab_len + nl > STRTAB_MAX) {
@@ -3114,6 +3213,23 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
                           (unsigned)STRTAB_MAX);
             return BC_ERR_AMDGPU;
         }
+        memcpy(strtab + strtab_len, nm, nl);
+        strtab_len += nl;
+    }
+
+    static uint32_t rt_name[AMD_MAX_MFUNCS];
+    uint32_t nrsym = 0;
+
+    for (uint32_t fi = 0; fi < A->num_mfuncs; fi++) {
+        const char *nm = mfnam(A, &A->mfuncs[fi]);
+        uint32_t nl = (uint32_t)strlen(nm) + 1;
+        if (A->mfuncs[fi].is_kernel) continue;
+        if (strtab_len + nl > STRTAB_MAX) {
+            (void)be_fail(BC_E545, "amdgpu", "bytes of symbol names",
+                          (unsigned)STRTAB_MAX);
+            return BC_ERR_AMDGPU;
+        }
+        rt_name[nrsym++] = strtab_len;
         memcpy(strtab + strtab_len, nm, nl);
         strtab_len += nl;
     }
@@ -3151,7 +3267,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
     uint64_t dyn_va    = dyn_off + 0x2000;
 
     uint64_t sym_off   = (dyn_off + dyn_size + 7) & ~7ULL;
-    uint64_t sym_size  = (ndynsym + ngsym) * 24; /* .dynsym plus the literals */
+    uint64_t sym_size  = (ndynsym + ngsym + nrsym) * 24; /* .dynsym plus the literals and routines */
     uint64_t str_off   = sym_off + sym_size;
     uint64_t dbc_off   = (str_off + strtab_len + 3) & ~3ULL;
     uint64_t shs_off   = dbc_off + dbc_len;
@@ -3159,24 +3275,29 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
 
     /* Fix up kernel_code_entry_byte_offset now that VAs are known.
      * Offset 16 in the KD = signed distance from KD (.rodata) to code (.text). */
-    for (uint32_t ri = 0; ri < num_kernels; ri++) {
-        int64_t entry_off = (int64_t)((text_va + code_offsets[ri]) -
+    for (uint32_t fi = 0, ri = 0; fi < A->num_mfuncs && ri < num_kernels; fi++) {
+        if (!A->mfuncs[fi].is_kernel) continue;
+        int64_t entry_off = (int64_t)((text_va + A->mfuncs[fi].code_at) -
                                       (rod_va + rodata_kd_off[ri]));
         memcpy(rodata + rodata_kd_off[ri] + 16, &entry_off, 8);
+        ri++;
     }
 
     for (uint32_t fi = 0; fi < A->ngfix; fi++) {
         uint32_t slot = A->gfix[fi].slot;
         uint32_t anch = A->gfix[fi].anch;
+        int      fn = slot >= AMD_MAX_GLIT;
         int64_t  d;
         uint32_t lo, hi;
 
-        if (slot >= A->nglit || anch + 12u > A->code_len) {
+        if (fn) slot -= AMD_MAX_GLIT;
+        if (slot >= (fn ? A->num_mfuncs : A->nglit) || anch + 12u > A->code_len) {
             (void)be_fail(BC_E541, "amdgpu",
                           "a read-only data reference the layout lost track of");
             return BC_ERR_AMDGPU;
         }
-        d = (int64_t)(rod_va + A->grbase + A->glit[slot].off)
+        d = (int64_t)(fn ? text_va + A->mfuncs[slot].code_at
+                         : rod_va + A->grbase + A->glit[slot].off)
           - (int64_t)(text_va + anch);
         lo = (uint32_t)((uint64_t)d & 0xFFFFFFFFu);
         hi = (uint32_t)(((uint64_t)d >> 32) & 0xFFFFFFFFu);
@@ -3186,7 +3307,7 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
 
     /* ---- Build .dynsym + .symtab (now we know VAs) ---- */
     static elf64_sym_t dynsym[256];
-    static elf64_sym_t symtab[AMD_MAX_GLIT + 256];
+    static elf64_sym_t symtab[AMD_MAX_GLIT + 256 + AMD_MAX_MFUNCS];
     memset(&dynsym[0], 0, 24);
     memset(&symtab[0], 0, 24);
     uint32_t si = 1;
@@ -3212,18 +3333,18 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         si++;
 
         /* Function entry (STT_FUNC) in .text (section 6) */
-        uint64_t fn_va = text_va + code_offsets[ki];
+        uint64_t fn_va = text_va + A->mfuncs[fi].code_at;
         dynsym[si].st_name = df_name[ki];
         dynsym[si].st_info = (STB_GLOBAL << 4) | STT_FUNC;
         dynsym[si].st_shndx = 6; /* .text */
         dynsym[si].st_value = fn_va;
-        dynsym[si].st_size = code_ends[ki] - code_offsets[ki];
+        dynsym[si].st_size = A->mfuncs[fi].code_sz;
 
         symtab[si].st_name = sf_name[ki];
         symtab[si].st_info = (STB_GLOBAL << 4) | STT_FUNC;
         symtab[si].st_shndx = 6;
         symtab[si].st_value = fn_va;
-        symtab[si].st_size = code_ends[ki] - code_offsets[ki];
+        symtab[si].st_size = A->mfuncs[fi].code_sz;
         si++;
         ki++;
     }
@@ -3237,6 +3358,17 @@ int amdgpu_emit_elf(amd_module_t *A, const char *path)
         symtab[num_syms].st_shndx = 5; /* .rodata */
         symtab[num_syms].st_value = rod_va + A->grbase + A->glit[gi].off;
         symtab[num_syms].st_size  = A->glit[gi].len;
+        num_syms++;
+    }
+
+    for (uint32_t fi = 0, ri = 0; fi < A->num_mfuncs && ri < nrsym; fi++) {
+        if (A->mfuncs[fi].is_kernel) continue;
+        symtab[num_syms].st_name  = rt_name[ri++];
+        symtab[num_syms].st_info  = (STB_GLOBAL << 4) | STT_FUNC;
+        symtab[num_syms].st_other = 0;
+        symtab[num_syms].st_shndx = 6; /* .text */
+        symtab[num_syms].st_value = text_va + A->mfuncs[fi].code_at;
+        symtab[num_syms].st_size  = A->mfuncs[fi].code_sz;
         num_syms++;
     }
 

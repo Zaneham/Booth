@@ -1,5 +1,5 @@
 /* tguard.c -- regression guard for the divergent early-return lowering.
- * `if (i >= n) return;` must disable the returning lanes with s_andn2 and
+ * `if (i >= n) return;` must disable the returning lanes with s_and_not1 and
  * carry on; the old path masked EXEC down to them and hit s_endpgm, which
  * ends the whole wave and drops a ragged launch's in-range tail. */
 #include "tharns.h"
@@ -15,8 +15,8 @@ static void grd01(void)
     rc = th_run(cmd, buf, (int)sizeof buf);
     CHEQ(rc, 0);
 
-    /* The lanes that return are switched off with andn2 ... */
-    CHECK(strstr(buf, "s_andn2") != NULL);
+    /* The lanes that return are switched off with and_not1 ... */
+    CHECK(strstr(buf, "s_and_not1") != NULL);
     /* ... and a lone guard needs no EXEC save/restore, so its absence is how
        we know we are not back on the s_endpgm-under-mask path. */
     CHECK(strstr(buf, "s_and_saveexec") == NULL);

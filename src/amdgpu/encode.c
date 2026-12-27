@@ -13,61 +13,62 @@
 /* ---- Helpers ---- */
 
 /* Inline constant range: 0-64, -1..-16, and special float values */
-static int fits_inline(int32_t val)
+uint32_t amd_inl(uint16_t op, int32_t val)
 {
-    if (val >= 0 && val <= 64) return 1;
-    if (val >= -16 && val <= -1) return 1;
-    return 0;
+    if (val >= 0 && val <= 64) return 128u + (uint32_t)val;
+    if (val >= -16 && val <= -1) return (uint32_t)(192 - val);
+    for (uint32_t i = 0; i < 9 && amd_o32(op); i++)
+        if (amd_flt[i] == (uint32_t)val) return 240u + i;
+    return 255;
+}
+
+static uint32_t putimm(amd_module_t *A, uint16_t op, int32_t val,
+                       uint32_t *literal, int *need_lit)
+{
+    uint32_t c = amd_inl(op, val);
+    if (c != 255) return c;
+    if (*need_lit && *literal != (uint32_t)val) A->enc_err = 1;
+    *literal = (uint32_t)val;
+    *need_lit = 1;
+    return c;
+}
+
+static uint8_t spnum(amd_module_t *A, const moperand_t *op)
+{
+    switch (op->imm) {
+    case AMD_SPEC_VCC:       return 106;  /* VCC_LO */
+    case AMD_SPEC_EXEC:      return 126;  /* EXEC_LO */
+    case AMD_SPEC_SCC:       return 253;
+    case AMD_SPEC_M0:        return A->target >= AMD_TARGET_GFX1100 ? 125 : 124;
+    case AMD_SPEC_PRIV_BASE: return 0xED; /* src_private_base */
+    default: A->enc_err = 1; return 0;
+    }
 }
 
 /* Encode an SGPR/inline-constant/literal source for scalar formats */
-static uint8_t encode_ssrc(const moperand_t *op, uint32_t *literal, int *need_lit)
+static uint8_t encode_ssrc(amd_module_t *A, uint16_t mop, const moperand_t *op,
+                           uint32_t *literal, int *need_lit)
 {
     switch (op->kind) {
     case MOP_SGPR:   return (uint8_t)op->reg_num;
-    case MOP_SPECIAL:
-        switch (op->imm) {
-        case AMD_SPEC_VCC:       return 106;  /* VCC_LO */
-        case AMD_SPEC_EXEC:      return 126;  /* EXEC_LO */
-        case AMD_SPEC_SCC:       return 253;
-        case AMD_SPEC_M0:        return 124;
-        case AMD_SPEC_PRIV_BASE: return 0xED; /* src_private_base */
-        default: return 0;
-        }
+    case MOP_SPECIAL: return spnum(A, op);
     case MOP_IMM:
-        if (fits_inline(op->imm)) {
-            if (op->imm >= 0) return (uint8_t)(128 + op->imm);
-            return (uint8_t)(192 + (-op->imm - 1));
-        }
-        *literal = (uint32_t)op->imm;
-        *need_lit = 1;
-        return 255; /* literal constant */
+        return (uint8_t)putimm(A, mop, op->imm, literal, need_lit);
     default:
         return 0;
     }
 }
 
 /* Encode source for VOP formats (can be SGPR, VGPR, inline, literal) */
-static uint16_t encode_vsrc(const moperand_t *op, uint32_t *literal, int *need_lit)
+static uint16_t encode_vsrc(amd_module_t *A, uint16_t mop, const moperand_t *op,
+                            uint32_t *literal, int *need_lit)
 {
     switch (op->kind) {
     case MOP_VGPR:   return (uint16_t)(256 + op->reg_num);
     case MOP_SGPR:   return (uint16_t)op->reg_num;
-    case MOP_SPECIAL:
-        switch (op->imm) {
-        case AMD_SPEC_VCC:  return 106;
-        case AMD_SPEC_EXEC: return 126;
-        case AMD_SPEC_SCC:  return 253;
-        default: return 0;
-        }
+    case MOP_SPECIAL: return spnum(A, op);
     case MOP_IMM:
-        if (fits_inline(op->imm)) {
-            if (op->imm >= 0) return (uint16_t)(128 + op->imm);
-            return (uint16_t)(192 + (-op->imm - 1));
-        }
-        *literal = (uint32_t)op->imm;
-        *need_lit = 1;
-        return 255;
+        return (uint16_t)putimm(A, mop, op->imm, literal, need_lit);
     default:
         return 0;
     }
@@ -100,32 +101,61 @@ const amd_enc_entry_t *amd_enc_ent(const amd_module_t *A, uint16_t op)
 }
 
 /* Encode SDST field: handles both physical SGPRs and special registers */
-static uint8_t encode_sdst(const moperand_t *op)
+static uint8_t encode_sdst(amd_module_t *A, const moperand_t *op)
 {
     if (op->kind == MOP_SGPR) return (uint8_t)op->reg_num;
-    if (op->kind == MOP_SPECIAL) {
-        switch (op->imm) {
-        case AMD_SPEC_VCC:  return 106;
-        case AMD_SPEC_EXEC: return 126;
-        case AMD_SPEC_SCC:  return 253;
-        case AMD_SPEC_M0:   return 124;
-        default: break;
-        }
+    return op->kind == MOP_SPECIAL ? spnum(A, op) : 0;
+}
+
+amd_enc_entry_t amd_ient(const amd_module_t *A, const minst_t *mi)
+{
+    amd_enc_entry_t e = { AMD_FMT_RAW, 0, NULL };
+    const moperand_t *x = &mi->operands[MINST_MAX_OPS - 1];
+
+    if (mi->op == AMD_RAW) return e;
+    if (mi->op == AMD_INSN) {
+        e.fmt = x->nreg;
+        e.hw_opcode = x->reg_num;
+        return e;
     }
-    return 0;
+    e = *amd_enc_ent(A, mi->op);
+    if ((mi->flags & AMD_FLAG_E64) == 0) return e;
+    if (e.fmt == AMD_FMT_VOP2) e.hw_opcode = (uint16_t)(e.hw_opcode + 0x100);
+    else if (e.fmt == AMD_FMT_VOP1)
+        e.hw_opcode = (uint16_t)(e.hw_opcode + (A->target <= AMD_TARGET_GFX942 ? 0x140 : 0x180));
+    else if (e.fmt != AMD_FMT_VOPC) return e;
+    e.fmt = AMD_FMT_VOP3;
+    return e;
 }
 
 /* ---- Format Encoders ---- */
+
+amd_wait_t amd_wmax(amd_target_t t)
+{
+    amd_wait_t w = { 63, 7, 63 };
+    if (t <= AMD_TARGET_GFX942) w.lg = 15;
+    return w;
+}
+
+uint16_t amd_wput(amd_target_t t, amd_wait_t w)
+{
+    /* GFX11 waitcnt SIMM16: [15:10]=vmcnt [9:4]=lgkmcnt [3:0]=expcnt */
+    if (t >= AMD_TARGET_GFX1100) return (uint16_t)((w.vm << 10) | (w.lg << 4) | w.ex);
+    /* per CDNA3 12.5 S_WAITCNT: SIMM16[11:8] = LGKMcnt */
+    /* GFX10 waitcnt SIMM16 (verified against llvm-mc):
+       [15:14]=vmcnt[5:4] [13:8]=lgkmcnt[5:0] [6:4]=expcnt[2:0] [3:0]=vmcnt[3:0] */
+    return (uint16_t)(((w.vm >> 4) << 14) | (w.lg << 8) | (w.ex << 4) | (w.vm & 15));
+}
 
 static void encode_sop2(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
 {
     /* [31:30]=10 [29:23]=OP [22:16]=SDST [15:8]=SSRC1 [7:0]=SSRC0 */
     uint32_t literal = 0;
     int need_lit = 0;
-    uint8_t sdst = (mi->num_defs > 0) ? encode_sdst(&mi->operands[0]) : 0;
-    uint8_t ssrc0 = encode_ssrc(&mi->operands[mi->num_defs], &literal, &need_lit);
+    uint8_t sdst = (mi->num_defs > 0) ? encode_sdst(A, &mi->operands[0]) : 0;
+    uint8_t ssrc0 = encode_ssrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit);
     uint8_t ssrc1 = (mi->num_uses > 1) ?
-                    encode_ssrc(&mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
+                    encode_ssrc(A, mi->op, &mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
 
     uint32_t dw = (2u << 30) | ((uint32_t)(hw_op & 0x7F) << 23) |
                   ((uint32_t)sdst << 16) | ((uint32_t)ssrc1 << 8) | ssrc0;
@@ -138,9 +168,9 @@ static void encode_sop1(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     /* [31:23]=101111101 [22:16]=SDST [15:8]=OP [7:0]=SSRC0 */
     uint32_t literal = 0;
     int need_lit = 0;
-    uint8_t sdst = (mi->num_defs > 0) ? encode_sdst(&mi->operands[0]) : 0;
+    uint8_t sdst = (mi->num_defs > 0) ? encode_sdst(A, &mi->operands[0]) : 0;
     uint8_t ssrc0 = (mi->num_uses > 0) ?
-                    encode_ssrc(&mi->operands[mi->num_defs], &literal, &need_lit) : 0;
+                    encode_ssrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit) : 0;
 
     uint32_t dw = 0xBE800000u | ((uint32_t)sdst << 16) |
                   ((uint32_t)(hw_op & 0xFF) << 8) | ssrc0;
@@ -153,9 +183,9 @@ static void encode_sopc(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     /* [31:23]=101111110 [22:16]=OP [15:8]=SSRC1 [7:0]=SSRC0 */
     uint32_t literal = 0;
     int need_lit = 0;
-    uint8_t ssrc0 = encode_ssrc(&mi->operands[0], &literal, &need_lit);
+    uint8_t ssrc0 = encode_ssrc(A, mi->op, &mi->operands[0], &literal, &need_lit);
     uint8_t ssrc1 = (mi->num_uses > 1) ?
-                    encode_ssrc(&mi->operands[1], &literal, &need_lit) : 0;
+                    encode_ssrc(A, mi->op, &mi->operands[1], &literal, &need_lit) : 0;
 
     uint32_t dw = 0xBF000000u | ((uint32_t)(hw_op & 0x7F) << 16) |
                   ((uint32_t)ssrc1 << 8) | ssrc0;
@@ -167,31 +197,11 @@ static void encode_sopp(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
 {
     /* [31:23]=101111111 [22:16]=OP [15:0]=SIMM16 */
     uint16_t simm16 = 0;
-    if (mi->op == AMD_S_WAITCNT) {
-        uint16_t vm   = 63;   /* max: don't wait */
-        uint16_t lgkm = 63;
-        uint16_t exp  = 7;
-        if (mi->flags & AMD_WAIT_VMCNT0)   vm   = 0;
-        if (mi->flags & AMD_WAIT_LGKMCNT0) lgkm = 0;
-
-        if (A->target <= AMD_TARGET_GFX942) {
-            /* per CDNA3 12.5 S_WAITCNT: SIMM16[11:8] = LGKMcnt */
-            uint16_t lg9 = (lgkm > 15) ? 15 : lgkm;
-            simm16 = (uint16_t)(((vm >> 4) & 0x3) << 14) |
-                     (uint16_t)((lg9 & 0xF) << 8) |
-                     (uint16_t)((exp & 0x7) << 4) |
-                     (uint16_t)(vm & 0xF);
-        } else if (A->target <= AMD_TARGET_GFX1030) {
-            /* GFX10 waitcnt SIMM16 (verified against llvm-mc):
-               [15:14]=vmcnt[5:4] [13:8]=lgkmcnt[5:0] [6:4]=expcnt[2:0] [3:0]=vmcnt[3:0] */
-            simm16 = (uint16_t)(((vm >> 4) & 0x3) << 14) |
-                     (uint16_t)((lgkm & 0x3F) << 8) |
-                     (uint16_t)((exp & 0x7) << 4) |
-                     (uint16_t)(vm & 0xF);
-        } else {
-            /* GFX11 waitcnt SIMM16: [15:10]=vmcnt [9:4]=lgkmcnt [3:0]=expcnt */
-            simm16 = (uint16_t)((vm << 10) | (lgkm << 4) | exp);
-        }
+    if (mi->op == AMD_S_WAITCNT && mi->num_uses == 0) {
+        amd_wait_t w = amd_wmax(A->target);   /* max: don't wait */
+        if (mi->flags & AMD_WAIT_VMCNT0)   w.vm = 0;
+        if (mi->flags & AMD_WAIT_LGKMCNT0) w.lg = 0;
+        simm16 = amd_wput(A->target, w);
     } else if (mi->num_uses > 0 && mi->operands[0].kind == MOP_LABEL) {
         /* Branch target: offset will be patched in fixup pass */
         simm16 = (uint16_t)mi->operands[0].imm;
@@ -201,6 +211,13 @@ static void encode_sopp(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
 
     uint32_t dw = 0xBF800000u | ((uint32_t)(hw_op & 0x7F) << 16) | simm16;
     emit_dword(A, dw);
+}
+
+static void encode_sopk(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
+{
+    emit_dword(A, 0xB0000000u | ((uint32_t)(hw_op & 0x1F) << 23) |
+                  ((uint32_t)encode_sdst(A, &mi->operands[0]) << 16) |
+                  ((uint32_t)mi->operands[1].imm & 0xFFFFu));
 }
 
 static void encode_smem(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
@@ -257,7 +274,7 @@ static void encode_vop1(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
                      mi->operands[0].kind == MOP_SGPR)) ?
                    (uint8_t)mi->operands[0].reg_num : 0;
     uint16_t src0 = (mi->num_uses > 0) ?
-                    encode_vsrc(&mi->operands[mi->num_defs], &literal, &need_lit) : 0;
+                    encode_vsrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit) : 0;
 
     uint32_t dw = (0x3Fu << 25) | ((uint32_t)vdst << 17) |
                   ((uint32_t)(hw_op & 0xFF) << 9) | (src0 & 0x1FF);
@@ -272,7 +289,7 @@ static void encode_vop2(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     int need_lit = 0;
     uint8_t vdst = (mi->num_defs > 0 && mi->operands[0].kind == MOP_VGPR) ?
                    (uint8_t)mi->operands[0].reg_num : 0;
-    uint16_t src0 = encode_vsrc(&mi->operands[mi->num_defs], &literal, &need_lit);
+    uint16_t src0 = encode_vsrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit);
     uint8_t vsrc1 = 0;
     if (mi->num_uses > 1 && mi->operands[mi->num_defs + 1].kind == MOP_VGPR)
         vsrc1 = (uint8_t)mi->operands[mi->num_defs + 1].reg_num;
@@ -290,12 +307,14 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     int need_lit = 0;
     uint8_t vdst = (mi->num_defs > 0) ?
                    (uint8_t)mi->operands[0].reg_num : 0;
+    if (mi->num_defs > 0 && mi->operands[0].kind == MOP_SPECIAL)
+        vdst = spnum(A, &mi->operands[0]);
     uint16_t src0 = (mi->num_uses > 0) ?
-                    encode_vsrc(&mi->operands[mi->num_defs], &literal, &need_lit) : 0;
+                    encode_vsrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit) : 0;
     uint16_t src1 = (mi->num_uses > 1) ?
-                    encode_vsrc(&mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
+                    encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
     uint16_t src2 = (mi->num_uses > 2) ?
-                    encode_vsrc(&mi->operands[mi->num_defs + 2], &literal, &need_lit) : 0;
+                    encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 2], &literal, &need_lit) : 0;
 
     uint32_t dw0, dw1;
     if (A->target <= AMD_TARGET_GFX942) {
@@ -308,8 +327,10 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
               (uint32_t)vdst;
     }
     dw1 = ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) | (src0 & 0x1FF);
+    if (need_lit && A->target <= AMD_TARGET_GFX942) A->enc_err = 1;
     emit_dword(A, dw0);
     emit_dword(A, dw1);
+    if (need_lit) emit_dword(A, literal);
 }
 
 static void encode_vopc(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
@@ -318,7 +339,7 @@ static void encode_vopc(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     uint32_t literal = 0;
     int need_lit = 0;
     uint16_t src0 = (mi->num_uses > 0) ?
-                    encode_vsrc(&mi->operands[0], &literal, &need_lit) : 0;
+                    encode_vsrc(A, mi->op, &mi->operands[0], &literal, &need_lit) : 0;
     uint8_t vsrc1 = 0;
     if (mi->num_uses > 1 && mi->operands[1].kind == MOP_VGPR)
         vsrc1 = (uint8_t)mi->operands[1].reg_num;
@@ -359,46 +380,72 @@ static void encode_ds(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     emit_dword(A, dw1);
 }
 
+void amd_flw(uint16_t op, uint8_t fmt, int based, uint8_t w[4])
+{
+    int x2 = op == AMD_GLOBAL_LOAD_DWORDX2;
+
+    w[0] = x2 ? 2 : 1;
+    w[1] = fmt != AMD_FMT_FLAT_SCR && !based ? 2 : 1;
+    w[2] = x2 || op == AMD_GLOBAL_STORE_DWORDX2 || op == AMD_GLOBAL_ATOMIC_CMPSWAP ? 2 : 1;
+    w[3] = fmt == AMD_FMT_FLAT_GBL ? 2 : 1;
+}
+
+void amd_fspl(const amd_module_t *A, const minst_t *mi, amd_flop_t *x)
+{
+    int scr = amd_enc_ent(A, mi->op)->fmt == AMD_FMT_FLAT_SCR;
+    int nv = 0;
+
+    memset(x, 0, sizeof *x);
+    if (mi->op == AMD_INSN) {
+        x->dst  = &mi->operands[0];
+        x->addr = mi->operands[1].kind == MOP_VGPR ? &mi->operands[1] : NULL;
+        x->data = &mi->operands[2];
+        x->base = mi->operands[3].kind == MOP_SGPR ? &mi->operands[3] : NULL;
+        x->off  = mi->operands[4].imm;
+        return;
+    }
+    if (mi->num_defs > 0 && mi->operands[0].kind == MOP_VGPR) x->dst = &mi->operands[0];
+    for (uint32_t k = mi->num_defs; k < (uint32_t)mi->num_defs + mi->num_uses
+                                    && k < MINST_MAX_OPS; k++) {
+        const moperand_t *op = &mi->operands[k];
+        if (op->kind == MOP_IMM) x->off = op->imm;
+        else if (op->kind == MOP_SGPR) x->base = op;
+        else if (op->kind != MOP_VGPR) continue;
+        else if (nv++ == 0) x->addr = op;
+        else x->data = op;
+    }
+    if (scr && mi->num_defs == 0 && nv == 1) {
+        x->data = x->addr;
+        x->addr = NULL;
+    }
+}
+
+static int flatok(const amd_module_t *A, const amd_flop_t *x, int scr)
+{
+    if (!scr) return x->addr != NULL;
+    if (A->target == AMD_TARGET_GFX90A || A->target == AMD_TARGET_GFX1030)
+        return (x->addr == NULL) != (x->base == NULL);
+    return 1;
+}
+
 static void encode_flat_global(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
 {
-    uint8_t vdst = 0, addr = 0, data = 0;
-    int32_t offset = 0;
-    const amd_enc_entry_t *ent = amd_enc_ent(A, mi->op);
-    int is_scratch = (ent->fmt == AMD_FMT_FLAT_SCR);
-    int is_flat = (ent->fmt == AMD_FMT_FLAT);
+    uint8_t fmt = amd_ient(A, mi).fmt;
+    int is_scratch = (fmt == AMD_FMT_FLAT_SCR);
+    int is_flat = (fmt == AMD_FMT_FLAT);
+    amd_flop_t x;
 
-    /* Extract def: VDST */
-    if (mi->num_defs > 0 && mi->operands[0].kind == MOP_VGPR)
-        vdst = (uint8_t)mi->operands[0].reg_num;
+    amd_fspl(A, mi, &x);
+    if (!flatok(A, &x, is_scratch)) { A->enc_err = 1; return; }
+
+    uint8_t vdst = x.dst ? (uint8_t)x.dst->reg_num : 0;
+    uint8_t addr = x.addr ? (uint8_t)x.addr->reg_num : 0;
+    uint8_t data = x.data ? (uint8_t)x.data->reg_num : 0;
+    int32_t offset = x.off;
+    int got_addr = x.addr != NULL;
 
     /* Default null SADDR (GFX11 default, adjusted per-target below) */
-    uint32_t saddr = 0x7C;
-
-    /* Walk use operands: 1st VGPR=addr, 2nd VGPR=data, SGPR=saddr, IMM=offset.
-     * Scratch SADDR-only stores have one VGPR (data only, no VADDR) —
-     * detect this and put the single VGPR in data, leave addr=0. */
-    uint8_t use_base = mi->num_defs;
-    int got_addr = 0;
-    int n_vgprs = 0;
-    int has_sgpr = 0;
-    for (uint8_t k = use_base; k < (uint8_t)(use_base + mi->num_uses) && k < MINST_MAX_OPS; k++) {
-        if (mi->operands[k].kind == MOP_VGPR) n_vgprs++;
-        if (mi->operands[k].kind == MOP_SGPR) has_sgpr = 1;
-    }
-    /* SADDR-only scratch store: single VGPR is data, addr=0 (off) */
-    int saddr_only_store = (is_scratch && mi->num_defs == 0 && n_vgprs == 1 && has_sgpr);
-    for (uint8_t k = use_base; k < (uint8_t)(use_base + mi->num_uses) && k < MINST_MAX_OPS; k++) {
-        const moperand_t *op = &mi->operands[k];
-        if (op->kind == MOP_VGPR) {
-            if (saddr_only_store) { data = (uint8_t)op->reg_num; }
-            else if (!got_addr) { addr = (uint8_t)op->reg_num; got_addr = 1; }
-            else { data = (uint8_t)op->reg_num; }
-        } else if (op->kind == MOP_SGPR) {
-            saddr = op->reg_num;
-        } else if (op->kind == MOP_IMM) {
-            offset = op->imm;
-        }
-    }
+    uint32_t saddr = x.base ? x.base->reg_num : 0x7C;
 
     if (A->target >= AMD_TARGET_GFX1200) {
         /* GFX12 FLAT/GLOBAL/SCRATCH: 3 dwords (96-bit)
@@ -447,14 +494,14 @@ static void encode_flat_global(amd_module_t *A, const minst_t *mi, uint16_t hw_o
         emit_dword(A, dw1);
     } else if (A->target <= AMD_TARGET_GFX1030) {
         /* GFX10 FLAT/GLOBAL/SCRATCH: 2 dwords (64-bit)
-           DW0: [31:26]=0x37 [25]=DLC [24:18]=OP(7b) [17]=SLC [16]=GLC
-                [15:14]=SEG [12:0]=OFFSET(13b signed)
+           DW0: [31:26]=0x37 [24:18]=OP(7b) [17]=SLC [16]=GLC
+                [15:14]=SEG [12]=DLC [11:0]=OFFSET(12b signed)
            DW1: [31:24]=VDST [23:16]=SADDR [15:8]=DATA [7:0]=ADDR
            Null SADDR=0x7D for both global and scratch */
         uint8_t seg = is_scratch ? 1 : 2;
         if (saddr == 0x7C) saddr = 0x7D;
 
-        uint32_t off_lo = (uint32_t)offset & 0x1FFF;
+        uint32_t off_lo = (uint32_t)offset & 0xFFF;
         uint32_t dw0 = (0x37u << 26) | ((uint32_t)(hw_op & 0x7F) << 18) |
                        ((uint32_t)seg << 14) | off_lo;
         uint32_t dw1 = ((uint32_t)vdst << 24) | ((saddr & 0xFF) << 16) |
@@ -468,7 +515,7 @@ static void encode_flat_global(amd_module_t *A, const minst_t *mi, uint16_t hw_o
                 [12:0]=OFFSET(13b signed)
            DW1: [31:24]=VDST [23:16]=SADDR [15:8]=DATA [7:0]=ADDR */
         uint8_t seg = is_scratch ? 1 : 2;
-        if (is_scratch && saddr == 0x7C) saddr = 0xFC;
+        if (is_scratch && got_addr) saddr |= 0x80;
 
         uint32_t off_lo = (uint32_t)offset & 0x1FFF;
         uint32_t dw0 = (0x37u << 26) | ((uint32_t)(hw_op & 0xFF) << 18) |
@@ -500,11 +547,11 @@ static void encode_vop3p_mai(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     uint32_t literal = 0;
     int need_lit = 0;
     uint16_t src0 = (mi->num_uses > 0) ?
-        encode_vsrc(&mi->operands[mi->num_defs], &literal, &need_lit) : 0;
+        encode_vsrc(A, mi->op, &mi->operands[mi->num_defs], &literal, &need_lit) : 0;
     uint16_t src1 = (mi->num_uses > 1) ?
-        encode_vsrc(&mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
+        encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
     uint16_t src2 = (mi->num_uses > 2) ?
-        encode_vsrc(&mi->operands[mi->num_defs + 2], &literal, &need_lit) : 0;
+        encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 2], &literal, &need_lit) : 0;
 
     /* gfx942: ACC_CD=0 (VGPR dest), CBSZ=0, ABID=0, BLGP=0,
        SRC0_ACC=0, SRC1_ACC=0 — unified register file, no AGPR faff */
@@ -512,6 +559,7 @@ static void encode_vop3p_mai(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
                    (uint32_t)vdst;
     uint32_t dw1 = ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) |
                    (src0 & 0x1FF);
+    if (need_lit) A->enc_err = 1;
     emit_dword(A, dw0);
     emit_dword(A, dw1);
 }
@@ -558,6 +606,76 @@ static void encode_gaddr(amd_module_t *A, const minst_t *mi)
     emit_dword(A, 0);
 }
 
+static uint32_t litlen(const minst_t *mi)
+{
+    for (uint32_t k = 0; k < (uint32_t)mi->num_defs + mi->num_uses && k < MINST_MAX_OPS; k++)
+        if (mi->operands[k].kind == MOP_IMM && amd_inl(mi->op, mi->operands[k].imm) == 255)
+            return 4;
+    return 0;
+}
+
+static uint32_t ilen(const amd_module_t *A, const minst_t *mi)
+{
+    if (mi->op >= AMD_OP_COUNT) return 4;
+    switch (amd_ient(A, mi).fmt) {
+    case AMD_FMT_SOP2: case AMD_FMT_SOP1: case AMD_FMT_SOPC:
+    case AMD_FMT_VOP1: case AMD_FMT_VOP2: case AMD_FMT_VOPC:
+        return 4 + litlen(mi);
+    case AMD_FMT_VOP3:
+        return 8 + litlen(mi);
+    case AMD_FMT_SMEM: case AMD_FMT_DS:
+    case AMD_FMT_VOP3P_MAI:
+        return 8;
+    case AMD_FMT_FLAT_GBL: case AMD_FMT_FLAT_SCR: case AMD_FMT_FLAT:
+        return (A->target >= AMD_TARGET_GFX1200) ? 12 : 8;
+    case AMD_FMT_GADDR:
+        return 20;
+    case AMD_FMT_PSEUDO:
+        return 0; /* no bytes */
+    default:
+        return 4;
+    }
+}
+
+uint32_t enc_one(amd_module_t *A, const minst_t *mi)
+{
+    amd_enc_entry_t e = amd_ient(A, mi);
+    uint32_t at = A->code_len;
+
+    switch (e.fmt) {
+    case AMD_FMT_SOP2: encode_sop2(A, mi, e.hw_opcode); break;
+    case AMD_FMT_SOP1: encode_sop1(A, mi, e.hw_opcode); break;
+    case AMD_FMT_SOPC: encode_sopc(A, mi, e.hw_opcode); break;
+    case AMD_FMT_SOPP: encode_sopp(A, mi, e.hw_opcode); break;
+    case AMD_FMT_SOPK: encode_sopk(A, mi, e.hw_opcode); break;
+    case AMD_FMT_SMEM: encode_smem(A, mi, e.hw_opcode); break;
+    case AMD_FMT_VOP1: encode_vop1(A, mi, e.hw_opcode); break;
+    case AMD_FMT_VOP2: encode_vop2(A, mi, e.hw_opcode); break;
+    case AMD_FMT_VOP3: encode_vop3(A, mi, e.hw_opcode); break;
+    case AMD_FMT_VOPC: encode_vopc(A, mi, e.hw_opcode); break;
+    case AMD_FMT_DS:   encode_ds(A, mi, e.hw_opcode);   break;
+    case AMD_FMT_VOP3P_MAI:
+        encode_vop3p_mai(A, mi, e.hw_opcode); break;
+    case AMD_FMT_FLAT_GBL:
+    case AMD_FMT_FLAT_SCR:
+    case AMD_FMT_FLAT:
+        encode_flat_global(A, mi, e.hw_opcode);
+        break;
+    case AMD_FMT_GADDR:
+        encode_gaddr(A, mi);
+        break;
+    case AMD_FMT_PSEUDO:
+        break;
+    case AMD_FMT_RAW:
+        emit_dword(A, (uint32_t)mi->operands[0].imm);
+        break;
+    default:
+        emit_dword(A, 0); /* placeholder */
+        break;
+    }
+    return A->code_len - at;
+}
+
 /* Instruction offsets for branch fixup */
 static uint32_t inst_offsets[AMD_MAX_MINSTS];
 static uint32_t block_offsets[AMD_MAX_MBLOCKS];
@@ -580,38 +698,7 @@ void encode_function(amd_module_t *A, uint32_t mf_idx)
             const minst_t *mi = &A->minsts[mi_idx];
             inst_offsets[mi_idx] = offset;
 
-            if (mi->op >= AMD_OP_COUNT) { offset += 4; continue; }
-            const amd_enc_entry_t *enc = amd_enc_ent(A, mi->op);
-
-            switch (enc->fmt) {
-            case AMD_FMT_SOP2: case AMD_FMT_SOP1: case AMD_FMT_SOPC:
-            case AMD_FMT_SOPP: case AMD_FMT_VOP1: case AMD_FMT_VOP2:
-            case AMD_FMT_VOPC:
-                offset += 4;
-                /* Check if a literal constant is needed */
-                for (uint8_t k = 0; k < mi->num_defs + mi->num_uses && k < MINST_MAX_OPS; k++) {
-                    if (mi->operands[k].kind == MOP_IMM && !fits_inline(mi->operands[k].imm)) {
-                        offset += 4;
-                        break;
-                    }
-                }
-                break;
-            case AMD_FMT_SMEM: case AMD_FMT_VOP3: case AMD_FMT_DS:
-            case AMD_FMT_VOP3P_MAI:
-                offset += 8;
-                break;
-            case AMD_FMT_FLAT_GBL: case AMD_FMT_FLAT_SCR: case AMD_FMT_FLAT:
-                offset += (A->target >= AMD_TARGET_GFX1200) ? 12 : 8;
-                break;
-            case AMD_FMT_GADDR:
-                offset += 20;
-                break;
-            case AMD_FMT_PSEUDO:
-                break; /* no bytes */
-            default:
-                offset += 4;
-                break;
-            }
+            offset += ilen(A, mi);
         }
     }
 
@@ -653,33 +740,7 @@ void encode_function(amd_module_t *A, uint32_t mf_idx)
                 }
             }
 
-            switch (enc->fmt) {
-            case AMD_FMT_SOP2: encode_sop2(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_SOP1: encode_sop1(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_SOPC: encode_sopc(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_SOPP: encode_sopp(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_SMEM: encode_smem(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_VOP1: encode_vop1(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_VOP2: encode_vop2(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_VOP3: encode_vop3(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_VOPC: encode_vopc(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_DS:   encode_ds(A, mi, enc->hw_opcode);   break;
-            case AMD_FMT_VOP3P_MAI:
-                encode_vop3p_mai(A, mi, enc->hw_opcode); break;
-            case AMD_FMT_FLAT_GBL:
-            case AMD_FMT_FLAT_SCR:
-            case AMD_FMT_FLAT:
-                encode_flat_global(A, mi, enc->hw_opcode);
-                break;
-            case AMD_FMT_GADDR:
-                encode_gaddr(A, mi);
-                break;
-            case AMD_FMT_PSEUDO:
-                break;
-            default:
-                emit_dword(A, 0); /* placeholder */
-                break;
-            }
+            (void)enc_one(A, mi);
         }
     }
 }
