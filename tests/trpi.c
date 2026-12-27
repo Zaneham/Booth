@@ -1032,10 +1032,8 @@ TH_REG("rpi", 34, "the Tensix host is told its element count", rpi34)
 static void rpi35(void)
 {
     static const char *const src =
-        "__global__ void k(int *o, int m){ int r = 0;\n"
-        "  switch (m) { case 0: r = 7; break; case 1: r = 9; break;\n"
-        "               default: r = -1; }\n"
-        "  o[0] = r; }\n";
+        "__global__ void k(int *o, int m)\n"
+        "{ o[0] = __syncthreads_count(m); }\n";
     static const char *const hosts[] = { "--cpu", "--rv64", NULL };
     const char *path = scratch("rpi35.cu", src);
     char cmd[512];
@@ -6707,14 +6705,16 @@ static void rpi332(void)
         "__global__ void k(int *o, int n)\n"
         "{ int i = threadIdx.x; o[i] = s7(i, n, i + 1, i + 2, i + 3, i + 4, i + 5); }\n");
     char cmd[512];
+    int32_t o[8];
 
     CHNE(path, NULL);
     snprintf(cmd, sizeof cmd, "%s --cpu %s -o build/rpi332.o", BC_BIN, path);
-    CHNE(th_run(cmd, obuf, (int)sizeof obuf), 0);
-    CHNE(strstr(obuf, "E541"), NULL);
+    CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+    CHECK(rpi_run("build/rpi332.o", "k", "i32:5", o));
+    for (int t = 0; t < 8; t++) CHEQ(o[t], t > 5 ? 2 * t + 3 : 3 * t + 12);
     PASS();
 }
-TH_REG("rpi", 332, "a device call with too many args refuses", rpi332)
+TH_REG("rpi", 332, "a device call spills its extra args", rpi332)
 
 /* #237: a bra whose target is the instruction after it did nothing */
 static void rpi333(void)
