@@ -752,3 +752,54 @@ static void iss381(void)
     PASS();
 }
 TH_REG("iss", 381, "a device assert traps when it fails", iss381)
+
+static uint64_t rd_le(const uint8_t *p, int n)
+{
+    uint64_t v = 0;
+    while (n-- > 0) v = v << 8 | p[n];
+    return v;
+}
+
+/* The name of symbol i in a --cpu or --rv64 object, or for i = 0 the name the
+ * first relocation points at. Sections 2, 4 and 5 are .rela.text, .symtab and
+ * .strtab. */
+static const char *sym_nm(const uint8_t *o, uint64_t i)
+{
+    const uint8_t *sh = o + rd_le(o + 0x28, 8);
+    uint64_t rel = rd_le(sh + 2 * 64 + 0x18, 8);
+    uint64_t sym = rd_le(sh + 4 * 64 + 0x18, 8);
+    uint64_t str = rd_le(sh + 5 * 64 + 0x18, 8);
+
+    if (i == 0) i = rd_le(o + rel + 12, 4);
+    return (const char *)o + str + rd_le(o + sym + 24 * i, 4);
+}
+
+static void iss354(void)
+{
+    static const char *const be[] = { "--cpu", "--rv64" };
+    static uint8_t obj[8192];
+    int32_t o[8];
+
+    CHECK(is_run("tests/iss354.cu", "first", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], i + 10);
+    CHECK(is_run("tests/iss354.cu", "second", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], i + 20);
+
+    for (int i = 0; i < 2; i++) {
+        char cmd[256];
+        FILE *f;
+
+        snprintf(cmd, sizeof cmd, "%s %s -DLIBM tests/iss354.cu -o build/iss354.o", BC_BIN, be[i]);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        f = fopen("build/iss354.o", "rb");
+        CHECK(f != NULL);
+        CHECK(fread(obj, 1, sizeof obj, f) > 64);
+        fclose(f);
+        CHSTR(sym_nm(obj, 1), "first");
+        CHSTR(sym_nm(obj, 2), "second");
+        CHSTR(sym_nm(obj, 3), "third");
+        CHSTR(sym_nm(obj, 0), "cosf");
+    }
+    PASS();
+}
+TH_REG("iss", 354, "every kernel of a file gets a CPU symbol", iss354)

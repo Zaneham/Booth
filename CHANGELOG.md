@@ -91,6 +91,9 @@ Booth — Changelog
   `__ffs` or `__brev` is promoted to `int` first
   (Dan, 2026-12-24)
 
+- #354: every kernel of a file can be called by name in a `--cpu` or `--rv64`
+  object, not just the first (Kaan, 2026-12-27)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
