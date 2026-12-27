@@ -32,6 +32,8 @@ iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss325 cdna gfx90a on cpu: the front end refused k
 iss325 rdna gfx1030 on cpu: the front end refused k
 iss341 nvidia kath refuses cubin
+iss381 cdna gfx90a on cpu: the front end refused k
+iss381 rdna gfx1030 on cpu: the front end refused k
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
 many_args rdna gfx1030 on cpu disagrees with ptx

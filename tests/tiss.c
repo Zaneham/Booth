@@ -736,3 +736,19 @@ static void iss245(void)
     PASS();
 }
 TH_REG("iss", 245, "triton types and constexprs come from use", iss245)
+
+static void iss381(void)
+{
+    int32_t o[8];
+
+    CHEQ(th_run(BC_BIN " --ir tests/iss381.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "    trap") != NULL);
+    CHEQ(th_run(BC_BIN " --ir -DNDEBUG tests/iss381.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "    trap") == NULL);
+
+    CHECK(is_run("tests/iss381.cu", "k i32:8", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], i + 100);
+    CHECK(!is_run("tests/iss381.cu", "k i32:5", o));
+    PASS();
+}
+TH_REG("iss", 381, "a device assert traps when it fails", iss381)
