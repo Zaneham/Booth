@@ -27,8 +27,6 @@ hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 htfn cdna gfx90a on cpu disagrees with ptx
 htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 i1esc nvidia ptx on emu: the emulator: emulated, 9 problems
-int_lit_chk cdna gfx90a on cpu disagrees with ptx
-int_lit_chk rdna gfx1030 on cpu disagrees with ptx
 iss197 ampere sm80 on cpu: the front end refused k
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
@@ -97,8 +95,6 @@ rv_switch ampere sm80 on emu: the emulator: emulated, 2 problems
 rv_switch cdna gfx90a on cpu disagrees with ptx
 rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
-sass_bits cdna gfx90a on cpu disagrees with ptx
-sass_bits rdna gfx1030 on cpu disagrees with ptx
 sret cdna gfx90a on cpu disagrees with ptx
 sret nvidia ptx on emu: the emulator: emulated, 14 problems
 sret rdna gfx1030 on cpu disagrees with ptx

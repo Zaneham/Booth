@@ -1358,3 +1358,28 @@ static void iss375(void)
     PASS();
 }
 TH_REG("iss", 375, "#375 amd lanes count their own trips", iss375)
+
+static void iss426(void)
+{
+    char cmd[256];
+
+    for (int i = 0; i < 4; i++) {
+        int one = 0, low = 0;
+        int w = snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --%s tests/iss426.cu "
+                         "-o build/iss426.hsaco", BC_BIN, is_tgt[i]);
+        CHECK(w > 0 && (size_t)w < sizeof cmd);
+        remove("build/iss426.hsaco");
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        size_t n = is_file("build/iss426.hsaco");
+        CHECK(n > 64);
+        for (size_t at = 0; at + 4 <= n; at += 4) {
+            const unsigned char *b = (const unsigned char *)sbuf + at;
+            if (b[1] != 0x02 || b[3] != 0x7E) continue;
+            if (b[0] == 0xC1) one = 1;
+            if (b[0] == 0xD0) low = 1;
+        }
+        CHECK(one && low);
+    }
+    PASS();
+}
+TH_REG("iss", 426, "amd writes -1 as -1", iss426)

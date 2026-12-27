@@ -118,6 +118,8 @@ Booth — Changelog
   (Raahil Russell, 2026-12-24)
 - #417: AMD phi copies are placed and ordered correctly, and the nop for every
   phi is gone (Zane Hambly, 2026-12-27)
+- #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
+  as 64 (Zane Hambly, 2026-12-28)
 
 ### Tenstorrent
 
