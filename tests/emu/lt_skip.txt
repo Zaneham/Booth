@@ -34,6 +34,12 @@ iss325 rdna gfx1030 on cpu: the front end refused k
 iss341 nvidia kath refuses cubin
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
+iss384 cdna gfx90a on cpu disagrees with ptx
+iss384 rdna gfx1030 on cpu disagrees with ptx
+iss385 cdna gfx90a on cpu disagrees with ptx
+iss385 rdna gfx1030 on cpu disagrees with ptx
+iss386 cdna gfx90a on cpu disagrees with ptx
+iss386 rdna gfx1030 on cpu disagrees with ptx
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
 many_args rdna gfx1030 on cpu disagrees with ptx
