@@ -1940,12 +1940,13 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
     moperand_t ops[MINST_MAX_OPS];
     ops[0] = mop_vreg((uint16_t)vr, div);
 
-    /* PHI operands are (block, value) pairs. Encode up to 2 pairs inline.
+    /* PHI operands are (block, value) pairs. An instruction has room for 2,
+     * so a phi with more is several PSEUDO_PHIs of the same vreg.
      * Backedge values (from later blocks) may not be mapped yet —
      * pre-allocate their vregs so the phi copy has something to point at.
      * Like laying out runway lights before the plane's been built. */
     uint8_t npairs = 0;
-    for (uint32_t k = 0; k + 1 < nops && npairs < 2; k += 2, npairs++) {
+    for (uint32_t k = 0; k + 1 < nops; k += 2) {
         uint32_t pred_blk = get_op(I, k);
         uint32_t pred_val = get_op(I, k + 1);
         if (pred_blk >= BIR_MAX_BLOCKS) continue;
@@ -1955,8 +1956,13 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
             if (pi < BIR_MAX_INSTS && S.amd->val_vreg[pi] == 0xFFFFFFFF)
                 map_bir_val(pi, div);
         }
+        if (npairs == 2) {
+            emit_minst(AMD_PSEUDO_PHI, 1, 4, ops, 0);
+            npairs = 0;
+        }
         ops[1 + npairs * 2] = mop_label(S.block_map[pred_blk]);
         ops[2 + npairs * 2] = resolve_val(pred_val, div);
+        npairs++;
     }
     emit_minst(AMD_PSEUDO_PHI, 1, (uint8_t)(npairs * 2), ops, 0);
 }
