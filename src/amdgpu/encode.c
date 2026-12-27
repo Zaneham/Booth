@@ -37,7 +37,7 @@ static uint8_t encode_ssrc(const moperand_t *op, uint32_t *literal, int *need_li
     case MOP_IMM:
         if (fits_inline(op->imm)) {
             if (op->imm >= 0) return (uint8_t)(128 + op->imm);
-            return (uint8_t)(192 + (-op->imm - 1));
+            return (uint8_t)(193 + (-op->imm - 1));
         }
         *literal = (uint32_t)op->imm;
         *need_lit = 1;
@@ -63,7 +63,7 @@ static uint16_t encode_vsrc(const moperand_t *op, uint32_t *literal, int *need_l
     case MOP_IMM:
         if (fits_inline(op->imm)) {
             if (op->imm >= 0) return (uint16_t)(128 + op->imm);
-            return (uint16_t)(192 + (-op->imm - 1));
+            return (uint16_t)(193 + (-op->imm - 1));
         }
         *literal = (uint32_t)op->imm;
         *need_lit = 1;
