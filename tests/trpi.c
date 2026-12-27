@@ -6801,3 +6801,60 @@ static void rpi340(void)
     PASS();
 }
 TH_REG("rpi", 340, "#187 a loop-carried Triton tile refuses", rpi340)
+
+static size_t rpismr(const char *mode, const char *fl, const char *cu,
+                     const char *out, unsigned char *b, size_t max)
+{
+    char   cmd[512];
+    size_t n;
+    FILE  *f;
+
+    remove(out);
+    snprintf(cmd, sizeof cmd, "%s %s %s %s -o %s", BC_BIN, mode, fl, cu, out);
+    if (th_run(cmd, obuf, (int)sizeof obuf) != 0) return 0;
+    f = fopen(out, "rb");
+    if (f == NULL) return 0;
+    n = fread(b, 1, max, f);
+    fclose(f);
+    return n;
+}
+
+static void rpi341(void)
+{
+    static const struct { const char *fl, *tgt; unsigned sm; } t[] = {
+        { "",       ".target sm_89", 89 },
+        { "--sm80", ".target sm_80", 80 },
+        { "--sm86", ".target sm_86", 86 },
+        { "--sm89", ".target sm_89", 89 }
+    };
+    static unsigned char a[65536], b[65536];
+    const char *cu = "examples/cmake/vadd.cu";
+    size_t na = rpismr("--nvidia-cubin", "", cu, "build/rpi341.cubin",
+                       a, sizeof a);
+
+    CHECK(na > 64 && na < sizeof a);
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        size_t n = rpismr("--nvidia-ptx", t[i].fl, cu, "build/rpi341.ptx",
+                          b, sizeof b - 1);
+        int    d = 0;
+
+        CHECK(n > 0);
+        b[n] = '\0';
+        CHNE(strstr((char *)b, t[i].tgt), NULL);
+        n = rpismr("--nvidia-cubin", t[i].fl, cu, "build/rpi341.cubin",
+                   b, sizeof b);
+        CHEQ(n, na);
+        CHEQ(b[49], t[i].sm);
+        for (size_t k = 0; k < n; k++) {
+            if (a[k] == b[k]) continue;
+            CHEQ(a[k], 89);
+            CHEQ(b[k], t[i].sm);
+            d++;
+        }
+        CHEQ(d, t[i].sm == 89 ? 0 : 2);
+    }
+    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi341.cubin",
+                b, sizeof b), 0);
+    PASS();
+}
+TH_REG("rpi", 341, "--sm80 and --sm86 stamp the PTX and the cubin", rpi341)
