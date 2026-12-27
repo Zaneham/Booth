@@ -88,6 +88,12 @@
 #define LM_EXCL         64
 #define LM_NEST         512
 #define MAX_VTY         48
+#define MAX_MTQ         512
+#define MAX_MTB         1024
+#define MT_KEYR         32
+#define MAX_LCX         1024
+
+enum { MT_OFF, MT_SIG, MT_BODY };
 
 /* ---- Internal Types ---- */
 
@@ -257,6 +263,11 @@ typedef struct {
     int         gsrc;
     int         tdo;
     int         tdn;
+    int         cbo;
+    int         cbn;
+    int         cxo;
+    int         cxn;
+    uint8_t     ctx;
     uint8_t     gen;
     uint8_t     done;
 } lam_t;
@@ -292,6 +303,24 @@ typedef struct {
 } fwfr_t;
 
 typedef struct {
+    uint32_t    fn;
+    uint32_t    fidx;
+    uint32_t    rec;
+    int         bo;
+    int         bn;
+    char        cls[64];
+    char        sym[128];
+} mtq_t;
+
+typedef struct {
+    uint32_t    nd[BC_MAX_ARGS];
+    uint32_t    v[BC_MAX_ARGS];
+    uint32_t    ty[BC_MAX_ARGS];
+    uint8_t     lv[BC_MAX_ARGS];
+    int         n;
+} mtav_t;
+
+typedef struct {
     const parser_t  *P;
     bir_module_t    *M;
     const char      *src;
@@ -311,6 +340,8 @@ typedef struct {
     char            ensc[48];  /* scope of the enum being collected */
     cexp_t          cexps[MAX_CEXPS];
     int             ncexp;
+    int             ncxg;
+    int             ncxh;
     cagg_t          cags[MAX_CAGG];
     int             ncag;
     sdm_t           sdms[MAX_SDM];
@@ -343,6 +374,9 @@ typedef struct {
     typedef_def_t   tdsn[MAX_TDSN];
     int             ntdsn;
     int             ntdf;
+    cexp_t          lcx[MAX_LCX];
+    int             nlcx;
+    int             ncxf;
     alia_t          alia[MAX_ALIAS];
     int             nalia;
     int             adep;
@@ -360,6 +394,8 @@ typedef struct {
     int             cidep;
     struct { char key[256]; char sym[128]; } cins[MAX_CINS];
     int             ncins;
+    binding_t       cib[MAX_CINS][MAX_CARG];
+    int             cibn[MAX_CINS];
     char            covr[144];
     int             clow;
     binding_t       bindings[MAX_BIND];
@@ -420,7 +456,6 @@ typedef struct {
     lam_t           lams[MAX_LAMS];
     char            lex[LM_EXCL][64];
     int             nlam;
-    int             ldrn;
 
     tgent_t         tags[MAX_TAGS];
     int             ntags;
@@ -447,6 +482,20 @@ typedef struct {
 
     uint32_t        srdst;
     uint32_t        srdty;
+
+    mtq_t           mtq[MAX_MTQ];
+    int             nmtq;
+    binding_t       mtb[MAX_MTB];
+    int             nmtb;
+    binding_t       mnb[MAX_TPARM];
+    int             mton;
+    int             mtuse;
+    uint32_t        ford[BIR_MAX_FUNCS];
+    uint32_t        fnew[BIR_MAX_FUNCS];
+    int             mtm;
+    uint32_t        mtfx;
+    uint32_t        atn;
+    uint32_t        att;
 } lower_t;
 
 typedef struct {
@@ -2235,6 +2284,14 @@ static void tkfn(lower_t *L, const char *cname, uint32_t func_n,
 static int qtsym(lower_t *L, char *cnm, size_t cz, uint32_t cal);
 static int tinst(lower_t *L, uint32_t node, const char *cname,
                  const binding_t *nb, int ntp, uint32_t func_n);
+static int texpl(lower_t *L, uint32_t cal, binding_t *nb, int ntp);
+static int tdpar(lower_t *L, uint32_t pnn, binding_t *nb, int ntp,
+                 const uint32_t *av, int na, int *aio);
+static int tdflt(lower_t *L, binding_t *nb, int ntp);
+static int tguess(const binding_t *nb, int ntp);
+static int tmang(lower_t *L, const char *cname, int slot,
+                 char *out, size_t oz);
+static uint32_t tpeel(const lower_t *L, uint32_t t, int dep);
 static int cfold(lower_t *L, uint32_t node, cval_t *out);
 static uint32_t pdfn(const lower_t *L, uint32_t p);
 static int cfrun(lower_t *L, uint32_t st, cval_t *out, int *don);
@@ -2400,8 +2457,11 @@ static int tgfnd(const lower_t *L, const char *nm, int64_t *v)
 
 static int cfind(lower_t *L, const char *name, cexp_t **out)
 {
+    int q = strstr(name, "::") != NULL;
+
     for (int i = L->ncexp - 1; i >= 0; i--)
-        if (strcmp(L->cexps[i].name, name) == 0) {
+        if ((q || i < L->ncxg || i >= L->ncxh)
+            && strcmp(L->cexps[i].name, name) == 0) {
             *out = &L->cexps[i];
             return 1;
         }
@@ -5234,6 +5294,19 @@ static int rflat(const lower_t *L, uint32_t t)
         && L->M->types[t].kind != BIR_TYPE_ARRAY;
 }
 
+static uint32_t apld(const lower_t *L, uint32_t ref, uint32_t ty);
+
+static uint32_t ragg(const lower_t *L, uint32_t val, uint32_t want, int cst)
+{
+    uint32_t vt;
+
+    if (!cst || rflat(L, want) || val == BIR_VAL_NONE) return BIR_VAL_NONE;
+    vt = ref_type(L, val);
+    if (is_ptr_type(L, vt))
+        return ptr_inner(L, vt) == want ? val : BIR_VAL_NONE;
+    return vt == want ? apld(L, val, want) : BIR_VAL_NONE;
+}
+
 static uint32_t rtmp(lower_t *L, uint32_t val, uint32_t want)
 {
     uint32_t pt, al, sr;
@@ -5270,6 +5343,10 @@ static uint32_t rbind(lower_t *L, uint32_t anode, uint32_t want,
         set_op(L, ld, 0, a);
         return rtmp(L, BIR_MAKE_VAL(ld), want);
     }
+    if (cst && !rflat(L, want)) {
+        a = ragg(L, lower_expr(L, anode), want, cst);
+        if (a != BIR_VAL_NONE) return a;
+    }
     if (!cst || !rflat(L, want)) {
         lower_error(L, anode, BC_E148, who);
         return BIR_VAL_NONE;
@@ -5294,6 +5371,8 @@ static uint32_t rfit(lower_t *L, uint32_t anode, uint32_t val, int lv,
         return BIR_VAL_NONE;
     }
     if (!lv) {
+        at = ragg(L, val, want, cst);
+        if (at != BIR_VAL_NONE) return at;
         if (!cst || !rflat(L, want)) {
             lower_error(L, anode, BC_E148, who);
             return BIR_VAL_NONE;
@@ -6002,6 +6081,33 @@ static int tdput(lower_t *L, const lam_t *m)
     return 1;
 }
 
+static int cxsnp(lower_t *L, uint32_t lam, lam_t *m)
+{
+    m->cxo = L->nlcx;
+    m->cxn = 0;
+    for (int i = L->ncxf; i < L->ncexp; i++) {
+        if (L->nlcx >= MAX_LCX) {
+            lower_error(L, lam, BC_E030,
+                        "more local constants in lambdas than Booth holds");
+            return 0;
+        }
+        L->lcx[L->nlcx++] = L->cexps[i];
+        m->cxn++;
+    }
+    return 1;
+}
+
+static int cxput(lower_t *L, const lam_t *m)
+{
+    if (L->ncexp + m->cxn > MAX_CEXPS) {
+        lower_error(L, m->ast, BC_E130, MAX_CEXPS);
+        return 0;
+    }
+    for (int i = 0; i < m->cxn; i++)
+        L->cexps[L->ncexp++] = L->lcx[m->cxo + i];
+    return 1;
+}
+
 static int lmake(lower_t *L, uint32_t lam, uint32_t *aout)
 {
     const ast_node_t *ln = ND(L, lam);
@@ -6028,7 +6134,7 @@ static int lmake(lower_t *L, uint32_t lam, uint32_t *aout)
     memset(m, 0, sizeof *m);
     m->ast = lam;
 
-    if (!tdsnp(L, lam, m)) return -1;
+    if (!tdsnp(L, lam, m) || !cxsnp(L, lam, m)) return -1;
     if (!lsig(L, lam, m) || !lcaps(L, lam, m)) return -1;
 
     fld[0] = m->ncap ? m->cty[0] : bir_type_int(L->M, 8);
@@ -6080,7 +6186,7 @@ static int lfind(lower_t *L, uint32_t node, uint32_t *cptr)
         }
         if (s && s->is_alloca && s->type) {
             for (int i = 0; i < L->nlam; i++)
-                if (!L->lams[i].gen && L->lams[i].cst == s->type) {
+                if (!L->lams[i].gsrc && L->lams[i].cst == s->type) {
                     *cptr = BIR_MAKE_VAL(s->ref);
                     return i;
                 }
@@ -6142,6 +6248,26 @@ static int lgmake(lower_t *L, uint32_t node, int gi, const uint32_t *pt,
     return li;
 }
 
+static int lgpk(lower_t *L, uint32_t node, const lam_t *m, uint32_t a, int na,
+                uint32_t *an, uint32_t *av, uint32_t *at, int64_t *tv,
+                const char *who)
+{
+    int got = pk_exp(L, a, av + na, LM_PARM - na);
+
+    for (int k = na; k < na + got; k++) {
+        if (av[k] == BIR_VAL_NONE) return -1;
+        if (m->rfm & (1u << (k + 1))) {
+            lower_error(L, node, BC_E148, who);
+            return -1;
+        }
+        an[k] = ND(L, a)->first_child;
+        tv[k] = 0;
+        at[k] = m->amsk & (1u << k) ? ref_type(L, av[k])
+              : k < m->np ? m->pty[k] : 0;
+    }
+    return got;
+}
+
 static int lgdeduc(lower_t *L, uint32_t node, lam_t *m, uint32_t arg,
                    uint32_t *an, uint32_t *av, uint32_t *at, int64_t *tv,
                    uint32_t *tmo, const char *who)
@@ -6154,6 +6280,14 @@ static int lgdeduc(lower_t *L, uint32_t node, lam_t *m, uint32_t arg,
         an[na] = a;
         tv[na] = 0;
         av[na] = BIR_VAL_NONE;
+        if (ND(L, a)->type == AST_PACK_EXP) {
+            int got = lgpk(L, node, m, a, na, an, av, at, tv, who);
+
+            if (got < 0) return -1;
+            na += got;
+            a = ND(L, a)->next_sibling;
+            continue;
+        }
         if ((m->amsk & (1u << na)) && tgval(L, a, &v)) {
             tm |= 1u << na;
             tv[na] = v;
@@ -6244,6 +6378,25 @@ static uint32_t lcall(lower_t *L, uint32_t fidx, uint32_t cptr,
     return BIR_MAKE_VAL(inst);
 }
 
+static int lpack(lower_t *L, uint32_t arg, const lam_t *m, uint32_t *args,
+                 int na, const char *who)
+{
+    uint32_t pat = ND(L, arg)->first_child;
+    int got = pk_exp(L, arg, args + na, LM_PARM - na);
+
+    for (int k = na; k < na + got; k++) {
+        if (args[k] == BIR_VAL_NONE) return -1;
+        if (k >= m->np) continue;
+        if (m->rfm & (1u << (k + 1)))
+            args[k] = rfit(L, pat, args[k], 0, m->pbs[k],
+                           (int)((m->rfq >> (k + 1)) & 1u), who);
+        else
+            args[k] = stfit(L, args[k], m->pty[k], pat);
+        if (args[k] == BIR_VAL_NONE) return -1;
+    }
+    return got;
+}
+
 static uint32_t lemit(lower_t *L, uint32_t node, int li, uint32_t cptr,
                       uint32_t arg)
 {
@@ -6265,6 +6418,13 @@ static uint32_t lemit(lower_t *L, uint32_t node, int li, uint32_t cptr,
     }
 
     while (arg && na < LM_PARM) {
+        if (ND(L, arg)->type == AST_PACK_EXP) {
+            int got = lpack(L, arg, m, args, na, nm);
+            if (got < 0) return BIR_VAL_NONE;
+            na += got;
+            arg = ND(L, arg)->next_sibling;
+            continue;
+        }
         if (m->rfm & (1u << (na + 1)))
             args[na] = rbind(L, arg, m->pbs[na],
                              (int)((m->rfq >> (na + 1)) & 1u), nm);
@@ -6340,7 +6500,7 @@ static void lambody(lower_t *L, int li)
     bir_func_t *F = &L->M->funcs[m->fidx];
     uint32_t body = 0, entry;
     uint32_t cpt = bir_type_ptr(L->M, m->cst, BIR_AS_PRIVATE);
-    int tsv;
+    int tsv, onb = L->nbindings, obs = L->nbbase;
 
     for (uint32_t c = ln->first_child; c; c = ND(L, c)->next_sibling)
         if (ND(L, c)->type == AST_BLOCK) body = c;
@@ -6356,7 +6516,19 @@ static void lambody(lower_t *L, int li)
     L->base_inst = L->M->num_insts;
 
     push_scope(L);
+    if (m->ctx) {
+        if (m->cbn > MAX_BIND - onb) {
+            lower_error(L, m->ast, BC_E030,
+                        "template nesting deeper than Booth binds");
+            pop_scope(L);
+            return;
+        }
+        for (int i = 0; i < m->cbn; i++)
+            L->bindings[L->nbindings++] = L->mtb[m->cbo + i];
+        L->nbbase = onb;
+    }
     (void)tdput(L, m);
+    (void)cxput(L, m);
     lprol(L, m, cpt);
     tsv = L->ntags;
     for (int i = 0; i < m->np; i++)
@@ -6376,23 +6548,22 @@ static void lambody(lower_t *L, int li)
             emit(L, BIR_UNREACHABLE, bir_type_void(L->M), 0, 0);
     }
     pop_scope(L);
+    L->nbbase = obs;
+    L->nbindings = onb;
     F->total_insts = L->M->num_insts - L->base_inst;
 }
 
-static void ldrain(lower_t *L)
+static void ldrain(lower_t *L, int base)
 {
-    if (L->ldrn) return;
-    L->ldrn = 1;
     KA_GUARD(g, MAX_LAMS + 1u);
     while (g--) {
         int li = -1;
-        for (int i = 0; i < L->nlam; i++)
+        for (int i = base; i < L->nlam; i++)
             if (!L->lams[i].done) { li = i; break; }
         if (li < 0) break;
         L->lams[li].done = 1;
         lambody(L, li);
     }
-    L->ldrn = 0;
 }
 
 
@@ -6513,6 +6684,8 @@ static uint32_t vsimd(lower_t *L, int mode, int sub, uint32_t a, uint32_t b)
     return vpack(L, o);
 }
 
+static int ocobj(lower_t *L, uint32_t cal);
+
 static uint32_t mtmp(lower_t *L, uint32_t node)
 {
     uint32_t rv, rt, rp, al, sv;
@@ -6524,6 +6697,10 @@ static uint32_t mtmp(lower_t *L, uint32_t node)
     rt = ref_type(L, rv);
     if (rt < L->M->num_types && L->M->types[rt].kind == BIR_TYPE_PTR)
         return rv;
+    if (ocobj(L, node) && ND(L, node)->type == AST_CAST) {
+        al = apld(L, rv, rt);
+        if (al != BIR_VAL_NONE) return al;
+    }
     rp = bir_type_ptr(L->M, rt, BIR_AS_PRIVATE);
     al = emalc(L, BIR_ALLOCA, rp, 0);
     sv = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
@@ -6560,37 +6737,524 @@ static int ocnst(lower_t *L, uint32_t cal)
     return s ? s->cst : -1;
 }
 
-static int omtpl(lower_t *L, int si)
+static void lfbody(lower_t *L, uint32_t func_def,
+                   uint16_t cuda_flags, const char *name_override);
+static uint32_t apsrc(lower_t *L, uint32_t node, uint32_t ref, uint32_t ty);
+
+static uint32_t mtfn(const lower_t *L, uint32_t m)
 {
-    uint32_t tn, m;
+    if (ND(L, m)->type != AST_TEMPLATE_DECL) return 0;
+    for (uint32_t f = ND(L, m)->first_child; f; f = ND(L, f)->next_sibling)
+        if (ND(L, f)->type == AST_FUNC_DEF || ND(L, f)->type == AST_FUNC_DECL)
+            return f;
+    return 0;
+}
+
+static int mtnam(const lower_t *L, uint32_t f, const char *mn)
+{
+    uint32_t nn = child_at(L, f, 1);
     char raw[96], nm[96];
+
+    if (!nn || ND(L, nn)->type != AST_IDENT) return 0;
+    get_text(L, nn, raw, (int)sizeof raw);
+    if (strncmp(raw, "operator", 8) == 0)
+        normalize_op_name(raw, nm, (int)sizeof nm);
+    else
+        ncpy(nm, sizeof nm, raw);
+    return strcmp(nm, mn) == 0;
+}
+
+static int mtfit(const lower_t *L, uint32_t f, int na)
+{
+    uint32_t pv[MAX_PARM];
+    int np = collect_params(L, f, pv, MAX_PARM), nrq = 0, vg = 0;
+
+    if (np < 0) return 0;
+    for (int i = 0; i < np; i++) {
+        if (ND(L, pv[i])->d.oper.op) { vg = 1; continue; }
+        if (!(ND(L, pv[i])->qualifiers & QUAL_PDEF)) nrq++;
+    }
+    return na >= nrq && (vg || na <= np);
+}
+
+static uint32_t mtmem(const lower_t *L, int si)
+{
+    uint32_t tn;
 
     if (si < 0 || si >= L->nstructs || !L->structs[si].node) return 0;
     tn = ND(L, L->structs[si].node)->first_child;
-    if (!tn) return 0;
-    for (m = ND(L, tn)->next_sibling; m; m = ND(L, m)->next_sibling) {
-        if (ND(L, m)->type != AST_TEMPLATE_DECL) continue;
-        for (uint32_t f = ND(L, m)->first_child; f;
-             f = ND(L, f)->next_sibling) {
-            uint32_t nn;
+    return tn ? ND(L, tn)->next_sibling : 0;
+}
 
-            if (ND(L, f)->type != AST_FUNC_DEF
-                && ND(L, f)->type != AST_FUNC_DECL) continue;
-            nn = child_at(L, f, 1);
-            if (!nn || ND(L, nn)->type != AST_IDENT) continue;
-            get_text(L, nn, raw, sizeof raw);
-            normalize_op_name(raw, nm, (int)sizeof nm);
-            if (strcmp(nm, "operator()") == 0) return 1;
+static int mtany(const lower_t *L, const char *mn)
+{
+    for (int i = 0; i < L->nstructs; i++)
+        for (uint32_t m = mtmem(L, i); m; m = ND(L, m)->next_sibling) {
+            uint32_t f = mtfn(L, m);
+
+            if (f && mtnam(L, f, mn)) return 1;
         }
+    return 0;
+}
+
+static int mtcnt(lower_t *L, uint32_t arg)
+{
+    int n = 0;
+
+    for (uint32_t a = arg; a; a = ND(L, a)->next_sibling) {
+        char nms[MAX_FPACKS][64];
+        int nn = 0, len = 1;
+
+        if (ND(L, a)->type == AST_PACK_EXP)
+            len = pk_len(L, ND(L, a)->first_child, nms, &nn, 1);
+        if (len < 0 || n + len > BC_MAX_ARGS) return -1;
+        n += len;
+    }
+    return n;
+}
+
+static int mtexa(lower_t *L, int si, const char *mn, uint32_t arg, int na)
+{
+    char cn[128];
+    uint32_t cd[OV_CAND];
+    int nc;
+
+    if (snprintf(cn, sizeof cn, "%s$%s", L->structs[si].name, mn) < 0)
+        return 0;
+    nc = fcand(L, cn, na + 1, cd, OV_CAND);
+    for (int i = 0; i < nc; i++) {
+        const bir_func_t *F = &L->M->funcs[cd[i]];
+        int ok = 1, k = 1;
+
+        for (uint32_t a = arg; a && ok; a = ND(L, a)->next_sibling, k++) {
+            uint32_t pt = ftpar(L, F->type, k), at = arg_type(L, a);
+
+            if (ND(L, a)->type == AST_PACK_EXP || !at) ok = 0;
+            else if (pt != at && ptr_inner(L, pt) != at) ok = 0;
+        }
+        if (ok) return 1;
     }
     return 0;
+}
+
+static int mtsel(lower_t *L, uint32_t node, int si, const char *mn,
+                 uint32_t arg, uint32_t *tdo, uint32_t *fno)
+{
+    int nt = 0, nv = 0, npl = 0, npv = 0, na = mtcnt(L, arg);
+
+    for (uint32_t m = mtmem(L, si); m; m = ND(L, m)->next_sibling) {
+        uint32_t f = mtfn(L, m);
+        uint32_t d = f ? f : m;
+
+        if (!f && ND(L, m)->type != AST_FUNC_DEF
+            && ND(L, m)->type != AST_FUNC_DECL) continue;
+        if (!mtnam(L, d, mn)) continue;
+        if (!f) {
+            npl++;
+            npv += mtfit(L, d, na);
+            continue;
+        }
+        nt++;
+        if (!mtfit(L, d, na)) continue;
+        nv++;
+        if (tdo) *tdo = m;
+        if (fno) *fno = f;
+    }
+    if (nt == 0 || (nv == 0 && npl > 0)) return 0;
+    if (na < 0 || nv == 0) {
+        lower_error(L, node, BC_E030,
+                    "a member template called with arguments it does not take");
+        return -1;
+    }
+    if (npv > 0 && mtexa(L, si, mn, arg, na)) return 0;
+    if (nv > 1 || npv > 0) {
+        lower_error(L, node, BC_E156, mn);
+        return -1;
+    }
+    return 1;
+}
+
+static uint32_t mtrt(const lower_t *L, uint32_t node, uint32_t v)
+{
+    uint32_t t = ref_type(L, v), in = ptr_inner(L, t), st;
+
+    if (!in || !aggt(L, in)) return t;
+    if (L->M->types[in].kind == BIR_TYPE_ARRAY)
+        return bir_type_ptr(L->M, L->M->types[in].inner,
+                            L->M->types[t].addrspace);
+    if (BIR_VAL_IS_CONST(v) || BIR_VAL_INDEX(v) >= L->M->num_insts
+        || L->M->insts[BIR_VAL_INDEX(v)].op != BIR_ALLOCA) return t;
+    if (aggv(L, node) || ND(L, node)->type == AST_CALL) return in;
+    if (ND(L, node)->type == AST_UNARY_PREFIX
+        && ND(L, node)->d.oper.op == TOK_AMP) return t;
+    st = L->sema && node < BC_MAX_NODES ? L->sema->node_types[node] : 0;
+    return st && st < L->sema->num_types
+        && L->sema->types[st].kind == STYPE_PTR ? t : 0;
+}
+
+static int mtlam(lower_t *L, uint32_t a, uint32_t ty)
+{
+    int n = L->nbindings - L->nbbase;
+
+    for (int i = 0; i < L->nlam; i++) {
+        lam_t *m = &L->lams[i];
+
+        if (!m->gen || m->cst != ty) continue;
+        if (m->ctx) return 1;
+        if (n > MAX_MTB - L->nmtb) {
+            lower_error(L, a, BC_E030,
+                        "more generic lambdas handed on than Booth holds");
+            return 0;
+        }
+        m->ctx = 1;
+        m->cbo = L->nmtb;
+        m->cbn = n;
+        for (int k = 0; k < n; k++)
+            L->mtb[L->nmtb++] = L->bindings[L->nbbase + k];
+        return 1;
+    }
+    return 1;
+}
+
+static int mtone(lower_t *L, uint32_t a, int ref, mtav_t *A)
+{
+    int k = A->n, lv = 0;
+    uint32_t lam = a, cptr = 0;
+
+    if (k >= BC_MAX_ARGS) return 0;
+    KA_GUARD(g, CE_NEST);
+    while (g-- && lam && ND(L, lam)->type == AST_PAREN)
+        lam = ND(L, lam)->first_child;
+    A->nd[k] = a;
+    if (lam && ND(L, lam)->type == AST_LAMBDA) {
+        int li = lfind(L, lam, &cptr);
+
+        if (li < 0) return 0;
+        A->v[k] = cptr;
+        A->ty[k] = L->lams[li].cst;
+        lv = 1;
+    } else {
+        A->v[k] = ref ? rlv(L, a, &lv) : lower_expr(L, a);
+        if (A->v[k] == BIR_VAL_NONE) return 0;
+        A->ty[k] = lv ? ptr_inner(L, ref_type(L, A->v[k]))
+                      : mtrt(L, a, A->v[k]);
+    }
+    A->lv[k] = (uint8_t)lv;
+    A->n++;
+    return mtlam(L, a, A->ty[k]);
+}
+
+static int mtarg(lower_t *L, uint32_t fn, uint32_t arg, mtav_t *A)
+{
+    uint32_t pv[MAX_PARM];
+    int np = collect_params(L, fn, pv, MAX_PARM);
+
+    A->n = 0;
+    for (uint32_t a = arg; a; a = ND(L, a)->next_sibling) {
+        int ref = 0, got;
+
+        if (ND(L, a)->type != AST_PACK_EXP) {
+            if (A->n < np)
+                ref = (ND(L, pv[A->n])->qualifiers & (QUAL_REF | QUAL_RREF))
+                    && !ND(L, pv[A->n])->d.oper.op;
+            if (!mtone(L, a, ref, A)) return 0;
+            continue;
+        }
+        got = pk_exp(L, a, A->v + A->n, BC_MAX_ARGS - A->n);
+        if (got < 0) return 0;
+        for (int i = 0; i < got; i++) {
+            int k = A->n;
+
+            if (A->v[k] == BIR_VAL_NONE) return 0;
+            A->nd[k] = ND(L, a)->first_child;
+            A->ty[k] = mtrt(L, A->nd[k], A->v[k]);
+            A->lv[k] = 0;
+            A->n++;
+            if (!mtlam(L, a, A->ty[k])) return 0;
+        }
+    }
+    return 1;
+}
+
+static int mtpnm(const lower_t *L, uint32_t pn, char *out, int oz)
+{
+    uint32_t ts = ND(L, pn)->first_child;
+
+    out[0] = 0;
+    if (!ts || ND(L, ts)->type != AST_TYPE_SPEC
+        || ND(L, ts)->d.btype.kind != TYPE_NAME
+        || !ND(L, ts)->first_child) return 0;
+    get_text(L, ND(L, ts)->first_child, out, oz);
+    return out[0] != 0;
+}
+
+static int mtpk(lower_t *L, uint32_t pn, binding_t *nb, int ntp,
+                const mtav_t *A, int ai)
+{
+    char tn[64];
+    int b = -1;
+
+    (void)mtpnm(L, pn, tn, (int)sizeof tn);
+    for (int k = 0; k < ntp; k++)
+        if (nb[k].is_pack && strcmp(nb[k].name, tn) == 0) b = k;
+    if (b < 0 || nb[b].pk_nt) return 0;
+    if (nb[b].fixed) ai += nb[b].npk;
+    if (ai > A->n) return 0;
+    for (; ai < A->n; ai++) {
+        uint32_t t = tpeel(L, A->ty[ai], ND(L, pn)->d.oper.flags);
+
+        if (!t || nb[b].npk >= MAX_PKELM) return 0;
+        nb[b].pk_t[nb[b].npk++] = t;
+    }
+    return 1;
+}
+
+static int mtpar(lower_t *L, uint32_t pn, binding_t *nb, int ntp,
+                 const mtav_t *A, int ai)
+{
+    uint32_t av[1], t;
+    char tn[64];
+    int k = 0, r;
+
+    if (!A->ty[ai]) return 0;
+    av[0] = A->nd[ai];
+    L->atn = av[0];
+    L->att = A->ty[ai];
+    r = tdpar(L, pn, nb, ntp, av, 1, &k);
+    L->atn = 0;
+    if (r <= 0) return 0;
+    if (!mtpnm(L, pn, tn, (int)sizeof tn)) return 1;
+    t = tpeel(L, A->ty[ai], ND(L, pn)->d.oper.flags);
+    for (int b = 0; b < ntp; b++)
+        if (nb[b].is_type && !nb[b].fixed && strcmp(nb[b].name, tn) == 0
+            && nb[b].type != t) return 0;
+    return 1;
+}
+
+static int mtcib(const lower_t *L, int si)
+{
+    for (int i = 0; i < L->ncins; i++)
+        if (strcmp(L->cins[i].sym, L->structs[si].name) == 0) return i;
+    return -1;
+}
+
+static int mtpsh(lower_t *L, const binding_t *nb, int n)
+{
+    if (n < 0 || n > MAX_BIND - L->nbindings) return 0;
+    for (int i = 0; i < n; i++) L->bindings[L->nbindings++] = nb[i];
+    return 1;
+}
+
+static int mtbnd(lower_t *L, uint32_t td, uint32_t fn, uint32_t cal, int si,
+                 const mtav_t *A, int *ntpo)
+{
+    binding_t *nb = L->mnb;
+    uint32_t pv[MAX_PARM];
+    int np = collect_params(L, fn, pv, MAX_PARM), ntp = tparm(L, td, nb);
+    int onb = L->nbindings, obs = L->nbbase, ci = mtcib(L, si), ok = 1;
+    int xhv = L->ncxh;
+
+    if (np < 0 || ntp < 0) return 0;
+    if (cal && !texpl(L, cal, nb, ntp)) return 0;
+    if (ci >= 0 && !mtpsh(L, L->cib[ci], L->cibn[ci])) return 0;
+    L->nbbase = onb;
+    L->ncxh = L->ncexp;
+    for (int i = 0; i < np && ok; i++) {
+        if (ND(L, pv[i])->d.oper.op == PRM_VARG) ok = 0;
+        else if (ND(L, pv[i])->d.oper.op == PRM_PACK)
+            ok = i == np - 1 && mtpk(L, pv[i], nb, ntp, A, i);
+        else if (i < A->n) ok = mtpar(L, pv[i], nb, ntp, A, i);
+    }
+    for (int k = 0; k < ntp; k++)
+        if (nb[k].is_type && !nb[k].fixed && !nb[k].type && !nb[k].dflt)
+            ok = 0;
+    ok = ok && tdflt(L, nb, ntp) && !tguess(nb, ntp);
+    L->ncxh = xhv;
+    L->nbbase = obs;
+    L->nbindings = onb;
+    *ntpo = ntp;
+    return ok;
+}
+
+static uint32_t mtnew(lower_t *L, uint32_t fn, int si, const char *sym,
+                      int ntp)
+{
+    int onb = L->nbindings, obs = L->nbbase, nfpk = L->nfpk;
+    int ci = mtcib(L, si), xhv = L->ncxh;
+    uint32_t cf = L->cur_func, mrs = L->mrec, nf = L->M->num_funcs;
+    fpack_t fpk[MAX_FPACKS];
+    char fnn[128], scl[64];
+    mtq_t *q = &L->mtq[L->nmtq];
+
+    if ((ci >= 0 && !mtpsh(L, L->cib[ci], L->cibn[ci]))
+        || !mtpsh(L, L->mnb, ntp)
+        || L->nbindings - onb > MAX_MTB - L->nmtb) {
+        L->nbindings = onb;
+        lower_error(L, fn, BC_E030,
+                    "template nesting deeper than Booth binds");
+        return BIR_SYM_NONE;
+    }
+    memcpy(fpk, L->fpk, sizeof fpk);
+    ncpy(fnn, sizeof fnn, L->fnnm);
+    ncpy(scl, sizeof scl, L->scls);
+    L->nbbase = onb;
+    ncpy(L->scls, sizeof L->scls, L->structs[si].name);
+    L->mrec = ND(L, fn)->qualifiers & QUAL_STATIC
+            ? 0 : L->structs[si].bir_type;
+    q->fn = fn;
+    q->fidx = nf;
+    q->rec = L->mrec;
+    q->bo = L->nmtb;
+    q->bn = L->nbindings - onb;
+    ncpy(q->cls, sizeof q->cls, L->structs[si].name);
+    ncpy(q->sym, sizeof q->sym, sym);
+    L->mtm = MT_SIG;
+    L->ncxh = L->ncexp;
+    lfbody(L, fn, ND(L, fn)->cuda_flags, sym);
+    L->ncxh = xhv;
+    if (L->M->num_funcs == nf + 1u) {
+        for (int i = 0; i < q->bn; i++)
+            L->mtb[L->nmtb++] = L->bindings[onb + i];
+        L->nmtq++;
+        L->mtuse = 1;
+    }
+    memcpy(L->fpk, fpk, sizeof fpk);
+    L->nfpk = nfpk;
+    ncpy(L->fnnm, sizeof L->fnnm, fnn);
+    ncpy(L->scls, sizeof L->scls, scl);
+    L->mrec = mrs;
+    L->cur_func = cf;
+    L->nbbase = obs;
+    L->nbindings = onb;
+    return L->M->num_funcs == nf + 1u ? nf : BIR_SYM_NONE;
+}
+
+static uint32_t mtget(lower_t *L, uint32_t node, uint32_t fn, int si,
+                      const char *mn, int ntp)
+{
+    char cn[128], key[256], sym[128];
+    size_t kl, cl;
+    uint32_t fi;
+    int ix, ns = 0;
+
+    if (snprintf(cn, sizeof cn, "%s$%s", L->structs[si].name, mn) < 0)
+        return BIR_SYM_NONE;
+    tkeyb(L->mnb, ntp, cn, key, sizeof key);
+    kl = strlen(key);
+    cl = strlen(cn);
+    if (kl + MT_KEYR >= sizeof key || L->ninst >= MAX_INSTS
+        || L->nmtq >= MAX_MTQ) {
+        lower_error(L, node, BC_E030,
+                    "more member template instances than Booth holds");
+        return BIR_SYM_NONE;
+    }
+    if (snprintf(key + kl, sizeof key - kl, "@%u", fn) < 0)
+        return BIR_SYM_NONE;
+    ix = tfidx(L, key);
+    if (ix >= 0) return bir_fsym(L->M, L->inst[ix].sym, L->tu, -1);
+    for (int i = 0; i < L->ninst; i++)
+        if (strncmp(L->inst[i].key, cn, cl) == 0 && L->inst[i].key[cl] == '|')
+            ns++;
+    if (!tmang(L, cn, ns + 1, sym, sizeof sym)) return BIR_SYM_NONE;
+    fi = mtnew(L, fn, si, sym, ntp);
+    if (fi == BIR_SYM_NONE) return fi;
+    ncpy(L->inst[L->ninst].key, sizeof L->inst[0].key, key);
+    ncpy(L->inst[L->ninst].sym, sizeof L->inst[0].sym, sym);
+    L->ninst++;
+    return fi;
+}
+
+static int mtdfl(lower_t *L, uint32_t fn, mtav_t *A)
+{
+    uint32_t pv[MAX_PARM];
+    int np = collect_params(L, fn, pv, MAX_PARM);
+
+    for (int i = A->n; i < np && !ND(L, pv[i])->d.oper.op; i++) {
+        uint32_t d = pdfn(L, pv[i]);
+        int t = d ? ND(L, d)->type : AST_IDENT;
+
+        if (t != AST_INT_LIT && t != AST_FLOAT_LIT && t != AST_BOOL_LIT) {
+            lower_error(L, pv[i], BC_E030, "a member template's default "
+                        "argument that is not a plain literal");
+            return 0;
+        }
+        if (!mtone(L, d, 0, A)) return 0;
+    }
+    return 1;
+}
+
+static uint32_t mtput(lower_t *L, uint32_t node, uint32_t a, uint32_t v,
+                      uint32_t ty, int lv, uint32_t fi, int k,
+                      const char *mn)
+{
+    const bir_func_t *F = &L->M->funcs[fi];
+    uint32_t pt = ftpar(L, F->type, k), in = ptr_inner(L, pt);
+
+    if (k < 32 && (F->refm & (1u << k)))
+        return rfit(L, a, v, lv, in, (int)((F->refq >> k) & 1u), mn);
+    if (lv && ty == in) return v;
+    if (aggt(L, ty) && ty == in) return apsrc(L, a, v, in);
+    if (aggt(L, ty) || aggt(L, pt)
+        || is_ptr_type(L, ty) != is_ptr_type(L, pt)) {
+        if (is_ptr_type(L, pt) && BIR_VAL_IS_CONST(v))
+            return stfit(L, v, pt, a);
+        lower_error(L, node, BC_E030, "a member template argument that does "
+                    "not convert to its parameter");
+        return BIR_VAL_NONE;
+    }
+    return stfit(L, v, pt, a);
+}
+
+/* C++ is an amazing language because things only ever get added, nothing ever gets taken away. A bit like my laundry basket. */
+static uint32_t mtcall(lower_t *L, uint32_t node, uint32_t cal,
+                       const char *mn, uint32_t self)
+{
+    int si = sfind(L, ptr_inner(L, ref_type(L, self))), ntp = 0, n = 0, nd;
+    uint32_t arg = ND(L, ND(L, node)->first_child)->next_sibling;
+    uint32_t td = 0, fn = 0, fi, rt, sl, ci, av[BC_MAX_ARGS + 2];
+    mtav_t A;
+
+    if (mtsel(L, node, si, mn, arg, &td, &fn) <= 0) return BIR_VAL_NONE;
+    if (ND(L, fn)->type != AST_FUNC_DEF
+        || !(ND(L, fn)->cuda_flags & CUDA_DEVICE)) {
+        lower_error(L, node, BC_E030,
+                    "a member template with no __device__ body");
+        return BIR_VAL_NONE;
+    }
+    if (!mtarg(L, fn, arg, &A)) return BIR_VAL_NONE;
+    if (!mtbnd(L, td, fn, cal, si, &A, &ntp)) {
+        lower_error(L, node, BC_E721, mn);
+        return BIR_VAL_NONE;
+    }
+    if (!mtdfl(L, fn, &A)) return BIR_VAL_NONE;
+    nd = L->nerrors;
+    fi = mtget(L, node, fn, si, mn, ntp);
+    if (fi == BIR_SYM_NONE) {
+        if (L->nerrors == nd) lower_error(L, node, BC_E721, mn);
+        return BIR_VAL_NONE;
+    }
+    if (!(ND(L, fn)->qualifiers & QUAL_STATIC)) av[n++] = self;
+    for (int i = 0; i < A.n; i++, n++) {
+        av[n] = mtput(L, node, A.nd[i], A.v[i], A.ty[i], A.lv[i], fi, n, mn);
+        if (av[n] == BIR_VAL_NONE) return BIR_VAL_NONE;
+    }
+    rt = L->M->types[L->M->funcs[fi].type].inner;
+    sl = srmk(L, fi);
+    if (sl != BIR_VAL_NONE) av[n++] = sl;
+    if (n == 0) {
+        ci = emit(L, BIR_CALL, rt, 1, 0);
+        set_op(L, ci, 0, fi);
+        return BIR_MAKE_VAL(ci);
+    }
+    ci = lcall(L, fi, av[0], av + 1, n - 1, rt);
+    return sl != BIR_VAL_NONE && ci != BIR_VAL_NONE ? sl : ci;
 }
 
 static int ocall(lower_t *L, uint32_t cal, char *cnm, size_t cz,
                  uint32_t *slf)
 {
     uint32_t op, st;
-    int si;
+    int si, mt;
 
     if (!ocobj(L, cal)) return 0;
     op = mtmp(L, cal);
@@ -6599,10 +7263,10 @@ static int ocall(lower_t *L, uint32_t cal, char *cnm, size_t cz,
     si = sfind(L, st);
     if (si < 0) return 0;
     if (snprintf(cnm, cz, "%s$operator()", L->structs[si].name) < 0) return 0;
-    if (bir_fsym(L->M, cnm, L->tu, -1) == BIR_SYM_NONE && omtpl(L, si))
-        return -1;
     *slf = op;
-    return 1;
+    mt = mtsel(L, cal, si, "operator()", ND(L, cal)->next_sibling,
+               NULL, NULL);
+    return mt < 0 ? -1 : mt + 1;
 }
 
 #define AC_DEEP 8
@@ -7911,7 +8575,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             cgn[0] = 0;
             if (fld_n && ND(L, fld_n)->type == AST_IDENT)
                 get_text(L, fld_n, cgn, sizeof(cgn));
-            if (fld_n && ND(L, fld_n)->type == AST_IDENT && !hasm(L, cgn)) {
+            if (fld_n && ND(L, fld_n)->type == AST_IDENT && !hasm(L, cgn)
+                && !mtany(L, cgn)) {
                 int gk = cgobj(L, obj_n);
                 if (text_eq(L, fld_n, "sync")) {
                     if (gk == 2)
@@ -7957,9 +8622,9 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             mn[0] = 0;
             if (fld_n && ND(L, fld_n)->type == AST_IDENT)
                 get_text(L, fld_n, mn, sizeof(mn));
-            if (mn[0] && hasm(L, mn)) {
+            if (mn[0] && (hasm(L, mn) || mtany(L, mn))) {
                 uint32_t op, st;
-                int si;
+                int si, mt;
                 op = ND(L, callee_n)->d.member.is_arrow
                    ? lower_expr(L, obj_n) : mtmp(L, obj_n);
                 if (op == BIR_VAL_NONE) return BIR_VAL_NONE;
@@ -7969,6 +8634,10 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                     lower_error(L, node, BC_E105, mn);
                     return BIR_VAL_NONE;
                 }
+                mt = mtsel(L, node, si, mn, ND(L, callee_n)->next_sibling,
+                           NULL, NULL);
+                if (mt < 0) return BIR_VAL_NONE;
+                if (mt > 0) return mtcall(L, node, fld_n, mn, op);
                 if (snprintf(full, sizeof(full), "%s$%s",
                              L->structs[si].name, mn) < 0) {
                     lower_error(L, node, BC_E105, mn);
@@ -7979,11 +8648,8 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             }
         }
         ocf = ocall(L, callee_n, cname, sizeof(cname), &self);
-        if (ocf < 0) {
-            lower_error(L, node, BC_E030,
-                        "operator() as a member template");
-            return BIR_VAL_NONE;
-        }
+        if (ocf < 0) return BIR_VAL_NONE;
+        if (ocf == 2) return mtcall(L, node, 0, "operator()", self);
         {
             const char *fb = fbfn(L, cname);
             cexp_t *ce = NULL;
@@ -10615,6 +11281,8 @@ static uint32_t swlab(lower_t *L, uint32_t node, uint32_t t)
     return lower_expr(L, node);
 }
 
+static int ureg(lower_t *L, uint32_t node);
+
 static void lower_stmt(lower_t *L, uint32_t node)
 {
     if (!node) return;
@@ -10635,6 +11303,10 @@ static void lower_stmt(lower_t *L, uint32_t node)
     case AST_VAR_DECL:
         if (n->qualifiers & QUAL_TYPEDEF) collect_typedef(L, node);
         else lower_var_decl(L, node);
+        break;
+
+    case AST_USING:
+        (void)ureg(L, node);
         break;
 
     case AST_ASM:
@@ -11240,10 +11912,6 @@ static int collect_params(const lower_t *L, uint32_t func_def,
     return count;
 }
 
-static void lfbody(lower_t *L, uint32_t func_def,
-                   uint16_t cuda_flags, const char *name_override);
-static int ureg(lower_t *L, uint32_t node);
-
 static int ustmt(int t)
 {
     return t == AST_BLOCK || t == AST_IF || t == AST_FOR
@@ -11281,22 +11949,76 @@ static void uscan(lower_t *L, uint32_t fd)
     }
 }
 
+static void mtrun(lower_t *L);
+
 static void lower_func_body(lower_t *L, uint32_t func_def,
                             uint16_t cuda_flags, const char *name_override)
 {
     int tsv = L->tsc, csv = L->clow;
-    int fsv = L->ntdf, ssv = L->ntdsn;
+    int fsv = L->ntdf, ssv = L->ntdsn, lsv = L->nlam;
+    int xsv = L->nlcx, bsv = L->ncxf;
 
     L->tsc = 0;
     L->clow = 1;
     L->ntdf = L->ntypedefs;
+    L->ncxf = L->ncexp;
     uscan(L, func_def);
     lfbody(L, func_def, cuda_flags, name_override);
-    ldrain(L);
+    ldrain(L, lsv);
     L->ntdf = fsv;
-    L->ntdsn = ssv;
+    L->ncxf = bsv;
     L->clow = csv;
     L->tsc = tsv;
+    mtrun(L);
+    if (!L->mton) {
+        L->ntdsn = ssv;
+        L->nlcx = xsv;
+    }
+}
+
+static void mtbdy(lower_t *L, const mtq_t *q)
+{
+    int onb = L->nbindings, obs = L->nbbase, tdv = L->tdep, xhv = L->ncxh;
+    uint32_t mrs = L->mrec;
+    char scl[64];
+
+    if (q->bn > MAX_BIND - onb) {
+        lower_error(L, q->fn, BC_E030,
+                    "template nesting deeper than Booth binds");
+        return;
+    }
+    ncpy(scl, sizeof scl, L->scls);
+    for (int i = 0; i < q->bn; i++)
+        L->bindings[L->nbindings++] = L->mtb[q->bo + i];
+    L->nbbase = onb;
+    L->ncxh = L->ncexp;
+    ncpy(L->scls, sizeof L->scls, q->cls);
+    L->mrec = q->rec;
+    if (L->tdep < MAX_TDEP) {
+        L->tdep++;
+        tscan(L, q->fn);
+        L->tdep = tdv;
+    }
+    L->mrec = q->rec;
+    L->mtm = MT_BODY;
+    L->mtfx = q->fidx;
+    lower_func_body(L, q->fn, ND(L, q->fn)->cuda_flags, q->sym);
+    L->mrec = mrs;
+    ncpy(L->scls, sizeof L->scls, scl);
+    L->ncxh = xhv;
+    L->nbbase = obs;
+    L->nbindings = onb;
+}
+
+static void mtrun(lower_t *L)
+{
+    if (L->mton) return;
+    L->mton = 1;
+    KA_GUARD(g, MAX_MTQ);
+    for (int i = 0; i < L->nmtq && g--; i++) mtbdy(L, &L->mtq[i]);
+    L->mton = 0;
+    L->nmtq = 0;
+    L->nmtb = 0;
 }
 
 static void lfbody(lower_t *L, uint32_t func_def,
@@ -11305,6 +12027,9 @@ static void lfbody(lower_t *L, uint32_t func_def,
     uint32_t type_n = child_at(L, func_def, 0);
     uint32_t name_n = child_at(L, func_def, 1);
     int ret_ptr = ND(L, func_def)->d.oper.flags;
+    int mtm = L->mtm;
+
+    L->mtm = MT_OFF;
 
     char fname_raw[128], fname[128];
     if (name_override)
@@ -11328,7 +12053,7 @@ static void lfbody(lower_t *L, uint32_t func_def,
 
     uint16_t flnk = BIR_TU_EXT;
     uint16_t quals = ND(L, func_def)->qualifiers;
-    if (L->tu != BIR_TU_EXT && (quals & QUAL_STATIC)) {
+    if (L->tu != BIR_TU_EXT && ((quals & QUAL_STATIC) || mtm != MT_OFF)) {
         char mng[BIR_SYM_MAX];
         if (bir_mang(fname, L->tu, mng, (int)sizeof fname) != 0) {
             lower_error(L, func_def, BC_E126, fname);
@@ -11338,7 +12063,7 @@ static void lfbody(lower_t *L, uint32_t func_def,
         flnk = L->tu;
     }
 
-    if (L->tu != BIR_TU_EXT) {
+    if (L->tu != BIR_TU_EXT && mtm != MT_BODY) {
         uint32_t dup = sym_fx(L, fname);
         if (dup != BIR_SYM_NONE) {
             if (!(quals & QUAL_INLINE) && !name_override)
@@ -11477,11 +12202,16 @@ static void lfbody(lower_t *L, uint32_t func_def,
                                      param_types, nparams_x);
 
     /* Create function. Bailing leaves cur_func on the previous one. */
-    if (L->M->num_funcs >= BIR_MAX_FUNCS) {
+    if (mtm != MT_BODY && L->M->num_funcs >= BIR_MAX_FUNCS) {
         bir_pfull(L->M, BIR_P_FUNCS);
         return;
     }
-    uint32_t fi = L->M->num_funcs++;
+    if (mtm == MT_BODY && L->M->funcs[L->mtfx].type != fn_type) {
+        lower_error(L, func_def, BC_E030, "a member template whose signature "
+                    "reads differently from where it is called");
+        return;
+    }
+    uint32_t fi = mtm == MT_BODY ? L->mtfx : L->M->num_funcs++;
     L->cur_func = fi;
 
     bir_func_t *F = &L->M->funcs[fi];
@@ -11498,6 +12228,7 @@ static void lfbody(lower_t *L, uint32_t func_def,
     F->refm = rfm;
     F->refq = rfq;
     F->sret = (uint16_t)fsret;
+    if (mtm == MT_SIG) return;
 
     L->nlabels = 0;
 
@@ -11962,7 +12693,13 @@ static void collect_struct(lower_t *L, uint32_t node)
     ncpy(L->scls, sizeof(L->scls), svc);
 
     /* Create BIR struct type */
-    if (bir_sfin(L->M, sd->bir_type, sd->field_types, sd->num_fields)) {
+    int nft = sd->num_fields;
+
+    if (nft == 0 && !sd->nbase && !sd->bopq && !sd->anon && !sd->bad) {
+        sd->field_types[0] = bir_type_int(L->M, 8);
+        nft = 1;
+    }
+    if (bir_sfin(L->M, sd->bir_type, sd->field_types, nft)) {
         salgn(L, sd, node);
     } else {
         memset(sd, 0, sizeof(*sd));
@@ -12399,6 +13136,7 @@ static uint32_t arg_type(lower_t *L, uint32_t arg)
 {
     const ast_node_t *a;
 
+    if (L->atn && arg == L->atn) return L->att;
     arg = unfw(L, arg);
     a = ND(L, arg);
     switch (a->type) {
@@ -13116,7 +13854,7 @@ static int cinst(lower_t *L, uint32_t node, const char *nm, int ci,
                  char *out, size_t oz)
 {
     char key[256], nk[96], mang[128];
-    int nsame = 0, onb, obs, ocx;
+    int nsame = 0, onb, obs, ocx, oxh;
     size_t cl = strlen(nm);
 
     if (snprintf(nk, sizeof(nk), "%s#%d", nm, ci) < 0) return 0;
@@ -13143,17 +13881,23 @@ static int cinst(lower_t *L, uint32_t node, const char *nm, int ci,
                  "%s", key) < 0) return 0;
     if (snprintf(L->cins[L->ncins].sym, sizeof(L->cins[0].sym),
                  "%s", mang) < 0) return 0;
+    L->cibn[L->ncins] = ntp <= MAX_CARG ? ntp : -1;
+    for (int i = 0; i < ntp && ntp <= MAX_CARG; i++)
+        L->cib[L->ncins][i] = nb[i];
     L->ncins++;
     ncpy(out, oz, mang);
 
     for (int i = 0; i < ntp; i++) L->bindings[L->nbindings++] = nb[i];
     L->nbbase = onb;
     ocx = L->ncexp;
+    oxh = L->ncxh;
+    L->ncxh = ocx;
     ncpy(L->covr, sizeof(L->covr), mang);
     collect_struct(L, sdef);
     L->covr[0] = 0;
     cstat(L, sdef, mang);
     ccomp(L, ocx);
+    L->ncxh = oxh;
     L->nbbase = obs;
     L->nbindings = onb;
     return 1;
@@ -13497,7 +14241,7 @@ static int tinst(lower_t *L, uint32_t node, const char *cname,
 
     if (bir_fsym(L->M, mangled, L->tu, -1) != BIR_SYM_NONE) return 0;
 
-    int old_nb = L->nbindings, old_bs = L->nbbase;
+    int old_nb = L->nbindings, old_bs = L->nbbase, xhv = L->ncxh;
     if (ntp > MAX_BIND - old_nb) {
         lower_error(L, node, BC_E030,
                     "template nesting deeper than Booth binds");
@@ -13506,18 +14250,18 @@ static int tinst(lower_t *L, uint32_t node, const char *cname,
     for (int i = 0; i < ntp; i++)
         L->bindings[L->nbindings++] = nb[i];
     L->nbbase = old_nb;
-
+    L->ncxh = L->ncexp;
     if (L->tdep < MAX_TDEP) {
         L->tdep++;
         tscan(L, func_n);
         L->tdep--;
     }
 
-    uint16_t cuda = ND(L, func_n)->cuda_flags;
     uint32_t mrs = L->mrec;
     L->mrec = 0;
-    lower_func_body(L, func_n, cuda, mangled);
+    lower_func_body(L, func_n, ND(L, func_n)->cuda_flags, mangled);
     L->mrec = mrs;
+    L->ncxh = xhv;
     L->nbbase = old_bs;
     L->nbindings = old_nb;
     return 1;
@@ -14162,6 +14906,13 @@ static void tkfn(lower_t *L, const char *cname, uint32_t func_n,
     if (snprintf(key + kl, keyz - kl, "@%u", func_n) < 0) key[kl] = 0;
 }
 
+static int dvfn(const lower_t *L, uint32_t f)
+{
+    uint16_t c = f ? ND(L, f)->cuda_flags : 0;
+
+    return (c & (CUDA_DEVICE | CUDA_GLOBAL)) && !(c & CUDA_HOST);
+}
+
 static int hasl(lower_t *L, uint32_t nd, int depth, int hop)
 {
     if (!nd || depth > 64) return 0;
@@ -14179,7 +14930,8 @@ static int hasl(lower_t *L, uint32_t nd, int depth, int hop)
             get_text(L, cn, nm, sizeof(nm));
             template_def_t *tm = find_template(L, nm);
             uint32_t fn = tm ? tfunc(L, tm) : 0;
-            if (fn && hasl(L, find_func_body(L, fn), 0, hop - 1)) return 1;
+            if (fn && !dvfn(L, fn)
+                && hasl(L, find_func_body(L, fn), 0, hop - 1)) return 1;
         }
     }
     for (uint32_t c = ND(L, nd)->first_child; c; c = ND(L, c)->next_sibling)
@@ -14301,7 +15053,7 @@ static int swrap(lower_t *L, uint32_t node)
     if (!tmpl) return 0;
 
     uint32_t func_n = tfunc(L, tmpl);
-    if (!func_n) return 0;
+    if (!func_n || dvfn(L, func_n)) return 0;
 
     uint32_t body = find_func_body(L, func_n);
     if (!hasl(L, body, 0, MAX_FWD)) return 0;
@@ -14477,7 +15229,7 @@ static int sfun(lower_t *L, uint32_t node)
     if (si < 0) return 0;
     sd = L->structs[si].node;
     mem = fopm(L, sd, &tpl);
-    if (!mem) return 0;
+    if (!mem || dvfn(L, tpl ? mtfn(L, mem) : mem)) return 0;
     if (!clsb(L, ty, L->fnb, &ntp)) return 0;
 
     onb = L->nbindings;
@@ -14614,7 +15366,7 @@ static int sfval(lower_t *L, uint32_t node, uint32_t tt)
         if (!tmhit(L, t, cname)) continue;
         if (!tdfp(L, t, node, tt, nb, &ntp, &fn)) continue;
         body = find_func_body(L, fn);
-        if (!body || !hasl(L, body, 0, MAX_FWD)) continue;
+        if (!body || dvfn(L, fn) || !hasl(L, body, 0, MAX_FWD)) continue;
         if (ntp > MAX_BIND - onb) continue;
         for (int k = 0; k < ntp; k++) L->bindings[L->nbindings++] = nb[k];
         L->fdep++;
@@ -15229,6 +15981,38 @@ static int tlcol(lower_t *L, uint32_t root)
     return 0;
 }
 
+static void mtord(lower_t *L, uint32_t f0, uint32_t i0)
+{
+    bir_module_t *M = L->M;
+
+    for (uint32_t i = f0; i < M->num_funcs; i++) L->ford[i] = i;
+    for (uint32_t i = f0 + 1u; i < M->num_funcs; i++) {
+        bir_func_t F = M->funcs[i];
+        uint32_t o = L->ford[i], j = i;
+
+        KA_GUARD(g, BIR_MAX_FUNCS);
+        while (g-- && j > f0 && M->funcs[j - 1u].first_block > F.first_block) {
+            M->funcs[j] = M->funcs[j - 1u];
+            L->ford[j] = L->ford[j - 1u];
+            j--;
+        }
+        M->funcs[j] = F;
+        L->ford[j] = o;
+    }
+    for (uint32_t i = f0; i < M->num_funcs; i++) L->fnew[L->ford[i]] = i;
+    for (uint32_t i = i0; i < M->num_insts; i++) {
+        bir_inst_t *I = &M->insts[i];
+        uint32_t *o = &I->operands[0];
+
+        if (I->op != BIR_CALL && I->op != BIR_FNREF) continue;
+        if (I->num_operands == BIR_OPERANDS_OVERFLOW) {
+            if (*o >= M->num_extra_ops) continue;
+            o = &M->extra_operands[*o];
+        }
+        if (*o >= f0 && *o < M->num_funcs) *o = L->fnew[*o];
+    }
+}
+
 /* ---- Top-Level Entry Point ---- */
 
 uint32_t bir_nlnch(void)
@@ -15258,6 +16042,7 @@ int bir_ltu(const parser_t *P, uint32_t ast_root, bir_module_t *M,
             const sema_ctx_t *sema, uint16_t tu,
             bc_error_t *out_errs, int *out_nerrs)
 {
+    uint32_t f0 = M->num_funcs, i0 = M->num_insts;
     static lower_t L_storage; /* large struct — static to avoid stack overflow */
     lower_t *L = &L_storage;
     memset(L, 0, sizeof(*L));
@@ -15310,6 +16095,7 @@ int bir_ltu(const parser_t *P, uint32_t ast_root, bir_module_t *M,
     ucoll(L, ast_root);
     L->ncexp = csv;
     cscan(L, ast_root);
+    L->ncxg = L->ncexp;
 
     for (int ti = 0; ti < L->ntlv; ti++)
         if (P->nodes[L->tlv[ti]].type == AST_TEMPLATE_INST)
@@ -15377,5 +16163,6 @@ int bir_ltu(const parser_t *P, uint32_t ast_root, bir_module_t *M,
     if (L->nerrors > 0)
         return BC_ERR_LOWER;
 
+    if (L->mtuse) mtord(L, f0, i0);
     return BC_OK;
 }

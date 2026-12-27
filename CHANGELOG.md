@@ -290,6 +290,8 @@ Booth — Changelog
   file, not from parameter names (Zane Hambly, 2026-12-26)
 - #381: `assert` works in device code, trapping when it fails and vanishing
   under `NDEBUG` (Zane Hambly, 2026-12-27)
+- #391: member function templates, so all 67 ggml-cuda files reach the IR
+  (Zane Hambly, 2026-12-27)
 
 ### CI and tests
 
