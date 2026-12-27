@@ -14,5 +14,5 @@ cmp_t g_cmp;
 
 __global__ void k(int *x, void (*unused)(int))
 {
-    x[0] = 1;
+    x[threadIdx.x] = 1;
 }

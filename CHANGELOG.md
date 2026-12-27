@@ -341,6 +341,11 @@ Booth — Changelog
   and that compares with a NaN were wrong on the CPU, both fixed here
   (Zane Hambly, 2026-12-26)
 
+- #380: guard shared writes and width-sensitive expressions in test fixtures
+  so they agree across wave widths and clear their Latimer emulator race
+  warnings
+  (Vishwajeet Bedse, 2026-12-27)
+
 ## Booth 0.6.1
 
 ### Backends

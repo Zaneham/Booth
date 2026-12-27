@@ -5,5 +5,5 @@
 /* COMMENT_MACRO should remain literal inside this block comment. */
 __global__ void comment_macro_skip(int *out)
 {
-    out[0] = COMMENT_MACRO;
+    out[threadIdx.x] = COMMENT_MACRO;
 }

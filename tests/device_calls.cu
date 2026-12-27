@@ -23,5 +23,6 @@ __global__ void k(int *o) {
     int acc = 0;
     for (int i = 0; i < 4; i++)
         acc += clampv(sq(o[i]) + norm(i), 1, 9);
+    __syncthreads();
     o[t] = acc;
 }
