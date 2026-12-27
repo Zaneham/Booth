@@ -31,7 +31,6 @@ iss252 nvidia ptx on emu: the emulator: emulated, 1 problem
 iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss325 cdna gfx90a on cpu: the front end refused k
 iss325 rdna gfx1030 on cpu: the front end refused k
-iss341 nvidia kath refuses cubin
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
 iss384 cdna gfx90a on cpu disagrees with ptx
@@ -40,6 +39,15 @@ iss385 cdna gfx90a on cpu disagrees with ptx
 iss385 rdna gfx1030 on cpu disagrees with ptx
 iss386 cdna gfx90a on cpu disagrees with ptx
 iss386 rdna gfx1030 on cpu disagrees with ptx
+iss411a nvidia cubin on emu: the emulator: emulated, 1 problem
+iss411b cdna gfx90a on cpu disagrees with ptx
+iss411b rdna gfx1030 on cpu disagrees with ptx
+iss411c cdna ptx on cpu: the front end refused pfmt
+iss411c nvidia ptx on cpu: the front end refused pfmt
+iss411c rdna ptx on cpu: the front end refused pfmt
+iss411e cdna ptx on cpu: the front end refused six
+iss411e nvidia ptx on cpu: the front end refused six
+iss411e rdna ptx on cpu: the front end refused six
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
 many_args rdna gfx1030 on cpu disagrees with ptx
