@@ -39,5 +39,9 @@ jobs:
           tar xzf "$tar"
           echo "$PWD/latimer-$LT_VER-linux-x86_64" >> "$GITHUB_PATH"
 
+      - name: sastab.c still matches the .s files
+        if: matrix.set == 'nvidia'
+        run: make sastab && git diff --exit-code src/nvidia/sastab.c
+
       - name: Kernels on the translator and the emulator
         run: sh tests/emu/run_lt.sh ${{ matrix.set }}

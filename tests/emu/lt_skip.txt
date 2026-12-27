@@ -1,3 +1,9 @@
+fdiv ampere sm80 on cpu: the front end refused k
+fdiv cdna gfx90a on cpu disagrees with ptx
+fdiv nvidia cubin on emu disagrees with ptx
+fdiv rdna gfx1030 on cpu disagrees with ptx
+idiv cdna gfx90a on cpu disagrees with ptx
+idiv rdna gfx1030 on cpu disagrees with ptx
 kernel set why
 bstr nvidia ptx on emu: the emulator: emulated, 1 problem
 bstride nvidia ptx on emu: the emulator: emulated, 1 problem
