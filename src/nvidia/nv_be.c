@@ -18,12 +18,12 @@ typedef struct {
 } nv_opts_t;
 
 static const struct { const char *flag; uint32_t sm; } nv_sms[] = {
-    { "--sm80", 80u }, { "--sm86", 86u }, { "--sm89", 89u }
+    { "--sm75", 75u }, { "--sm80", 80u }, { "--sm86", 86u }, { "--sm89", 89u }
 };
 
 static const char *const nv_flags[] = {
     "--nvidia-ptx", "--nvidia-sass", "--nvidia-cubin", "--bkhit",
-    "--sm80", "--sm86", "--sm89", NULL
+    "--sm75", "--sm80", "--sm86", "--sm89", NULL
 };
 
 static int nv_parse(const char *arg, const char *next, void *o)

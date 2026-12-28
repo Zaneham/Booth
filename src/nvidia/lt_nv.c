@@ -647,7 +647,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     assert(k != NULL || nk == 0u);
 
     if (nk > LT_MAX_NVKRN) return LT_EFULL;
-    if (sm != 80u && sm != 86u && sm != 89u) return LT_EBAD;
+    if (sm != 75u && sm != 80u && sm != 86u && sm != 89u) return LT_EBAD;
     for (uint32_t i = 0; i < nk; i++) {
         if (k[i].name == NULL || k[i].code == NULL) return LT_EBAD;
         if (k[i].clen == 0u || (k[i].clen & 15u) != 0u) return LT_EBAD;
