@@ -119,6 +119,7 @@ Booth — Changelog
 - #412: `--sm80` and `--sm86` build PTX and cubins for Ampere cards, and
   `kath doctor`, `run` and `bench` build for the card they find
   (Zane Hambly, 2026-12-27)
+- #412: `--sm75` builds PTX and cubins for Turing (Zane Hambly, 2026-12-28)
 
 - #238, #399: SASS does its 32-bit divides in handwritten assembly now.
   Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
@@ -131,12 +132,19 @@ Booth — Changelog
   phi is gone (Zane Hambly, 2026-12-27)
 - #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
   as 64 (Zane Hambly, 2026-12-28)
+- #444: kath dump and kath asm read and write AMD objects
+  (Zane Hambly, 2026-12-28)
+- #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
+- #280: 64-bit integer divides on AMD call a routine in assembly
+  (Zane Hambly, 2026-12-28)
 
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
   is set, no `SEMINIT`
   (Zane Hambly, 2026-12-24)
+- #457: an `if` on Tensix masks its lanes, and a loop is refused
+  (Zane Hambly, 2026-12-28)
 
 ### Frontend
 
@@ -344,6 +352,11 @@ Booth — Changelog
   it, which found that character escapes such as `'\n'` read as a backslash
   and that compares with a NaN were wrong on the CPU, both fixed here
   (Zane Hambly, 2026-12-26)
+
+- #380: guard shared writes and width-sensitive expressions in test fixtures
+  so they agree across wave widths and clear their Latimer emulator race
+  warnings
+  (Vishwajeet Bedse, 2026-12-27)
 
 ## Booth 0.6.1
 

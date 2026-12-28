@@ -1257,6 +1257,9 @@ static int sfp_run(const uint32_t *w, int n, const uint32_t *dst, uint32_t ndst,
             else return -1;
             break;
         }
+        case 0x8Au:
+            if (md & 8u) sfp_flag = (int)((word >> 13) & 1u);
+            break;
         default:
             return -1;
         }
@@ -5791,9 +5794,10 @@ static void rpi291(void)
 
     CHNE(p, NULL);
     if (p) {
-        CHNE(strstr(p, "s_load_dwordx2"), NULL);
+        CHNE(strstr(p, "s_load_b64"), NULL);
         CHEQ(strstr(p, "s_getpc_b64"), NULL);
-        CHEQ(strstr(p, ".section .rodata"), NULL);
+        CHEQ(strstr(p, ".Lgs"), NULL);
+        CHEQ(strstr(p, ".byte"), NULL);
     }
     PASS();
 }
@@ -5819,8 +5823,8 @@ static void rpi292(void)
                 if (c) CHEQ(strncmp(c + 1, "    s_addc_u32 ", 15), 0);
             }
         }
-        CHNE(strstr(p, "global_load_dword"), NULL);
-        CHEQ(strstr(p, "s_load_dword s"), NULL);
+        CHNE(strstr(p, "global_load_b32"), NULL);
+        CHEQ(strstr(p, "s_load_b32 s"), NULL);
     }
     PASS();
 }
@@ -5866,8 +5870,8 @@ static void rpi294(void)
 
     CHNE(p, NULL);
     if (p) {
-        CHNE(strstr(p, "global_load_dword"), NULL);
-        CHEQ(strstr(p, "s_load_dword s"), NULL);
+        CHNE(strstr(p, "global_load_b32"), NULL);
+        CHEQ(strstr(p, "s_load_b32 s"), NULL);
     }
     PASS();
 }
@@ -6853,8 +6857,118 @@ static void rpi341(void)
         }
         CHEQ(d, t[i].sm == 89 ? 0 : 2);
     }
-    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi341.cubin",
+    CHEQ(rpismr("--nvidia-cubin", "--sm70", cu, "build/rpi341.cubin",
                 b, sizeof b), 0);
     PASS();
 }
 TH_REG("rpi", 341, "--sm80 and --sm86 stamp the PTX and the cubin", rpi341)
+
+static unsigned rpiord(const unsigned char *b, size_t n, unsigned op)
+{
+    unsigned m = 0;
+
+    for (size_t i = 0; i + 16 <= n; i += 16) {
+        unsigned o = (unsigned)b[i] | ((unsigned)(b[i + 1] & 15u) << 8);
+
+        if (o == op)
+            m |= 1u << (((unsigned)(b[i + 9] >> 5)
+                       | ((unsigned)(b[i + 10] & 1u) << 3)) & 15u);
+    }
+    return m;
+}
+
+static void rpi342(void)
+{
+    static unsigned char b[65536];
+    const char *cu = "build/rpi342.cu";
+    size_t n;
+
+    CHNE(scratch("rpi342.cu",
+        "__global__ void k(float *p, int *q, int i)\n"
+        "{ p[i] = p[i + 1] * 2.0f; atomicAdd(q, i); }\n"), NULL);
+    n = rpismr("--nvidia-ptx", "--sm75", cu, "build/rpi342.ptx",
+               b, sizeof b - 1);
+    CHECK(n > 0);
+    b[n] = '\0';
+    CHNE(strstr((char *)b, ".target sm_75"), NULL);
+    n = rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi342.cubin",
+               b, sizeof b);
+    CHECK(n > 64);
+    CHEQ(b[49], 75);
+    CHEQ(rpiord(b, n, 0x981u), 1u << 7);
+    CHEQ(rpiord(b, n, 0x986u), 1u << 7);
+    CHEQ(rpiord(b, n, 0x9A8u), 1u << 10);
+    n = rpismr("--nvidia-cubin", "--sm80", cu, "build/rpi342.cubin",
+               b, sizeof b);
+    CHECK(n > 64);
+    CHEQ(rpiord(b, n, 0x981u), 1u << 0);
+    CHEQ(rpiord(b, n, 0x986u), 1u << 0);
+    CHEQ(rpiord(b, n, 0x9A8u), 1u << 7);
+    PASS();
+}
+TH_REG("rpi", 342, "--sm75 orders memory the way Turing spells it", rpi342)
+
+static void rpi343(void)
+{
+    static unsigned char b[65536];
+    const char *cu = "build/rpi343.cu";
+
+    CHNE(scratch("rpi343.cu",
+        "__global__ void k(__nv_bfloat16 *p, float *q)\n"
+        "{ p[0] = __float2bfloat16(q[0]); }\n"), NULL);
+    CHECK(rpismr("--nvidia-ptx", "--sm80", cu, "build/rpi343.ptx",
+                 b, sizeof b) > 0);
+    CHEQ(rpismr("--nvidia-ptx", "--sm75", cu, "build/rpi343.ptx",
+                b, sizeof b), 0);
+    CHNE(strstr(obuf, "bf16 before sm_80"), NULL);
+    CHEQ(rpismr("--nvidia-cubin", "--sm75", cu, "build/rpi343.cubin",
+                b, sizeof b), 0);
+    PASS();
+}
+TH_REG("rpi", 343, "bf16 refuses on --sm75", rpi343)
+
+static int sfp_cnt(int n, uint32_t op)
+{
+    int c = 0;
+
+    for (int i = 0; i < n; i++)
+        if (sfp_words[i] >> 24 == op) c++;
+    return c;
+}
+
+static void rpi344(void)
+{
+    static const char *const src[] = {
+        "__global__ void k(float *o, const float *in){ int t = threadIdx.x;"
+        " o[t] = (t & 1) ? 1.0f : 2.0f; }\n",
+        "__global__ void k(float *o, const float *in){ int t = threadIdx.x; float v = in[t];"
+        " if (t & 1) { if (t & 2) v = v + 1.0f; } else { if (t & 4) v = v + 2.0f; else v = v + 3.0f; }"
+        " if (t & 8) v = v * 2.0f; o[t] = v; }\n",
+        "__global__ void k(float *o, const float *in, int n){ int t = threadIdx.x;"
+        " if (t >= n) return; float v = in[t]; if (t & 1) return;"
+        " if (t & 2) v = v + 5.0f; o[t] = v; }\n",
+    };
+    static const char *const no[][2] = {
+        { "__global__ void k(float *o, const float *in){ float v = 0.0f;"
+          " for (int i = 0; i < 4; i++) v = v + in[i]; o[threadIdx.x] = v; }\n", "a loop" },
+        { "__global__ void k(float *o, const float *in){ int t = threadIdx.x; float v = in[t];"
+          " if (t & 1) { if (t & 2) return; v = v + 1.0f; } else { v = v + 2.0f; } o[t] = v; }\n",
+          "does not nest as plain ifs" },
+    };
+
+    for (int i = 0; i < 3; i++) {
+        int n = sfp_bld(src[i], "rpi344");
+        CHECK(n > 0);
+        CHEQ(sfp_cnt(n, 0x8Au), 1);
+        CHECK(sfp_cnt(n, 0x87u) > 0);
+        CHEQ(sfp_cnt(n, 0x87u), sfp_cnt(n, 0x88u));
+        for (int j = 0; j < n; j++)
+            CHECK(sfp_words[j] >> 24 != 0x8Au || sfp_words[j] == 0x8A00300Au);
+    }
+    for (int i = 0; i < 2; i++) {
+        CHEQ(sfp_bld(no[i][0], "rpi344"), -1);
+        CHNE(strstr(obuf, no[i][1]), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 344, "a tensix if keeps its compare and pops", rpi344)
