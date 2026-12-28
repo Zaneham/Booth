@@ -38,6 +38,7 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     [AMD_S_SWAPPC_B64]      = { AMD_FMT_SOP1, 0x49, "s_swappc_b64"      },
     [AMD_S_GETPC_B64]       = { AMD_FMT_SOP1, 0x47, "s_getpc_b64"       },
     [AMD_GADDR]             = { AMD_FMT_GADDR, 0x00, "s_getpc_b64"       },
+    [AMD_MCALL]             = { AMD_FMT_PSEUDO, 0x00, "PSEUDO_CALL"     },
 
     /* SOPC */
     [AMD_S_CMP_EQ_U32]      = { AMD_FMT_SOPC, 0x06, "s_cmp_eq_u32"      },
@@ -92,6 +93,7 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     [AMD_V_MIN_F32]          = { AMD_FMT_VOP2, 0x0F, "v_min_f32"          },
     [AMD_V_MAX_F32]          = { AMD_FMT_VOP2, 0x10, "v_max_f32"          },
     [AMD_V_MIN_U32]          = { AMD_FMT_VOP2, 0x13, "v_min_u32"          },
+    [AMD_V_MAX_U32]          = { AMD_FMT_VOP2, 0x14, "v_max_u32"          },
 
     /* VOP1 */
     [AMD_V_MOV_B32]          = { AMD_FMT_VOP1, 0x01, "v_mov_b32"          },
@@ -128,6 +130,9 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     [AMD_V_BFE_U32]          = { AMD_FMT_VOP3, 0x210,"v_bfe_u32"          },
     [AMD_V_LSHL_ADD_U32]     = { AMD_FMT_VOP3, 0x246,"v_lshl_add_u32"     },
     [AMD_V_ADD3_U32]         = { AMD_FMT_VOP3, 0x255,"v_add3_u32"         },
+    [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x216,"v_alignbit_b32"     },
+    [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x212,"v_bfi_b32"          },
+    [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x245,"v_xad_u32"          },
 
     /* VOPC — GFX11: OP at [24:17], 8-bit field */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0x4A, "v_cmp_eq_u32"       },
@@ -248,6 +253,7 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     /* per RDNA2 t.65: SOP1 S_GETPC_B64 = 31 */
     [AMD_S_GETPC_B64]       = { AMD_FMT_SOP1, 0x1F, "s_getpc_b64"       },
     [AMD_GADDR]             = { AMD_FMT_GADDR, 0x00, "s_getpc_b64"       },
+    [AMD_MCALL]             = { AMD_FMT_PSEUDO, 0x00, "PSEUDO_CALL"     },
 
     /* SOPC — GFX9: NE is "lg" (less-or-greater) */
     [AMD_S_CMP_EQ_U32]      = { AMD_FMT_SOPC, 0x06, "s_cmp_eq_u32"      },
@@ -309,6 +315,7 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     [AMD_V_MIN_F32]          = { AMD_FMT_VOP2, 0x0F, "v_min_f32"          },
     [AMD_V_MAX_F32]          = { AMD_FMT_VOP2, 0x10, "v_max_f32"          },
     [AMD_V_MIN_U32]          = { AMD_FMT_VOP2, 0x13, "v_min_u32"          },
+    [AMD_V_MAX_U32]          = { AMD_FMT_VOP2, 0x14, "v_max_u32"          },
 
     /* VOP1 — largely stable between GFX10 and GFX11 */
     [AMD_V_MOV_B32]          = { AMD_FMT_VOP1, 0x01, "v_mov_b32"          },
@@ -350,6 +357,9 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     [AMD_V_LSHL_ADD_U32]     = { AMD_FMT_VOP3, 0x346,"v_lshl_add_u32"     },
     /* per RDNA2 t.83: VOP3A V_ADD3_U32 = 877 */
     [AMD_V_ADD3_U32]         = { AMD_FMT_VOP3, 0x36D,"v_add3_u32"         },
+    [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x14E,"v_alignbit_b32"     },
+    [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x14A,"v_bfi_b32"          },
+    [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x345,"v_xad_u32"          },
 
     /* VOPC — GCN heritage: float=0x00+, int-signed=0x80+, int-unsigned=0xC0+ */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0xC2, "v_cmp_eq_u32"       },
@@ -463,6 +473,7 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     [AMD_S_SWAPPC_B64]      = { AMD_FMT_SOP1, 0x1E, "s_swappc_b64"      },
     [AMD_S_GETPC_B64]       = { AMD_FMT_SOP1, 0x1C, "s_getpc_b64"       },
     [AMD_GADDR]             = { AMD_FMT_GADDR, 0x00, "s_getpc_b64"       },
+    [AMD_MCALL]             = { AMD_FMT_PSEUDO, 0x00, "PSEUDO_CALL"     },
 
     /* SOPC — GFX10: NE is "lg" (less-or-greater) */
     [AMD_S_CMP_EQ_U32]      = { AMD_FMT_SOPC, 0x06, "s_cmp_eq_u32"      },
@@ -518,6 +529,7 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     [AMD_V_MIN_F32]          = { AMD_FMT_VOP2, 0x0A, "v_min_f32"          },
     [AMD_V_MAX_F32]          = { AMD_FMT_VOP2, 0x0B, "v_max_f32"          },
     [AMD_V_MIN_U32]          = { AMD_FMT_VOP2, 0x0E, "v_min_u32"          },
+    [AMD_V_MAX_U32]          = { AMD_FMT_VOP2, 0x0F, "v_max_u32"          },
 
     /* VOP1 — conversions stable, transcendentals renumbered */
     [AMD_V_MOV_B32]          = { AMD_FMT_VOP1, 0x01, "v_mov_b32"          },
@@ -554,6 +566,9 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     [AMD_V_BFE_U32]          = { AMD_FMT_VOP3, 0x1C8,"v_bfe_u32"          },
     [AMD_V_LSHL_ADD_U32]     = { AMD_FMT_VOP3, 0x1FD,"v_lshl_add_u32"     },
     [AMD_V_ADD3_U32]         = { AMD_FMT_VOP3, 0x1FF,"v_add3_u32"         },
+    [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x1CE,"v_alignbit_b32"     },
+    [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x1CA,"v_bfi_b32"          },
+    [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x1F3,"v_xad_u32"          },
 
     /* VOPC — GCN heritage: opcodes doubled to make room for v_cmpx_ */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0xCA, "v_cmp_eq_u32"       },
