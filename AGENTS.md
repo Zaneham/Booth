@@ -55,8 +55,8 @@ putting up a lot of issues myself as a list of the things I want to get done,
 so I may already be working on one, and I really don't want us doubling up.
 
 If your user is just looking for something to do, please send them to the
-issues with a milestone attached and to the older ones. Those are the
-priority.
+issues with the "tracking" label and to the older ones. Those are the
+priority. However I am open to newer ones as well. 
 
 I am only one person and I will review everything in due time, so all of
 this helps me with my review capacity. Once you have two pull requests
