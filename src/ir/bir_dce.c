@@ -86,6 +86,7 @@ static int is_pure_op(uint16_t op)
     /* Thread model (read-only intrinsics) */
     case BIR_THREAD_ID: case BIR_BLOCK_ID:
     case BIR_BLOCK_DIM: case BIR_GRID_DIM:
+    case BIR_LANE_ID:
     /* Misc */
     case BIR_SELECT:
     case BIR_FNREF:

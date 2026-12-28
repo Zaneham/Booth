@@ -441,6 +441,7 @@ static void divergence_analysis(const bir_func_t *F, uint32_t nb)
             const bir_inst_t *I = &M->insts[idx];
             switch (I->op) {
             case BIR_THREAD_ID:
+            case BIR_LANE_ID:
             case BIR_SHFL: case BIR_SHFL_UP:
             case BIR_SHFL_DOWN: case BIR_SHFL_XOR:
             case BIR_ALLOCA: /* per-thread scratch — inherently divergent */
@@ -2607,6 +2608,19 @@ static void isel_warp(uint32_t idx, const bir_inst_t *I)
         emit1(AMD_V_MOV_B32, mop_vreg_v((uint16_t)vr), sv);
         break;
     }
+    case BIR_LANE_ID: {
+        /* mbcnt reads its mask and not EXEC, so -1 counts every lane below
+         * this one, awake or not. Each half does 32 lanes, hi adding to lo. */
+        moperand_t d = mop_vreg_v((uint16_t)vr);
+        if (S.mf->wavefront_size == AMD_WAVE64) {
+            moperand_t lo = mop_vreg_v((uint16_t)new_vreg(1));
+            emit2(AMD_V_MBCNT_LO_U32_B32, lo, mop_imm(-1), mop_imm(0));
+            emit2(AMD_V_MBCNT_HI_U32_B32, d, mop_imm(-1), lo);
+        } else {
+            emit2(AMD_V_MBCNT_LO_U32_B32, d, mop_imm(-1), mop_imm(0));
+        }
+        break;
+    }
     default:
         break;
     }
@@ -3354,6 +3368,7 @@ static void isel_function(uint32_t fi)
             case BIR_SHFL: case BIR_SHFL_UP:
             case BIR_SHFL_DOWN: case BIR_SHFL_XOR:
             case BIR_BALLOT: case BIR_VOTE_ANY: case BIR_VOTE_ALL:
+            case BIR_LANE_ID:
                 isel_warp(idx, I);
                 break;
 
