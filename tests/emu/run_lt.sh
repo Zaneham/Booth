@@ -13,7 +13,8 @@ rdna)   TAGS="gfx1010 gfx1030 gfx1100 gfx1150 gfx1200" ;;
 cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
 ampere) TAGS="sm80 sm86" ;;
-*)      echo "usage: run_lt.sh rdna|cdna|nvidia|ampere"; exit 2 ;;
+turing) TAGS="sm75" ;;
+*)      echo "usage: run_lt.sh rdna|cdna|nvidia|ampere|turing"; exit 2 ;;
 esac
 
 mkdir -p "$OUT"

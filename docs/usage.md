@@ -60,7 +60,7 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 # Compile to NVIDIA PTX
 ./kath --nvidia-ptx kernel.cu -o kernel.ptx
 
-# Compile to a cubin for an Ampere card (--sm80, --sm86, default --sm89)
+# Compile to a cubin for an older card (--sm75, --sm80, --sm86, default --sm89)
 ./kath --nvidia-cubin --sm86 kernel.cu -o kernel.cubin
 
 # Compile to Tenstorrent Metalium C++

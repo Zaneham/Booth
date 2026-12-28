@@ -353,7 +353,7 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     snprintf(cmd, sizeof cmd, "%s --cpu %s %s -o build/iss.o", BC_BIN, flags, src);
     if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
     snprintf(cmd, sizeof cmd,
-             "%s run build/iss.o %s --cpu --grid 1 --block 8 out:build/iss.bin:128 %s",
+             "%s run build/iss.o %s --cpu --grid 1 --block 8 out:build/iss.bin:2048 %s",
              BC_BIN, krn, args);
     remove("build/iss.bin");
     if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;

@@ -115,6 +115,7 @@ Booth — Changelog
 - #412: `--sm80` and `--sm86` build PTX and cubins for Ampere cards, and
   `kath doctor`, `run` and `bench` build for the card they find
   (Zane Hambly, 2026-12-27)
+- #412: `--sm75` builds PTX and cubins for Turing (Zane Hambly, 2026-12-28)
 
 - #238, #399: SASS does its 32-bit divides in handwritten assembly now.
   Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
