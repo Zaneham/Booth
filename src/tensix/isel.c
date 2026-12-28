@@ -7,17 +7,24 @@ static struct {
     const bir_module_t  *bir;
 
     uint32_t    dst_offset;
-    uint32_t    block_map[BIR_MAX_BLOCKS];
+    uint32_t    ord[BIR_MAX_BLOCKS];
+    uint32_t    pos[BIR_MAX_BLOCKS + 1];
+    uint32_t    stk[BIR_MAX_BLOCKS];
+    uint32_t    nord;
 
-    #define TT_MAX_PRED_DEPTH 32
+    #define TT_MAX_PRED_DEPTH 8
     struct {
         uint32_t false_bir;     /* BIR block for else path */
         uint32_t merge_bir;     /* BIR block for merge */
         int      has_else;
     } pred_stack[TT_MAX_PRED_DEPTH];
     uint32_t    pred_depth;
+    uint32_t    fb, fe, cur;
+    uint8_t     mk[BIR_MAX_BLOCKS + 1];
+    uint8_t     st[BIR_MAX_BLOCKS];
 
     int         had_error;
+    int         looped, messy;
 
 } S;
 
@@ -71,25 +78,111 @@ static uint32_t get_num_ops(const bir_inst_t *I)
     return I->num_operands;
 }
 
-static uint32_t bir_block_successor(uint32_t bir_bi)
+static void tt_no(const char *what)
 {
-    if (bir_bi >= S.bir->num_blocks) return 0xFFFFFFFF;
-    const bir_block_t *B = &S.bir->blocks[bir_bi];
-    if (B->num_insts == 0) return 0xFFFFFFFF;
-    const bir_inst_t *last = &S.bir->insts[B->first_inst + B->num_insts - 1];
-    if (last->op == BIR_BR)
-        return last->operands[0];
-    return 0xFFFFFFFF;
+    tterr(BC_E541, "tensix", what);
+    S.had_error = 1;
 }
 
-static uint32_t find_merge_block(uint32_t true_bir, uint32_t false_bir)
+static void tt_loop(void)
 {
-    uint32_t true_succ = bir_block_successor(true_bir);
-    if (true_succ == false_bir) return false_bir;
-    uint32_t false_succ = bir_block_successor(false_bir);
-    if (true_succ != 0xFFFFFFFF && true_succ == false_succ)
-        return true_succ;
-    return false_bir;
+    if (!S.looped) tt_no("a loop, the SFPU has no branch");
+    S.looped = 1;
+}
+
+static uint32_t tt_succ(uint32_t b, uint32_t s[2], int *ret)
+{
+    const bir_block_t *B = &S.bir->blocks[b];
+    const bir_inst_t *T;
+
+    *ret = 0;
+    if (B->num_insts == 0) return 0;
+    T = &S.bir->insts[B->first_inst + B->num_insts - 1];
+    if (T->op == BIR_RET) *ret = 1;
+    if (T->op == BIR_BR) { s[0] = T->operands[0]; return 1; }
+    if (T->op != BIR_BR_COND) return 0;
+    s[0] = T->operands[1];
+    s[1] = T->operands[2];
+    return 2;
+}
+
+#define TT_NOWHERE 0xFFFFFFFFu
+
+static void tt_order(void)
+{
+    uint32_t nb = S.fe - S.fb, sp = 0, n = 0;
+
+    memset(&S.st[S.fb], 0, nb);
+    for (uint32_t b = S.fb; b <= S.fe; b++) S.pos[b] = TT_NOWHERE;
+    S.nord = 0;
+    if (nb == 0) return;
+    S.stk[sp++] = S.fb;
+    S.st[S.fb] = 1;
+    for (uint32_t g = 0; g < 4 * nb + 4 && sp > 0; g++) {
+        uint32_t s[2], b = S.stk[sp - 1];
+        int ret;
+        uint32_t ns = tt_succ(b, s, &ret), i = (uint32_t)S.st[b] - 1u;
+
+        if (i >= ns) { S.st[b] = 255; S.ord[n++] = b; sp--; continue; }
+        S.st[b]++;
+        b = s[ns - 1u - i];
+        if (b < S.fb || b >= S.fe || (S.st[b] != 0 && S.st[b] != 255)) { tt_loop(); continue; }
+        if (S.st[b] == 255) continue;
+        S.st[b] = 1;
+        S.stk[sp++] = b;
+    }
+    for (uint32_t i = 0; i < n / 2; i++) {
+        uint32_t t = S.ord[i];
+        S.ord[i] = S.ord[n - 1 - i];
+        S.ord[n - 1 - i] = t;
+    }
+    for (uint32_t i = 0; i < n; i++) S.pos[S.ord[i]] = i;
+    S.pos[S.fe] = n;
+    S.nord = n;
+}
+
+static int tt_side(uint32_t px, uint32_t pm)
+{
+    for (uint32_t q = 0; q < px; q++) {
+        uint32_t s[2];
+        int ret;
+        uint32_t n = tt_succ(S.ord[q], s, &ret);
+        for (uint32_t i = 0; i < n; i++)
+            if (S.pos[s[i]] > px && S.pos[s[i]] < pm) return 1;
+    }
+    return 0;
+}
+
+static uint32_t tt_join(uint32_t x, uint32_t t, uint32_t f)
+{
+    uint32_t m = TT_NOWHERE, hi = 0, px = S.pos[x];
+
+    if (S.looped) return m;
+    memset(&S.mk[S.fb], 0, (size_t)(S.fe - S.fb) + 1);
+    S.mk[t] |= 1;
+    S.mk[f] |= 2;
+    for (uint32_t q = px + 1; q < S.nord; q++) {
+        uint32_t s[2], b = S.ord[q];
+        uint8_t k = S.mk[b];
+        int ret;
+        uint32_t n;
+
+        if (k == 3) { m = b; break; }
+        if (k == 0 || (k == 1 && q > S.pos[f])) { hi = TT_NOWHERE; break; }
+        n = tt_succ(b, s, &ret);
+        for (uint32_t i = 0; i < n; i++) {
+            S.mk[s[i]] |= k;
+            if (S.pos[s[i]] > hi) hi = S.pos[s[i]];
+        }
+        if (ret) { S.mk[S.fe] |= k; hi = S.nord; }
+    }
+    if (m == TT_NOWHERE && S.mk[S.fe] == 3 && hi == S.nord) m = S.fe;
+    if (m == TT_NOWHERE || hi > S.pos[m] || tt_side(px, S.pos[m])) {
+        if (!S.messy) tt_no("control flow that does not nest as plain ifs");
+        S.messy = 1;
+        return TT_NOWHERE;
+    }
+    return m;
 }
 
 static uint32_t new_vreg(void)
@@ -500,29 +593,39 @@ static void isel_fcmp(uint32_t idx, const bir_inst_t *I)
 
 /* ---- Control Flow -> Predication ---- */
 
+static void tt_enter(uint32_t b)
+{
+    for (int g = TT_MAX_PRED_DEPTH; g > 0 && S.pred_depth > 0; g--) {
+        if (S.pred_stack[S.pred_depth - 1].merge_bir != b) break;
+        emit_fmtC(TT_SFPPOPC, 0, 0);
+        S.pred_depth--;
+    }
+    if (S.pred_depth > 0 && S.pred_stack[S.pred_depth - 1].has_else &&
+        S.pred_stack[S.pred_depth - 1].false_bir == b)
+        emit_fmtC(TT_SFPCOMPC, 0, 0);
+}
+
 static void isel_br_cond(const bir_inst_t *I)
 {
     tt_operand_t cond = resolve_val(I->operands[0]);
     uint32_t true_bir  = I->operands[1];
     uint32_t false_bir = I->operands[2];
 
+    uint32_t merge = tt_join(S.cur, true_bir, false_bir);
+
+    if (merge == TT_NOWHERE) return;
+    if (S.pred_depth >= TT_MAX_PRED_DEPTH) { tt_no("ifs nested more than 8 deep"); return; }
     emit_fmtC(TT_SFPPUSHC, 0, 0);
     emit_fmtB(TT_SFPSETCC, mop_vreg(new_vreg()), cond, 0, TT_CC_NE);
-    emit_fmtC(TT_SFPENCC, 0, TT_ENCC_INIT);
-
-    if (S.pred_depth < TT_MAX_PRED_DEPTH) {
-        uint32_t merge = find_merge_block(true_bir, false_bir);
-        int has_else = (merge != false_bir);
-        S.pred_stack[S.pred_depth].false_bir = false_bir;
-        S.pred_stack[S.pred_depth].merge_bir = merge;
-        S.pred_stack[S.pred_depth].has_else = has_else;
-        S.pred_depth++;
-    }
+    S.pred_stack[S.pred_depth].false_bir = false_bir;
+    S.pred_stack[S.pred_depth].merge_bir = merge;
+    S.pred_stack[S.pred_depth].has_else = merge != false_bir;
+    S.pred_depth++;
 }
 
 static void isel_br(const bir_inst_t *I)
 {
-    (void)I; /* unconditional branches are implicit in predicated execution */
+    (void)I;
 }
 
 /* ---- Data Movement ---- */
@@ -689,6 +792,28 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I)
     (void)I;
 }
 
+static void tt_phis(uint32_t b)
+{
+    uint32_t s[2];
+    int ret;
+    uint32_t ns = tt_succ(b, s, &ret);
+
+    if (ns == 2 && s[0] == s[1]) ns = 1;
+    for (uint32_t i = 0; i < ns; i++) {
+        const bir_block_t *B = &S.bir->blocks[s[i]];
+        for (uint32_t j = 0; j < B->num_insts; j++) {
+            const bir_inst_t *P = &S.bir->insts[B->first_inst + j];
+            uint32_t n = get_num_ops(P);
+            if (P->op != BIR_PHI) break;
+            for (uint32_t k = 0; k + 1 < n; k += 2) {
+                if (bir_oper(S.bir, P, k) != b) continue;
+                emit_fmtB(TT_SFPMOV, mop_vreg(map_bir_val(B->first_inst + j)),
+                          resolve_val(bir_oper(S.bir, P, k + 1)), 0, 0);
+            }
+        }
+    }
+}
+
 /* ---- Select ---- */
 
 static void isel_select(uint32_t idx, const bir_inst_t *I)
@@ -699,10 +824,10 @@ static void isel_select(uint32_t idx, const bir_inst_t *I)
     tt_operand_t true_val = resolve_val(I->operands[1]);
     tt_operand_t false_val = resolve_val(I->operands[2]);
 
+    if (S.pred_depth >= TT_MAX_PRED_DEPTH) { tt_no("a select inside ifs nested 8 deep"); return; }
     emit_fmtB(TT_SFPMOV, dst, false_val, 0, 0);
     emit_fmtC(TT_SFPPUSHC, 0, 0);
     emit_fmtB(TT_SFPSETCC, mop_vreg(new_vreg()), cond, 0, TT_CC_NE);
-    emit_fmtC(TT_SFPENCC, 0, TT_ENCC_INIT);
     emit_fmtB(TT_SFPMOV, dst, true_val, 0, 0);
     emit_fmtC(TT_SFPPOPC, 0, 0);
 }
@@ -756,19 +881,8 @@ static void isel_block(uint32_t bir_bi)
 {
     const bir_block_t *B = &S.bir->blocks[bir_bi];
 
-    for (uint32_t di = 0; di < S.pred_depth; di++) {
-        if (S.pred_stack[di].has_else && S.pred_stack[di].false_bir == bir_bi) {
-            emit_fmtC(TT_SFPCOMPC, 0, 0);  /* else: flip mask */
-        }
-    }
-    int popped = 0;
-    for (uint32_t di = S.pred_depth; di > 0 && !popped; di--) {
-        if (S.pred_stack[di - 1].merge_bir == bir_bi) {
-            emit_fmtC(TT_SFPPOPC, 0, 0);  /* merge: restore mask */
-            S.pred_depth--;
-            popped = 1;
-        }
-    }
+    S.cur = bir_bi;
+    tt_enter(bir_bi);
     int guard = 65536;
     for (uint32_t ii = 0; ii < B->num_insts && guard > 0; ii++, guard--) {
         uint32_t idx = B->first_inst + ii;
@@ -835,9 +949,11 @@ static void isel_block(uint32_t bir_bi)
             S.had_error = 1;
             break;
         case BIR_BR:
+            tt_phis(bir_bi);
             isel_br(I);
             break;
         case BIR_BR_COND:
+            tt_phis(bir_bi);
             isel_br_cond(I);
             break;
         case BIR_SWITCH:
@@ -959,16 +1075,14 @@ static int isel_function(uint32_t func_idx)
 
     S.dst_offset = 16;  /* reserve rows 0-15 for runtime args */
     S.pred_depth = 0;
+    S.fb = F->first_block;
+    S.fe = F->first_block + F->num_blocks;
+    S.looped = S.messy = 0;
 
-    /* Pre-create block map */
-    for (uint32_t bi = 0; bi < F->num_blocks; bi++) {
-        uint32_t bir_bi = F->first_block + bi;
-        S.block_map[bir_bi] = S.tt->num_mblocks + bi;
-    }
+    tt_order();
 
-    /* Select instructions block by block */
-    for (uint32_t bi = 0; bi < F->num_blocks; bi++) {
-        uint32_t bir_bi = F->first_block + bi;
+    for (uint32_t q = 0; q < S.nord; q++) {
+        uint32_t bir_bi = S.ord[q];
         if (S.tt->num_mblocks >= TT_MAX_MBLOCKS) break;
 
         uint32_t mb_idx = S.tt->num_mblocks;
@@ -976,11 +1090,14 @@ static int isel_function(uint32_t func_idx)
         MB->first_inst = S.tt->num_minsts;
         MB->bir_block = bir_bi;
 
+        if (q == 0) emit_fmtC(TT_SFPENCC, TT_ENCC_E | TT_ENCC_R, TT_ENCC_EI | TT_ENCC_RI);
         isel_block(bir_bi);
+        if (q + 1 == S.nord) tt_enter(S.fe);
 
         MB->num_insts = S.tt->num_minsts - MB->first_inst;
         S.tt->num_mblocks++;
     }
+    if (S.pred_depth != 0 && !S.had_error) tt_no("an if that never closes");
 
     MF->num_blocks = (uint16_t)(S.tt->num_mblocks - MF->first_block);
     MF->dst_rows_used = (uint16_t)S.dst_offset;

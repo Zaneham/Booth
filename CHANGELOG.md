@@ -139,6 +139,8 @@ Booth — Changelog
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
   is set, no `SEMINIT`
   (Zane Hambly, 2026-12-24)
+- #457: an `if` on Tensix masks its lanes, and a loop is refused
+  (Zane Hambly, 2026-12-28)
 
 ### Frontend
 
