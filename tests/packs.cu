@@ -8,19 +8,19 @@ __device__ float add3(float a, float b, float c)
 template<class ... A>
 __global__ void pk_sum(float *out, A... a)
 {
-    out[0] = (0.0f + ... + (float)a);
+    if (threadIdx.x == 0) out[0] = (0.0f + ... + (float)a);
 }
 
 template<typename T, typename... A>
 __global__ void pk_cnt(int *out, T t, A... a)
 {
-    out[0] = (int)sizeof...(a) + (int)sizeof...(A) + (int)t;
+    if (threadIdx.x == 0) out[0] = (int)sizeof...(a) + (int)sizeof...(A) + (int)t;
 }
 
 template<typename... A>
 __global__ void pk_call(float *out, A... a)
 {
-    out[0] = add3(a...);
+    if (threadIdx.x == 0) out[0] = add3(a...);
 }
 
 template<typename... A>
@@ -28,7 +28,7 @@ __global__ void pk_any(int *out, A... a)
 {
     int r = 0;
     if ((((int)a == 0) || ...)) r = 1;
-    out[0] = r;
+    if (threadIdx.x == 0) out[0] = r;
 }
 
 template<typename... A>
@@ -36,7 +36,7 @@ __global__ void pk_seq(int *out, A... a)
 {
     int r = 0;
     (..., (r = r * 10 + (int)a));
-    out[0] = r;
+    if (threadIdx.x == 0) out[0] = r;
 }
 
 template<typename... A>

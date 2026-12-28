@@ -1,0 +1,17 @@
+__global__ void k00(int *out) { out[threadIdx.x] = threadIdx.x + 0; }
+__global__ void k01(int *out) { out[threadIdx.x] = threadIdx.x + 1; }
+__global__ void k02(int *out) { out[threadIdx.x] = threadIdx.x + 2; }
+__global__ void k03(int *out) { out[threadIdx.x] = threadIdx.x + 3; }
+__global__ void k04(int *out) { out[threadIdx.x] = threadIdx.x + 4; }
+__global__ void k05(int *out) { out[threadIdx.x] = threadIdx.x + 5; }
+__global__ void k06(int *out) { out[threadIdx.x] = threadIdx.x + 6; }
+__global__ void k07(int *out) { out[threadIdx.x] = threadIdx.x + 7; }
+__global__ void k08(int *out) { out[threadIdx.x] = threadIdx.x + 8; }
+__global__ void k09(int *out) { out[threadIdx.x] = threadIdx.x + 9; }
+__global__ void k10(int *out) { out[threadIdx.x] = threadIdx.x + 10; }
+__global__ void k11(int *out) { out[threadIdx.x] = threadIdx.x + 11; }
+__global__ void k12(int *out) { out[threadIdx.x] = threadIdx.x + 12; }
+__global__ void k13(int *out) { out[threadIdx.x] = threadIdx.x + 13; }
+__global__ void k14(int *out) { out[threadIdx.x] = threadIdx.x + 14; }
+__global__ void k15(int *out) { out[threadIdx.x] = threadIdx.x + 15; }
+__global__ void k16(int *out) { out[threadIdx.x] = threadIdx.x + 16; }

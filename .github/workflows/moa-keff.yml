@@ -9,7 +9,7 @@ name: Moa k_eff (physics guard)
 
 on:
   push:
-    branches: [master, cpu-backend-scalar-isa]
+    branches: [master]
     paths:
       - 'src/**'
       - 'Makefile'
@@ -17,6 +17,10 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   godiva:

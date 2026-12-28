@@ -353,7 +353,7 @@ static int is_obj(const char *src, const char *krn, const char *flags,
     snprintf(cmd, sizeof cmd, "%s --cpu %s %s -o build/iss.o", BC_BIN, flags, src);
     if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
     snprintf(cmd, sizeof cmd,
-             "%s run build/iss.o %s --cpu --grid 1 --block 8 out:build/iss.bin:128 %s",
+             "%s run build/iss.o %s --cpu --grid 1 --block 8 out:build/iss.bin:2048 %s",
              BC_BIN, krn, args);
     remove("build/iss.bin");
     if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
@@ -1300,9 +1300,9 @@ static void iss332(void)
              ((uint32_t)eh[50] << 16) | ((uint32_t)eh[51] << 24), machs[i]);
     }
 
-    CHEQ(th_run(BC_BIN " --ir --amdgpu --gfx1010 tests/test_warp_size.cu",
+    CHEQ(th_run(BC_BIN " --ir --amdgpu --gfx1010 --no-cfold tests/test_warp_size.cu",
                 obuf, TH_BUFSZ), 0);
-    CHNE(strstr(obuf, "store i32 32"), NULL);
+    CHNE(strstr(obuf, "icmp eq i32 32, 32"), NULL);
 
     amd_module_t *A = calloc(1, sizeof *A);
     CHECK(A != NULL);
@@ -1345,7 +1345,7 @@ static int is_fnd(const char *fn, char *out, int cap, const char *tgt, const cha
     return 1;
 }
 
-static const char *is_tgt[] = { "gfx1100", "gfx1030", "gfx90a", "gfx942" };
+static const char *is_tgt[] = { "gfx1100", "gfx1030", "gfx90a", "gfx942", "gfx1010" };
 
 static void iss406(void)
 {
@@ -1417,7 +1417,7 @@ static void iss375(void)
         CHECK(is_fnd("ddiv", fn, (int)sizeof fn, is_tgt[i], "iss375.cu"));
         const char *save = strstr(fn, "s_and_saveexec");
         const char *add  = strstr(fn, "v_add");
-        const char *drop = strstr(fn, "s_andn2_b");
+        const char *drop = strstr(fn, i == 0 ? "s_and_not1_b32" : "s_andn2_b");
         const char *back = drop ? strstr(drop, "s_branch") : NULL;
         const char *all  = strstr(fn, "    s_or_b");
         CHECK(save && add && drop && back && all);
@@ -1427,6 +1427,451 @@ static void iss375(void)
     PASS();
 }
 TH_REG("iss", 375, "#375 amd lanes count their own trips", iss375)
+
+typedef struct {
+    char ln[4096][80];
+    int  n;
+    char lb[512][16];
+    int  at[512];
+    int  nl;
+} is_krn_t;
+
+static is_krn_t dk_a, dk_b;
+static char dk_txt[1 << 19], dk_out[1 << 19];
+
+static int dk_get(const char *t, const char *fn, is_krn_t *k)
+{
+    char lab[80];
+    const char *p, *e;
+
+    k->n = k->nl = 0;
+    snprintf(lab, sizeof lab, "\n%s:\n", fn);
+    p = strstr(t, lab);
+    if (p == NULL) return 0;
+    for (p += strlen(lab); (e = strchr(p, '\n')) != NULL && e > p; p = e + 1) {
+        int w = (int)(e - p);
+        if (strncmp(p, ".LBB", 4) == 0) {
+            if (k->nl >= 512 || w > 16) return 0;
+            snprintf(k->lb[k->nl], 16, "%.*s", w - 1, p);
+            k->at[k->nl++] = k->n;
+            continue;
+        }
+        if (strncmp(p, "    ;", 5) == 0) continue;
+        if (strncmp(p, "    ", 4) != 0) break;
+        if (p[4] == '.' && strncmp(p, "    .long", 9) != 0) break;
+        if (k->n >= 4096 || w >= 80) return 0;
+        snprintf(k->ln[k->n++], 80, "%.*s", w, p);
+    }
+    return k->n > 0;
+}
+
+static int dk_lab(const is_krn_t *k, const char *l)
+{
+    for (int i = 0; i < k->nl; i++)
+        if (strcmp(k->lb[i], l) == 0) return k->at[i];
+    return -1;
+}
+
+static int dk_same(const char *fn)
+{
+    if (!dk_get(dk_txt, fn, &dk_a) || !dk_get(dk_out, fn, &dk_b)) return 0;
+    if (dk_a.n != dk_b.n) return 0;
+    for (int i = 0; i < dk_a.n; i++) {
+        const char *a = strstr(dk_a.ln[i], ".LBB"), *b = strstr(dk_b.ln[i], ".LBB");
+        if (a == NULL || b == NULL) {
+            if (strcmp(dk_a.ln[i], dk_b.ln[i]) != 0) return 0;
+            continue;
+        }
+        if (a - dk_a.ln[i] != b - dk_b.ln[i]) return 0;
+        if (strncmp(dk_a.ln[i], dk_b.ln[i], (size_t)(a - dk_a.ln[i])) != 0) return 0;
+        if (dk_lab(&dk_a, a) < 0 || dk_lab(&dk_a, a) != dk_lab(&dk_b, b)) return 0;
+    }
+    return 1;
+}
+
+static int dk_cmp(const char *src, const char *tgt)
+{
+    char cmd[256], fn[64];
+    FILE *f;
+    size_t n;
+    int nk = 0;
+
+    snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu-bin --%s %s -o build/iss444.hsaco", tgt, src);
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu --%s %s -o build/iss444.s", tgt, src);
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    f = fopen("build/iss444.s", "r");
+    if (f == NULL) return 0;
+    n = fread(dk_txt, 1, sizeof dk_txt - 1, f);
+    fclose(f);
+    dk_txt[n] = '\0';
+    if (th_run(BC_BIN " dump build/iss444.hsaco", dk_out, (int)sizeof dk_out) != 0) return 0;
+    if (strstr(dk_out, tgt) == NULL) return 0;
+    for (const char *p = dk_txt; (p = strstr(p, ".globl ")) != NULL; p++, nk++) {
+        if (sscanf(p, ".globl %63s", fn) != 1 || !dk_same(fn)) {
+            printf("  %s %s %s reads back differently\n", tgt, src, fn);
+            return 0;
+        }
+    }
+    return nk;
+}
+
+static int dk_cut(long keep, long at, unsigned w)
+{
+    unsigned char b[4];
+    size_t n;
+    FILE *f = fopen("build/iss444.hsaco", "rb");
+
+    if (f == NULL) return 0;
+    n = fread(dk_txt, 1, sizeof dk_txt, f);
+    fclose(f);
+    if (keep < 0) keep = (long)n;
+    if (keep > (long)n || at + 4 > (long)n) return 0;
+    for (int i = 0; i < 4; i++) b[i] = (unsigned char)(w >> (8 * i));
+    if (at > 0) memcpy(dk_txt + at, b, 4);
+    f = fopen("build/iss444.cut", "wb");
+    if (f == NULL) return 0;
+    n = fwrite(dk_txt, 1, (size_t)keep, f);
+    return fclose(f) == 0 && n == (size_t)keep;
+}
+
+static long dk_end(void)
+{
+    static const unsigned char pg[4] = { 0x00, 0x00, 0xB0, 0xBF };
+    FILE *f = fopen("build/iss444.hsaco", "rb");
+    size_t n;
+
+    if (f == NULL) return 0;
+    n = fread(dk_txt, 1, sizeof dk_txt, f);
+    fclose(f);
+    for (size_t i = 0; i + 4 <= n; i += 4)
+        if (memcmp(dk_txt + i, pg, 4) == 0) return (long)i;
+    return 0;
+}
+
+static void dk_all(void)
+{
+    static const char *const src[] = {
+        "tests/notgpt.cu", "tests/iss281.cu", "tests/mymathhomework.cu",
+        "tests/test_bitcount.cu", "build/iss444.cu"
+    };
+    static const long keep[] = { 20, 63, 64, 500, 1500 };
+    FILE *f = fopen("build/iss444.cu", "w");
+    long at;
+
+    CHNE(f, NULL);
+    fputs("__global__ void one(int *o) { o[0] = \"alpha\"[1]; }\n"
+          "__global__ void two(int *o) { o[0] = \"beta\"[threadIdx.x]; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    CHEQ(dk_cmp("tests/mfbf.cu", "gfx90a"), 1);
+    CHEQ(dk_cmp("tests/mfbf.cu", "gfx942"), 1);
+    for (int t = 0; t < 5; t++)
+        for (int i = 0; i < 5; i++) CHECK(dk_cmp(src[i], is_tgt[t]) > 0);
+
+    CHEQ(dk_cmp("build/iss444.cu", "gfx1100"), 2);
+    CHEQ(th_run(BC_BIN " dump build/iss444.hsaco two", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "\ntwo:\n"), NULL);
+    CHNE(strstr(dk_out, ".amdhsa_kernel two\n"), NULL);
+    CHNE(strstr(dk_out, ".k_args two\n"), NULL);
+    CHNE(strstr(dk_out, ".Lgs1.str.1@rel32@lo+4"), NULL);
+    CHEQ(strstr(dk_out, "one"), NULL);
+
+    CHNE(th_run(BC_BIN " dump build/iss444.hsaco three", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "kath dump: "), NULL);
+    CHNE(strstr(dk_out, "no kernel called three, it has one, two"), NULL);
+    CHEQ(strstr(dk_out, "s_endpgm"), NULL);
+
+    for (int i = 0; i < 5; i++) {
+        CHECK(dk_cut(keep[i], 0, 0));
+        CHNE(th_run(BC_BIN " dump build/iss444.cut", dk_out, (int)sizeof dk_out), 0);
+        CHNE(strstr(dk_out, "kath dump: "), NULL);
+        CHEQ(strstr(dk_out, "s_endpgm"), NULL);
+    }
+
+    at = dk_end();
+    CHECK(at > 0);
+    CHECK(dk_cut(-1, at, 0xB0001234u));
+    CHEQ(th_run(BC_BIN " dump build/iss444.cut", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "    .insn sopk 0x0, s0, 0x1234\n"), NULL);
+    CHECK(dk_cut(-1, at, 0xC0001234u));
+    CHNE(th_run(BC_BIN " dump build/iss444.cut", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "    .long 0xc0001234\n"), NULL);
+    CHNE(strstr(dk_out, "\ntwo:\n"), NULL);
+}
+
+typedef struct {
+    char     f;
+    unsigned v0, m0, v1, m1;
+} is_pat_t;
+
+static const is_pat_t is_pats[5][6] = {
+    { { 'a', 0x0001FE00u, 0xFFFFFE00u, 0x00000064u, ~0u },
+      { 'b', 0xDC510000u, ~0u,         0x00FC0000u, 0x00FFFF00u },
+      { 'b', 0xDC690000u, ~0u,         0x00FC0000u, 0xFFFF0000u },
+      { 'c', 0x9380FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x8B6A6A7Eu, ~0u,         0x98008081u, 0xFF80FFFFu },
+      { 'd', 0x8D6A6A7Eu, ~0u,         0x98008180u, 0xFF80FFFFu } },
+    { { 'a', 0x0001FE00u, 0xFFFFFE00u, 0x00000064u, ~0u },
+      { 'b', 0xDC304000u, ~0u,         0x007D0000u, 0x00FFFF00u },
+      { 'b', 0xDC704000u, ~0u,         0x007D0000u, 0xFFFF0000u },
+      { 'c', 0x9400FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x876A6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
+      { 'd', 0x896A6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
+    { { 'a', 0x7E0002FFu, 0xFE01FFFFu, 0x00000064u, ~0u },
+      { 'b', 0xDC504000u, ~0u,         0x007F0000u, 0x00FFFF00u },
+      { 'b', 0xDC704000u, ~0u,         0x007F0000u, 0xFFFF0000u },
+      { 'c', 0x9300FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x86EA6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
+      { 'd', 0x88EA6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
+    { { 'a', 0x7E0002FFu, 0xFE01FFFFu, 0x00000064u, ~0u },
+      { 'b', 0xDC506000u, ~0u,         0x007F0000u, 0x00FFFF00u },
+      { 'b', 0xDC706000u, ~0u,         0x007F0000u, 0xFFFF0000u },
+      { 'c', 0x9300FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x86EA6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
+      { 'd', 0x88EA6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
+    { { 'a', 0x0001FE00u, 0xFFFFFE00u, 0x00000064u, ~0u },
+      { 'b', 0xDC304000u, ~0u,         0x007D0000u, 0x00FFFF00u },
+      { 'b', 0xDC704000u, ~0u,         0x007D0000u, 0xFFFF0000u },
+      { 'c', 0x9400FF00u, 0xFF80FF80u, 0x00080000u, ~0u },
+      { 'd', 0x876A6A7Eu, ~0u,         0x85008081u, 0xFF80FFFFu },
+      { 'd', 0x896A6A7Eu, ~0u,         0x85008180u, 0xFF80FFFFu } },
+};
+
+static size_t is_hso(const char *tgt, char f)
+{
+    char cmd[256];
+    int w = snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --%s tests/iss444%c.cu "
+                     "-o build/iss444.hsaco", BC_BIN, tgt, f);
+
+    if (w <= 0 || (size_t)w >= sizeof cmd) return 0;
+    remove("build/iss444.hsaco");
+    if (th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    return is_file("build/iss444.hsaco");
+}
+
+static int is_pair(size_t n, const is_pat_t *p)
+{
+    for (size_t at = 0; at + 8 <= n; at += 4) {
+        uint32_t w[2];
+        memcpy(w, sbuf + at, sizeof w);
+        if ((w[0] & p->m0) == p->v0 && (w[1] & p->m1) == p->v1) return 1;
+    }
+    return 0;
+}
+
+static void is_byts(void)
+{
+    static const char many[] = "amdhsa.kernels\xDC\x00\x11";
+
+    for (int i = 0; i < 5; i++) {
+        int seen = 0;
+        size_t n;
+        for (int j = 0; j < 6; j++) {
+            n = is_hso(is_tgt[i], is_pats[i][j].f);
+            CHECK(n > 64);
+            CHECK(is_pair(n, &is_pats[i][j]));
+        }
+        n = is_hso(is_tgt[i], 'f');
+        CHECK(n > 64);
+        for (size_t at = 0; at + sizeof many - 1 <= n; at++)
+            if (memcmp(sbuf + at, many, sizeof many - 1) == 0) seen++;
+        CHEQ(seen, 1);
+    }
+}
+
+#define AS_T(chip) ".amdgcn_target \"amdgcn-amd-amdhsa--" chip "\"\n"
+#define AS_D ".amdhsa_kernel f\n.amdhsa_next_free_vgpr 11\n.amdhsa_next_free_sgpr 22\n"
+
+static unsigned char as_a[1 << 20], as_b[1 << 20];
+
+static size_t as_load(const char *path, unsigned char *b)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) return 0;
+    n = fread(b, 1, sizeof as_a, f);
+    fclose(f);
+    return n < sizeof as_a ? n : 0;
+}
+
+static int as_same(const char *p, const char *q)
+{
+    size_t n = as_load(p, as_a);
+    return n > 64 && n == as_load(q, as_b) && memcmp(as_a, as_b, n) == 0;
+}
+
+static int as_src(const char *text)
+{
+    FILE *f = fopen("build/iss444.s", "wb");
+    int ok;
+
+    if (f == NULL) return -1;
+    ok = fputs(text, f) >= 0;
+    if (fclose(f) != 0 || !ok) return -1;
+    remove("build/iss444.o");
+    return th_run(BC_BIN " asm build/iss444.s -o build/iss444.o", obuf, TH_BUFSZ);
+}
+
+static int as_trip(const char *src, const char *tgt)
+{
+    static const char *const how[] = { "--amdgpu-bin", "--amdgpu" };
+    static const char *const out[] = { "build/iss444.hsaco", "build/iss444c.s" };
+    char cmd[256];
+
+    for (int i = 0; i < 2; i++) {
+        int w = snprintf(cmd, sizeof cmd, BC_BIN " %s --%s %s -o %s", how[i], tgt, src, out[i]);
+        if (w <= 0 || (size_t)w >= sizeof cmd || th_run(cmd, obuf, TH_BUFSZ) != 0) return 0;
+    }
+    if (th_run(BC_BIN " asm build/iss444c.s -o build/iss444c.o", obuf, TH_BUFSZ) != 0) return 0;
+    if (!as_same("build/iss444.hsaco", "build/iss444c.o")) return 0;
+    if (th_run(BC_BIN " dump build/iss444.hsaco", dk_out, (int)sizeof dk_out) != 0) return 0;
+    if (strstr(dk_out, "    .long ") != NULL || as_src(dk_out) != 0) return 0;
+    return as_same("build/iss444.hsaco", "build/iss444.o");
+}
+
+static int as_kd(const char *path, uint32_t mask, const uint32_t *want)
+{
+    size_t n = as_load(path, as_a);
+    int hit = 0;
+
+    for (size_t i = 0; i + 64 <= n; i += 64) {
+        uint32_t w[16];
+        memcpy(w, as_a + i, sizeof w);
+        if (w[3] == 0 && w[6] == 0 && w[10] == 0 && w[15] == 0 && (w[12] & mask) == want[0]
+            && w[13] == want[1] && w[14] == want[2]) hit++;
+    }
+    return hit;
+}
+
+static void as_desc(void)
+{
+    static const uint32_t rd[] = { 0x68AF0081u, 0x84u, 0x408u };
+    static const uint32_t rc[] = { 0x0CAF0000u, 0x84u, 0x408u };
+    static const uint32_t cd[] = { 0x00AF0000u, 0x84u, 0x8u };
+    static const char *const src[] = {
+        AS_T("gfx1030") "f:\ns_endpgm\n" AS_D, AS_T("gfx1100") "f:\ns_endpgm\n" AS_D,
+        AS_T("gfx1010") "f:\ns_endpgm\n" AS_D
+    };
+    char text[1024], cmd[256];
+
+    for (int i = 0; i < 3; i++) {
+        int w = snprintf(text, sizeof text, "%s.amdhsa_user_sgpr_kernarg_segment_ptr 1\n"
+                         ".amdhsa_system_sgpr_workgroup_id_x 1\n.amdhsa_float_denorm_mode_32 3\n"
+                         ".amdhsa_workgroup_processor_mode 1\n.amdhsa_memory_ordered 1\n"
+                         ".amdhsa_wavefront_size32 1\n"
+                         ".end_amdhsa_kernel\n", src[i]);
+        CHECK(w > 0 && (size_t)w < sizeof text);
+        CHEQ(as_src(text), 0);
+        CHEQ(as_kd("build/iss444.o", ~0u, rd), 1);
+    }
+    for (int i = 0; i < 5; i++) {
+        int rdna = is_tgt[i][3] == '1', w;
+        w = snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu-bin --%s tests/iss281.cu "
+                     "-o build/iss444.hsaco", is_tgt[i]);
+        CHECK(w > 0 && (size_t)w < sizeof cmd);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(as_kd("build/iss444.hsaco", 0xFFFFFC00u, rdna ? rc : cd) > 0);
+    }
+}
+
+static const struct { const char *text, *want; } as_errs[] = {
+    { AS_T("gfx1100") "f:\n\n foo v1\n", ":4: 'foo' is not an instruction" },
+    { AS_T("gfx1100") ".frob\n", ":2: '.frob' is not a directive" },
+    { AS_T("gfx1100") "f:\nv_mov_b32 q1, v2\n", ":3: 'q1' is not a register" },
+    { AS_T("gfx1100") "f:\nv_mov_b32 v256, v2\n", ":3: there is no register v256" },
+    { AS_T("gfx1100") "f:\nv_mov_b32 v1\n", ":3: this takes 2 operands, found 1" },
+    { AS_T("gfx1100") "f:\nv_mov_b32 v1, v2 frob\n", ":3: 'frob' is not a modifier" },
+    { AS_T("gfx1100") "f:\ns_branch .L1\ns_endpgm\n", ":3: there is no .L1" },
+    { AS_T("gfx1100") "f:\ns_endpgm\nf:\n", ":4: f is already a label" },
+    { AS_T("gfx1100") "f:\ns_and_b32 s1, 0x111, 0x222\n", ":3: one instruction carries at most one" },
+    { AS_T("gfx1100") "f:\ns_mov_b32 s1, 0x123456789\n", ":3: expected a 32-bit number" },
+    { AS_T("gfx1100") "f:\nds_read_b32 v1, v2 offset:65536\n", ":3: the offset 65536 is out of range" },
+    { AS_T("gfx1100") "f:\n.insn frob 1, v1\n", ":3: 'frob' is not an instruction format" },
+    { AS_T("gfx1100") "f:\ns_endpgm\n" AS_D ".amdhsa_frob 1\n", ":7: '.amdhsa_frob' is not a descriptor" },
+    { AS_T("gfx1100") "f:\ns_endpgm\n" AS_D, ":7: the file ends before .end_amdhsa_kernel" },
+    { AS_T("gfx1100") "f:\ns_endpgm\n.k_args f\n.k_frob\n", ":5: expected .k_arg or .k_end" },
+    { AS_T("gfx1100") "f:\ns_endpgm\n.k_args f\n.k_arg offset:0 size:8 kind:frob\n",
+      ":5: 'frob' is not a kind of argument" },
+    { AS_T("gfx1100") "f:\ns_endpgm\n.k_args f\n.k_end\n", ":4: f has arguments and no descriptor" },
+    { "\n" AS_T("gfx9999"), ":2: Booth has no encodings for 'gfx9999'" },
+    { AS_T("gfx90a") "f:\nv_add_nc_u32 v1, v2, v3\n", ":3: v_add_nc_u32 is the name on a newer chip" },
+    { AS_T("gfx90a") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1010") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1030") "f:\nglobal_load_b32 v1, v2, s[2:3]\n", ":3: global_load_b32 is the name on a newer" },
+    { AS_T("gfx1010") "f:\nglobal_load_dword v1, v2, s[2:3] offset:2048\n", ":3: the offset 2048 is out" },
+    { AS_T("gfx1010") "f:\ns_endpgm\n" AS_D ".amdhsa_reserve_xnack_mask 0\n",
+      ":7: on gfx1010 this is always 1" },
+};
+
+static void as_all(void)
+{
+    static const char *const src[] = {
+        "tests/iss281.cu", "tests/mymathhomework.cu", "tests/test_bitcount.cu",
+        "tests/iss444a.cu", "tests/iss444b.cu", "tests/iss444f.cu"
+    };
+    static const char fn[] = AS_T("gfx1100")
+        "; a routine\n.globl mull\n.type mull,@function\nmull:\n"
+        "v_mul_lo_u32 v0, v0, v1 // low half\ns_setpc_b64 s[30:31]\n";
+    static const char ins[] = AS_T("gfx1100")
+        "f:\n.insn vop2 0x3d, v1, s2, v3\n.insn sopk 0x1c, s4, 0x1234\n"
+        ".insn global 0x7f, v1, v2, v3, off offset:-8 glc\n.long 0xc0001234, 1\ns_endpgm\n";
+    static const uint32_t old[] = { 0x4A020702u, 0xDC520000u, 0x01020002u, 0xBFB00000u };
+
+    for (int t = 0; t < 5; t++)
+        for (int i = 0; i < 6; i++) CHECK(as_trip(src[i], is_tgt[t]));
+    CHECK(as_trip("tests/mfbf.cu", "gfx942"));
+
+    CHEQ(as_src(fn), 0);
+    CHEQ(th_run(BC_BIN " dump build/iss444.o", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "\nmull:\n    v_mul_lo_u32 v0, v0, v1\n    s_setpc_b64 s[30:31]\n"), NULL);
+    CHEQ(strstr(dk_out, ".amdhsa_"), NULL);
+
+    CHEQ(as_src(AS_T("gfx1100") "f:\nv_add_u32_e32 v1, v2, v3\n"
+                "global_load_dword v1, v2, s[2:3]\ns_endpgm\n"), 0);
+    CHECK(as_load("build/iss444.o", as_a) > 64);
+    {
+        int hit = 0;
+        for (size_t i = 0; i + sizeof old <= sizeof as_a; i += 4)
+            if (memcmp(as_a + i, old, sizeof old) == 0) hit++;
+        CHEQ(hit, 1);
+    }
+
+    CHEQ(as_src(ins), 0);
+    CHECK(as_load("build/iss444.o", as_b) > 64);
+    CHNE(th_run(BC_BIN " dump build/iss444.o", dk_out, (int)sizeof dk_out), 0);
+    CHNE(strstr(dk_out, "    .insn vop2 0x3d, v1, s2, v3\n    .insn sopk 0x1c, s4, 0x1234\n"
+                        "    .insn global 0x7f, v1, v2, v3, off offset:-8 glc\n"
+                        "    .long 0xc0001234\n    .long 0x00000001\n"), NULL);
+    remove("build/iss444i.o");
+    CHEQ(rename("build/iss444.o", "build/iss444i.o"), 0);
+    {
+        char *end = strstr(dk_out, "    s_endpgm\n");
+        CHNE(end, NULL);
+        end[13] = '\0';
+        CHEQ(as_src(dk_out), 0);
+    }
+    CHECK(as_same("build/iss444i.o", "build/iss444.o"));
+    remove("build/iss444i.o");
+
+    for (size_t i = 0; i < sizeof as_errs / sizeof as_errs[0]; i++) {
+        CHNE(as_src(as_errs[i].text), 0);
+        CHNE(strstr(obuf, "kath asm: build/iss444.s:"), NULL);
+        CHNE(strstr(obuf, as_errs[i].want), NULL);
+        CHECK(!is_file("build/iss444.o"));
+    }
+    as_desc();
+}
+
+static void iss444(void)
+{
+    dk_all();
+    is_byts();
+    as_all();
+    PASS();
+}
+TH_REG("iss", 444, "kath dump and asm read and write AMD objects", iss444)
 
 static void iss426(void)
 {
@@ -1492,3 +1937,233 @@ static void iss318(void)
     PASS();
 }
 TH_REG("iss", 318, "a switch runs on the CPU", iss318)
+
+/* The kernel descriptor is .rodata, the one PROGBITS section that is ALLOC
+ * and nothing else. Returns its properties halfword, or -1. */
+static int is_kcp(const char *path)
+{
+    static uint8_t b[65536];
+    FILE *f = fopen(path, "rb");
+    uint64_t so, off;
+    uint16_t sn, kcp;
+    size_t n;
+
+    if (!f) return -1;
+    n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    if (n < 64) return -1;
+    memcpy(&so, b + 40, 8);
+    memcpy(&sn, b + 60, 2);
+    for (uint64_t i = 0; i < sn && so + (i + 1) * 64 <= n; i++) {
+        const uint8_t *sh = b + so + i * 64;
+        uint32_t ty;
+        uint64_t fl;
+
+        memcpy(&ty, sh + 4, 4);
+        memcpy(&fl, sh + 8, 8);
+        memcpy(&off, sh + 24, 8);
+        if (ty != 1u || fl != 2u || off + 64 > n) continue;
+        memcpy(&kcp, b + off + 56, 2);
+        return kcp;
+    }
+    return -1;
+}
+
+/* Each half of mbcnt counts 32 lanes, so wave32 wants the low one alone and
+ * wave64 wants both. Bit 10 of the descriptor is what asks the card for
+ * wave32, and without it lanes 32 to 63 turn up and all say 32. The CPU runs
+ * one lane at a time and it is always lane 0, the same answer __ballot gives
+ * there. */
+static void iss67(void)
+{
+    static const struct { const char *cpu; int w64; } tg[] = {
+        { "gfx90a", 1 }, { "gfx942", 1 }, { "gfx1030", 0 }, { "gfx1100", 0 }, { "gfx1200", 0 }
+    };
+    char cmd[128];
+    int32_t o[8];
+    FILE *f;
+    size_t n;
+
+    for (int i = 0; i < (int)(sizeof tg / sizeof tg[0]); i++) {
+        int kcp;
+
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu --%s tests/iss67.cu", tg[i].cpu);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "v_mbcnt_lo_u32_b32") != NULL);
+        CHEQ(strstr(obuf, "v_mbcnt_hi_u32_b32") != NULL, tg[i].w64);
+        CHECK(strstr(obuf, "exec") != NULL);
+
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu-bin --%s tests/iss67.cu -o build/iss67.hsaco", tg[i].cpu);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        kcp = is_kcp("build/iss67.hsaco");
+        CHECK(kcp >= 0);
+        CHEQ((kcp >> 10) & 1, !tg[i].w64);
+    }
+
+    CHEQ(th_run(BC_BIN " --nvidia-sass tests/iss67.cu -o build/iss67.sass", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss67.cu -o build/iss67.ptx", obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss67.ptx", "rb");
+    CHECK(f != NULL);
+    n = fread(obuf, 1, TH_BUFSZ - 1, f);
+    fclose(f);
+    obuf[n] = '\0';
+    CHECK(strstr(obuf, "%laneid") != NULL);
+
+    CHECK(is_run("tests/iss67.cu", "", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 0);
+    PASS();
+}
+TH_REG("iss", 67, "__lane_id is the lane in the wavefront", iss67)
+
+typedef struct { int op, d; uint32_t k[3]; int r[3]; } dv_in_t;
+
+static const char *const dv_ops[] = {
+    "v_mov_b32", "v_not_b32", "v_and_b32", "v_or_b32", "v_xor_b32", "v_min_u32", "v_max_u32",
+    "v_lshlrev_b32", "v_lshrrev_b32", "v_ashrrev_i32", "v_xad_u32", "v_add3_u32", "v_bfi_b32",
+    "v_alignbit_b32", "s_mov_b32", "s_sub_u32", "s_sub_co_u32", "s_cbranch_scc0", "s_setpc_b64"
+};
+
+static int dv_arg(const char *s, uint32_t *k)
+{
+    char *e;
+    long r = -1;
+
+    if (s[0] == 'v') r = strtol(s + 1, &e, 10);
+    else if (s[0] == 's') r = 256 + strtol(s + 1, &e, 10);
+    else *k = (uint32_t)strtoll(s, &e, 0);
+    return *e == '\0' && r < 512 ? (int)r : -2;
+}
+
+static int dv_get(const char *fn, dv_in_t *in, int cap)
+{
+    char tag[32], op[32], a[4][16];
+    const char *p;
+    int n = 0;
+
+    snprintf(tag, sizeof tag, "\n%s:\n", fn);
+    p = strstr(dk_out, tag);
+    if (p == NULL || strstr(p + 1, tag) != NULL) return 0;
+    for (p = strchr(p + 1, '\n'); p != NULL && n < cap; p = strchr(p + 1, '\n')) {
+        int c, o = 0;
+        if (p[1] == '.') { in[n++].op = -1; continue; }
+        c = sscanf(p + 1, " %31s %15[^,\n], %15[^,\n], %15[^,\n], %15[^,\n]", op, a[0], a[1], a[2], a[3]);
+        while (o < 19 && strcmp(op, dv_ops[o]) != 0) o++;
+        if (c < 2 || o == 19) return 0;
+        in[n].op = o;
+        if (o == 18) return strcmp(a[0], "s[88:89]") == 0 ? n + 1 : 0;
+        in[n].d = o == 17 ? 0 : dv_arg(a[0], &in[n].k[0]);
+        for (int i = 0; i < 3; i++) {
+            in[n].k[i] = 0;
+            in[n].r[i] = i + 2 < c ? dv_arg(a[i + 1], &in[n].k[i]) : -1;
+            if (in[n].r[i] == -2 || in[n].d < 0) return 0;
+        }
+        n++;
+    }
+    return 0;
+}
+
+static uint32_t dv_alu(int op, uint32_t a, uint32_t b, uint32_t c)
+{
+    switch (op) {
+    case 0: case 14: return a;
+    case 1:  return ~a;
+    case 2:  return a & b;
+    case 3:  return a | b;
+    case 4:  return a ^ b;
+    case 5:  return a < b ? a : b;
+    case 6:  return a > b ? a : b;
+    case 7:  return b << (a & 31);
+    case 8:  return b >> (a & 31);
+    case 9:  return (b >> (a & 31)) | ((b >> 31) != 0 && (a & 31) != 0 ? ~0u << (32 - (a & 31)) : 0);
+    case 10: return (a ^ b) + c;
+    case 11: return a + b + c;
+    case 12: return (a & b) | (~a & c);
+    case 13: return (uint32_t)((((uint64_t)a << 32) | b) >> (c & 31));
+    default: return a - b;
+    }
+}
+
+static int dv_run(const dv_in_t *in, int n, uint64_t x, uint64_t y, uint64_t *q)
+{
+    uint32_t r[512];
+    int scc = 0, top = 0, pc = 0;
+
+    for (int i = 0; i < 512; i++) r[i] = 0xA5A50000u + (uint32_t)i;
+    r[0] = (uint32_t)x; r[1] = (uint32_t)(x >> 32);
+    r[4] = (uint32_t)y; r[5] = (uint32_t)(y >> 32);
+    for (int g = 0; g < 4096 && pc < n; g++) {
+        const dv_in_t *t = &in[pc++];
+        uint32_t k[3];
+        if (t->op == -1) { top = pc; continue; }
+        if (t->op == 17) { if (!scc) pc = top; continue; }
+        if (t->op == 18) break;
+        for (int i = 0; i < 3; i++) k[i] = t->r[i] < 0 ? t->k[i] : r[t->r[i]];
+        if (t->op > 14) scc = k[0] < k[1];
+        r[t->d] = dv_alu(t->op, k[0], k[1], k[2]);
+    }
+    for (int i = 10; i < 512; i++)
+        if (i != 256 + 86 && r[i] != 0xA5A50000u + (uint32_t)i) return 0;
+    *q = (uint64_t)r[3] << 32 | r[2];
+    return pc == n;
+}
+
+static uint64_t dv_ref(int f, uint64_t x, uint64_t y)
+{
+    int nx = f > 1 && (x >> 63) != 0, ny = f > 1 && (y >> 63) != 0;
+    uint64_t a = nx ? 0 - x : x, b = ny ? 0 - y : y, r;
+
+    if (y == 0) return 0;
+    r = (f & 1) != 0 ? a % b : a / b;
+    return ((f & 1) != 0 ? nx : nx != ny) ? 0 - r : r;
+}
+
+static void dv_nums(void)
+{
+    static const char *const fn[] = { "__udiv64", "__urem64", "__sdiv64", "__srem64" };
+    static const uint64_t ed[] = {
+        0, 1, 2, 3, 10, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu, 0x100000000u, 0x123456789ABCDEFu,
+        0x7FFFFFFFFFFFFFFFu, 0x8000000000000000u, 0x8000000000000001u, 0xFFFFFFFF00000000u,
+        0xFFFFFFFFFFFFFFFEu, 0xFFFFFFFFFFFFFFFFu
+    };
+    static dv_in_t in[128];
+
+    for (int f = 0; f < 4; f++) {
+        uint64_t s = 280, got = 0;
+        int n = dv_get(fn[f], in, 128);
+        CHECK(n > 0);
+        for (int i = 0; i < 556; i++) {
+            uint64_t x = ed[i & 15], y = ed[(i >> 4) & 15];
+            if (i >= 256) {
+                s = s * 6364136223846793005u + 1442695040888963407u;
+                x = s ^ (s >> 31);
+                s = s * 6364136223846793005u + 1442695040888963407u;
+                y = (s ^ (s >> 33)) >> (i & 63);
+            }
+            CHECK(dv_run(in, n, x, y, &got));
+            CHECK(got == dv_ref(f, x, y));
+        }
+    }
+}
+
+static void iss280(void)
+{
+    static const char *const tgt[] = {
+        "gfx90a", "gfx942", "gfx1010", "gfx1030", "gfx1100", "gfx1150", "gfx1200"
+    };
+
+    for (int t = 0; t < 7; t++) {
+        int n = 0;
+        CHECK(as_trip("tests/iss280a.cu", tgt[t]));
+        for (const char *p = dk_out; (p = strstr(p, "s_swappc_b64 s[88:89], s[88:89]")) != NULL; p++) n++;
+        CHEQ(n, 6);
+        CHEQ(strstr(dk_out, ".amdhsa_kernel __"), NULL);
+        dv_nums();
+        CHECK(as_trip("tests/iss280b.cu", tgt[t]));
+        CHEQ(strstr(dk_out, "div64"), NULL);
+    }
+    CHNE(th_run(BC_BIN " --amdgpu-bin --gfx1100 --ssa-ra tests/iss280a.cu -o build/iss280.o",
+                obuf, TH_BUFSZ), 0);
+    CHNE(strstr(obuf, "a 64-bit divide under --ssa-ra"), NULL);
+    PASS();
+}
+TH_REG("iss", 280, "amd divides 64-bit integers", iss280)

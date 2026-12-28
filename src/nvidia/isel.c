@@ -1520,6 +1520,9 @@ static void is_thread(uint32_t idx, const bir_inst_t *I)
         spec = (dim == 0) ? NV_SPEC_NCTAID_X :
                (dim == 1) ? NV_SPEC_NCTAID_Y : NV_SPEC_NCTAID_Z;
         break;
+    case BIR_LANE_ID:
+        spec = NV_SPEC_LANEID;
+        break;
     default:
         spec = NV_SPEC_TID_X;
         break;
@@ -3130,6 +3133,7 @@ static void isel_blk(uint32_t bir_bi)
         /* ---- Thread Model ---- */
         case BIR_THREAD_ID: case BIR_BLOCK_ID:
         case BIR_BLOCK_DIM: case BIR_GRID_DIM:
+        case BIR_LANE_ID:
             is_thread(idx, I); break;
 
         /* ---- Barriers ---- */
@@ -3710,6 +3714,31 @@ static int isel_func(uint32_t fi)
     return BC_OK;
 }
 
+static void tgchk(void)
+{
+    if (S.nv->sm >= 80u) return;
+    for (uint32_t i = 0; i < S.nv->num_minst; i++) {
+        const nv_minst_t *I = &S.nv->minsts[i];
+
+        if (I->op == NV_CVT_F32_BF16 || I->op == NV_CVT_BF16_F32) {
+            nv_refuse("bf16 before sm_80");
+            return;
+        }
+        if (I->op == NV_MMA && I->flags % NV_MMA_NSHAPE != 2u) {
+            nv_refuse("this mma shape before sm_80");
+            return;
+        }
+        if (I->op == NV_WMMA) {
+            const char *t = bir_wmma[NV_WM_ROW(I->flags) % BIR_WM_NROW].abt;
+
+            if (strcmp(t, "bf16") != 0 && strcmp(t, "tf32") != 0
+                && strcmp(t, "f64") != 0) continue;
+            nv_refuse("this wmma type before sm_80");
+            return;
+        }
+    }
+}
+
 /* ---- Public API ---- */
 
 int nv_compile(const bir_module_t *bir, nv_module_t *nv)
@@ -3739,5 +3768,6 @@ int nv_compile(const bir_module_t *bir, nv_module_t *nv)
         if (rc != BC_OK) return rc;
     }
 
+    tgchk();
     return (S.unsz || S.had_error) ? BC_ERR_NVIDIA : BC_OK;
 }

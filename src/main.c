@@ -510,6 +510,7 @@ static void usage(const char *prog)
         "  --nvidia-sass Compile to a SASS listing, no NVIDIA tool involved\n"
         "  --nvidia-cubin Compile to a loadable cubin, no NVIDIA tool involved\n"
         "  NVIDIA targets (default --sm89):\n"
+        "    Turing   --sm75 (RTX 20, GTX 16)\n"
         "    Ampere   --sm80 (A100) --sm86 (RTX 30)\n"
         "    Ada      --sm89 (RTX 40)\n"
         "  --ptx-fallback  kath cuda: when the cubin backend refuses a unit, let\n"
