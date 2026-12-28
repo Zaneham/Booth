@@ -29,9 +29,7 @@ A backend with no baseline entry is recorded, not failed. Bless new numbers with
     TINYGRAD_PATH=/path/to/tinygrad \
     python3 tests/numeric/run_numeric.py --backends cpu,rdna3,rdna4
 
-`cpu`, `rdna3` and `rdna4` gate the build (numeric.yml). NVIDIA has no free CI
-runner, so `numeric-nvidia.yml` runs `--backends nvidia` on a self-hosted box
-only when a maintainer adds the `run-nvidia` label to a PR. The emulated RDNA
+`cpu`, `rdna3` and `rdna4` gate the build (numeric.yml). The emulated RDNA
 path is where a wave-divergence bug like the guard clause gets caught without a
 card.
 
