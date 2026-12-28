@@ -736,6 +736,7 @@ static int ginst(const char *s, uint32_t n)
     ymod_t m;
     uint32_t no = 0;
 
+    memset(o, 0, sizeof o);
     memset(&mi, 0, sizeof mi);
     mi.op = find(s, n);
     if (mi.op >= AMD_OP_COUNT) return noop(s, n);

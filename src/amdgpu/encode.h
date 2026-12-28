@@ -62,6 +62,7 @@ int amd_tnam(amd_module_t *A, const char *chip);
 int amd_dump(amd_module_t *A, const char *path, const char *kern);
 int amd_asm(amd_module_t *A, const char *src, const char *out);
 amd_module_t *amd_mnew(void);
+void amd_mdel(amd_module_t *A);
 
 typedef struct { const char *name, *text; } amd_rtn_t;
 extern const amd_rtn_t amd_rtns[];

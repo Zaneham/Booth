@@ -17,6 +17,8 @@ hcvt cdna gfx90a on cpu: W063 noslot    an operand resolved to nothing, sel, got
 hcvt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hmac cdna gfx90a on cpu disagrees with ptx
 hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
+htfn cdna gfx90a on cpu disagrees with ptx
+htfn rdna gfx1010 on cpu disagrees with ptx
 iss197 ampere sm80 on cpu: the front end refused k
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems

@@ -183,7 +183,7 @@ static int is_skip(const minst_t *mi, uint32_t left)
 
 static int is_entry(const minst_t *mi, uint16_t epoch)
 {
-    return epoch == 0 && mi->op == AMD_V_MOV_B32 && mi->num_uses == 1 &&
+    return !amd_ra_ssa && epoch == 0 && mi->op == AMD_V_MOV_B32 && mi->num_uses == 1 &&
            mi->operands[1].kind == MOP_VGPR &&
            s_last_def[PHYS_VGPR_KEY(mi->operands[1].reg_num)] == 0xFFFF;
 }

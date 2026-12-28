@@ -3392,7 +3392,7 @@ int amdgpu_compile(const bir_module_t *bir, amd_module_t *amd)
     /* Resource plan: scan BIR, print kernel summaries */
     amd_rplan(amd);
 
-    for (uint32_t i = 0; i < 4; i++) free(S.rtn[i]);
+    for (uint32_t i = 0; i < 4; i++) amd_mdel(S.rtn[i]);
 
     return S.had_error ? BC_ERR_AMDGPU : BC_OK;
 }

@@ -120,6 +120,11 @@ amd_module_t *amd_mnew(void)
     return calloc(1, sizeof(amd_module_t));
 }
 
+void amd_mdel(amd_module_t *A)
+{
+    free(A);
+}
+
 static int amd_isel(const struct bir_module *M, const be_cfg_t *cfg,
                     const void *o, void **out_mmod)
 {
@@ -136,7 +141,7 @@ static int amd_isel(const struct bir_module *M, const be_cfg_t *cfg,
              p->set && p->chip ? p->chip : "gfx1100");
 
     if (amdgpu_compile((const bir_module_t *)M, amd) != BC_OK) {
-        free(amd);
+        amd_mdel(amd);
         return BE_EISEL;
     }
     *out_mmod = amd;
@@ -259,7 +264,7 @@ static int amd_file(const char *in, const char *arg, int text)
 
     if (A == NULL) return 1;
     rc = text ? amd_asm(A, in, arg) : amd_dump(A, in, arg);
-    free(A);
+    amd_mdel(A);
     return rc;
 }
 
