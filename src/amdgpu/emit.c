@@ -774,6 +774,13 @@ void dce_copy(amd_module_t *A, const mfunc_t *F)
     }
 }
 
+static void mc_flr(mfunc_t *F)
+{
+    if (!F->mcall) return;
+    if (F->num_vgprs < MC_VTOP) F->num_vgprs = MC_VTOP;
+    if (F->num_sgprs < MC_STOP) F->num_sgprs = MC_STOP;
+}
+
 void fin_regs(const amd_module_t *A, mfunc_t *F)
 {
     /* Minimum 1 SGPR/VGPR for the descriptor */
@@ -795,6 +802,7 @@ void fin_regs(const amd_module_t *A, mfunc_t *F)
                 F->num_vgprs = (uint16_t)vgpr_cap;
         }
     }
+    mc_flr(F);
 }
 
 /* ---- Linear Scan (fallback) ---- */
@@ -842,6 +850,7 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
         sgpr_start = AMD_KERN_MIN_RESERVED;
     for (uint16_t r = AMD_MAX_SGPRS; r-- > sgpr_start; ) {
         if (r == RA_RELAY_S || r == RA_RELAY_S2) continue; /* reserved for spill relays */
+        if (F->mcall && r >= MC_SLOW && r < MC_STOP) continue;
         RA.sgpr_free[RA.num_sgpr_free++] = (uint8_t)r;
     }
 
@@ -850,7 +859,7 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
      * 8-bit encoding fields in VOP/FLAT literally can't see them.
      * We tried.  The hardware was unimpressed. */
     uint16_t vceil = F->uses_mfma ? RA_MFMA_LO : RA_VGPR_CEIL;
-    for (uint16_t r = vceil; r-- > 0; )
+    for (uint16_t r = vceil; r-- > (F->mcall ? MC_VTOP : 0u); )
         RA.vgpr_free[RA.num_vgpr_free++] = (uint8_t)r;
 
     ra_nspill = 0;
@@ -1027,7 +1036,7 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
                     if (mi->operands[k].kind != MOP_VGPR &&
                         mi->operands[k].kind != MOP_SGPR) continue;
                     has_spill = 1;
-                    int is_sgpr = (mi->operands[k].kind == MOP_SGPR);
+                    int is_sgpr = mi->operands[k].kind == MOP_SGPR && mi->op != AMD_MCALL;
                     if (k < mi->num_defs)
                         n_insert += is_sgpr ? 2u : 1u;
                     else
@@ -1075,6 +1084,7 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
                  * via v_readfirstlane (sources) or v_mov (dests).
                  * Two bus changes and a customs declaration, but at
                  * least nothing gets silently aliased to zero. */
+                static const uint8_t mcrel[MINST_MAX_OPS] = { 2, 3, 0, 1, 4, 5 };
                 uint16_t relay[MINST_MAX_OPS];
                 uint16_t soff[MINST_MAX_OPS];
                 uint8_t  was_sgpr[MINST_MAX_OPS];
@@ -1092,11 +1102,12 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
                         (mi->operands[k].reg_num & 0x8000u)) {
                         uint16_t si = mi->operands[k].reg_num & 0x7FFFu;
                         if (si < ra_nspill) soff[k] = ra_spills[si].off;
-                        was_sgpr[k] = (mi->operands[k].kind == MOP_SGPR);
+                        was_sgpr[k] = mi->operands[k].kind == MOP_SGPR && mi->op != AMD_MCALL;
                         relay[k] = (uint16_t)(RA_RELAY_V0 +
                                    (rn % RA_NUM_RELAY));
                         rn++;
-                        if (rn > RA_NUM_RELAY)
+                        if (mi->op == AMD_MCALL) relay[k] = mcrel[k];
+                        else if (rn > RA_NUM_RELAY)
                             fprintf(stderr, "  WARN: %u spilled ops in one insn (op %u)\n", rn, mi->op);
                         if (k < mi->num_defs) {
                             /* Dest: instruction writes SGPR relay or
@@ -1255,6 +1266,7 @@ typedef struct {
     uint8_t  file;
     uint8_t  spilled;
     uint8_t  in_graph;
+    uint8_t  low;
 } ra_node_t;
 
 /* Static pools for graph coloring -- sized to RA_MAX_NODES upper bound.
@@ -1296,6 +1308,7 @@ static uint16_t ra_find(uint16_t n)
 static void ra_coalesce(uint16_t a, uint16_t b)
 {
     ra_nodes[b].alias = a;
+    if (ra_nodes[b].low > ra_nodes[a].low) ra_nodes[a].low = ra_nodes[b].low;
     for (uint32_t k = 0; k < ra_num_nodes; k++) {
         if (k == a || k == b) continue;
         if (ra_find((uint16_t)k) != k) continue;
@@ -1492,6 +1505,11 @@ static void ra_blifg(const amd_module_t *A,
             if (is_copy && mi->num_uses >= 1)
                 copy_src = operand_vreg(&mi->operands[mi->num_defs]);
 
+            for (uint8_t d = 0; mi->op == AMD_MCALL && d < mi->num_defs; d++) {
+                uint16_t dv = operand_vreg(&mi->operands[d]);
+                if (dv < nv) bv_set(live, dv);
+            }
+
             for (uint8_t d = 0; d < mi->num_defs && d < MINST_MAX_OPS; d++) {
                 uint16_t dv = operand_vreg(&mi->operands[d]);
                 if (dv == 0xFFFF || dv >= nv) continue;
@@ -1527,6 +1545,10 @@ static void ra_blifg(const amd_module_t *A,
 
                 bv_clear(live, dv);
             }
+
+            for (uint32_t v = 0; mi->op == AMD_MCALL && v < nv; v++)
+                if (bv_test(live, v) && ra_vreg_to_node[v] != 0xFFFF)
+                    ra_nodes[ra_vreg_to_node[v]].low = MC_VTOP;
 
             for (uint8_t u = mi->num_defs;
                  u < mi->num_defs + mi->num_uses && u < MINST_MAX_OPS; u++) {
@@ -1623,6 +1645,7 @@ static void ra_gc(amd_module_t *A, uint32_t mf_idx)
         if (sgpr_start < AMD_KERN_MIN_RESERVED && F->is_kernel)
             sgpr_start = AMD_KERN_MIN_RESERVED;
         uint32_t K_sgpr = (AMD_MAX_SGPRS > sgpr_start) ? AMD_MAX_SGPRS - sgpr_start : 0;
+        if (F->mcall) K_sgpr = K_sgpr > MC_STOP - MC_SLOW ? K_sgpr - (MC_STOP - MC_SLOW) : 0;
         uint32_t K_vgpr = (amd_max_vgpr > 0 && amd_max_vgpr < AMD_MAX_VGPRS)
                            ? (uint32_t)amd_max_vgpr : AMD_MAX_VGPRS;
 
@@ -1793,6 +1816,7 @@ static void ra_gc(amd_module_t *A, uint32_t mf_idx)
                 }
                 uint16_t picked = 0xFFFF;
                 for (uint16_t r = sgpr_start; r < AMD_MAX_SGPRS; r++) {
+                    if (F->mcall && r >= MC_SLOW && r < MC_STOP) continue;
                     if (!(used_sgpr[r / 32] & (1u << (r % 32)))) {
                         picked = r;
                         break;
@@ -1817,7 +1841,7 @@ static void ra_gc(amd_module_t *A, uint32_t mf_idx)
                     }
                 }
                 uint16_t picked = 0xFFFF;
-                for (uint16_t r = 0; r < AMD_MAX_VGPRS; r++) {
+                for (uint16_t r = ra_nodes[n].low; r < AMD_MAX_VGPRS; r++) {
                     if (!(used_vgpr[r / 32] & (1u << (r % 32)))) {
                         picked = r;
                         break;
@@ -2104,7 +2128,10 @@ int amd_max_vgpr = 0;
 
 static void ra_func(amd_module_t *A, uint32_t mf_idx)
 {
-    if (amd_ra_ssa) {
+    if (amd_ra_ssa && A->mfuncs[mf_idx].mcall) {
+        (void)be_fail(BC_E541, "amdgpu", "a 64-bit divide under --ssa-ra");
+        A->enc_err = 1;
+    } else if (amd_ra_ssa) {
         ra_ssa(A, mf_idx);
     } else if (amd_ra_lin || A->vreg_count > RA_MAX_NODES) {
         ra_lin(A, mf_idx);
@@ -2266,6 +2293,15 @@ int glname(uint32_t slot, const char *nm, char *out, int size)
 static int glabl(amd_module_t *A, uint32_t slot, char *out, int size)
 {
     const bir_module_t *M = A->bir;
+
+    if (slot >= AMD_MAX_GLIT) {
+        uint32_t fn = slot - AMD_MAX_GLIT;
+        int n = -1;
+        if (fn < A->num_mfuncs)
+            n = snprintf(out, (size_t)size, "%s", mfnam(A, &A->mfuncs[fn]));
+        return n < 0 || n >= size;
+    }
+
     uint32_t gi = (slot < A->nglit) ? A->glit[slot].gi : 0;
     const char *nm = (gi < M->num_globals && M->globals[gi].name < M->string_len)
                    ? &M->strings[M->globals[gi].name] : "";
@@ -2440,9 +2476,9 @@ static void kdof(const amd_module_t *A, const mfunc_t *F, amd_kernel_descriptor_
     kd->kernel_code_properties = (1u << 3);   /* ENABLE_SGPR_KERNARG_PTR */
 }
 
-static const char *mfnam(const amd_module_t *A, const mfunc_t *F)
+const char *mfnam(const amd_module_t *A, const mfunc_t *F)
 {
-    return (A->bir ? A->bir->strings : A->strs) + F->name;
+    return (A->bir && !F->milli ? A->bir->strings : A->strs) + F->name;
 }
 
 static void kargp(amd_module_t *A, mfunc_t *F, const amd_karg_t *a)
@@ -2659,6 +2695,212 @@ int amdgpu_emit_asm(const amd_module_t *amd, FILE *out)
     /* Write to output */
     fwrite(A->asm_buf, 1, A->asm_len, out);
     return BC_OK;
+}
+
+/* ---- Millicode Calls ---- */
+
+enum { MCINS = 12, MCMOV = 4 };
+
+typedef struct {
+    uint16_t   dst;
+    moperand_t src;
+    int        done;
+} mcmv_t;
+
+static moperand_t mcreg(uint8_t kind, uint16_t r)
+{
+    moperand_t o;
+
+    memset(&o, 0, sizeof o);
+    o.kind = kind;
+    o.reg_num = r;
+    return o;
+}
+
+static uint32_t mcput(minst_t *out, uint32_t n, uint16_t op, moperand_t d, moperand_t s)
+{
+    if (n >= MCINS) return n;
+    memset(&out[n], 0, sizeof out[n]);
+    out[n].op = op;
+    out[n].num_defs = 1;
+    out[n].num_uses = 1;
+    out[n].operands[0] = d;
+    out[n].operands[1] = s;
+    return n + 1;
+}
+
+static int mcrd(const mcmv_t *m, uint32_t k, uint32_t skip, uint16_t r)
+{
+    for (uint32_t i = 0; i < k; i++)
+        if (i != skip && !m[i].done && m[i].src.kind == MOP_VGPR && m[i].src.reg_num == r) return 1;
+    return 0;
+}
+
+static uint16_t mcfre(const mcmv_t *m, uint32_t k)
+{
+    for (uint16_t r = 0; r < MC_VTOP; r++) {
+        int hit = mcrd(m, k, k, r);
+        for (uint32_t i = 0; i < k; i++) hit |= m[i].dst == r;
+        if (!hit) return r;
+    }
+    return MC_VTOP;
+}
+
+static uint32_t mcmov(minst_t *out, uint32_t n, mcmv_t *m, uint32_t k)
+{
+    for (uint32_t i = 0; i < k; i++)
+        m[i].done = m[i].src.kind == MOP_VGPR && m[i].src.reg_num == m[i].dst;
+
+    for (uint32_t g = 0; g < 2 * MCMOV; g++) {
+        uint32_t i = 0, any = k;
+        uint16_t t;
+
+        for (; i < k; i++) {
+            if (m[i].done) continue;
+            any = i;
+            if (!mcrd(m, k, i, m[i].dst)) break;
+        }
+        if (any == k) break;
+        if (i < k) {
+            n = mcput(out, n, AMD_V_MOV_B32, mcreg(MOP_VGPR, m[i].dst), m[i].src);
+            m[i].done = 1;
+            continue;
+        }
+        t = mcfre(m, k);
+        n = mcput(out, n, AMD_V_MOV_B32, mcreg(MOP_VGPR, t), mcreg(MOP_VGPR, m[any].dst));
+        for (i = 0; i < k; i++)
+            if (m[i].src.kind == MOP_VGPR && m[i].src.reg_num == m[any].dst) m[i].src.reg_num = t;
+    }
+    return n;
+}
+
+static uint32_t mcexp(const minst_t *mi, uint16_t slot, minst_t *out)
+{
+    static const uint8_t in[MCMOV] = { 0, 1, 4, 5 };
+    mcmv_t m[MCMOV];
+    uint32_t n;
+
+    memset(m, 0, sizeof m);
+    for (uint32_t i = 0; i < MCMOV; i++) {
+        m[i].dst = in[i];
+        m[i].src = mi->operands[2 + i];
+    }
+    n = mcmov(out, 0, m, MCMOV);
+    n = mcput(out, n, AMD_GADDR, mcreg(MOP_SGPR, MC_SRET), mcreg(MOP_GSYM, slot));
+    n = mcput(out, n, AMD_S_SWAPPC_B64, mcreg(MOP_SGPR, MC_SRET), mcreg(MOP_SGPR, MC_SRET));
+
+    memset(m, 0, sizeof m);
+    for (uint32_t i = 0; i < 2; i++) {
+        m[i].dst = mi->operands[i].reg_num;
+        m[i].src = mcreg(MOP_VGPR, (uint16_t)(2 + i));
+    }
+    return mcmov(out, n, m, 2);
+}
+
+static uint32_t mcgro(const amd_module_t *A, const uint16_t *slot)
+{
+    minst_t x[MCINS];
+    uint32_t n = 0;
+
+    for (uint32_t i = 0; i < A->num_minsts; i++) {
+        const minst_t *mi = &A->minsts[i];
+        if (mi->op != AMD_MCALL || mi->flags >= MC_NUM) continue;
+        n += mcexp(mi, slot[mi->flags], x) - 1;
+    }
+    return n;
+}
+
+static void mcrew(amd_module_t *A, const uint16_t *slot, uint32_t grow)
+{
+    uint32_t w = A->num_minsts + grow;
+
+    for (uint32_t b = A->num_mblocks; b-- > 0;) {
+        mblock_t *B = &A->mblocks[b];
+        uint32_t end = w;
+
+        for (uint32_t i = B->first_inst + B->num_insts; i-- > B->first_inst;) {
+            minst_t mi = A->minsts[i], x[MCINS];
+            uint32_t n = 1;
+
+            if (mi.op == AMD_MCALL && mi.flags < MC_NUM) n = mcexp(&mi, slot[mi.flags], x);
+            else x[0] = mi;
+            w -= n;
+            memcpy(&A->minsts[w], x, n * sizeof x[0]);
+        }
+        B->first_inst = w;
+        B->num_insts = end - w;
+    }
+    A->num_minsts += grow;
+}
+
+static int mcadd(amd_module_t *A, const amd_module_t *L)
+{
+    const mfunc_t *R = &L->mfuncs[0];
+    mfunc_t *F = &A->mfuncs[A->num_mfuncs];
+    const char *nm = L->strs + R->name;
+    uint32_t len = (uint32_t)strlen(nm) + 1u, mb = A->num_mblocks, at = A->num_minsts;
+
+    if (L->num_mfuncs != 1 || A->num_mfuncs >= AMD_MAX_MFUNCS || len > AMD_STR_SIZE - A->str_len ||
+        L->num_mblocks > AMD_MAX_MBLOCKS - mb || L->num_minsts > AMD_MAX_MINSTS - at) {
+        (void)be_fail(BC_E545, "amdgpu", "machine instructions", (unsigned)AMD_MAX_MINSTS);
+        return 0;
+    }
+    for (uint32_t f = 0; f < A->num_mfuncs; f++) {
+        if (strcmp(mfnam(A, &A->mfuncs[f]), nm) != 0) continue;
+        (void)be_fail(BC_E541, "amdgpu", "a function with the name of one of Booth's own");
+        return 0;
+    }
+    *F = *R;
+    F->milli = 1;
+    F->name = A->str_len;
+    F->first_block = mb;
+    memcpy(A->strs + A->str_len, nm, len);
+    for (uint32_t b = 0; b < L->num_mblocks; b++) {
+        A->mblocks[mb + b] = L->mblocks[b];
+        A->mblocks[mb + b].first_inst += at;
+    }
+    for (uint32_t i = 0; i < L->num_minsts; i++) {
+        minst_t *mi = &A->minsts[at + i];
+        *mi = L->minsts[i];
+        if (mi->operands[0].kind == MOP_LABEL) mi->operands[0].imm += (int32_t)mb;
+    }
+    A->str_len += len;
+    A->num_mblocks += L->num_mblocks;
+    A->num_minsts += L->num_minsts;
+    A->num_mfuncs++;
+    return 1;
+}
+
+static int mcrtn(amd_module_t *A, const char *name)
+{
+    amd_module_t *L = amd_mnew();
+    int ok = L != NULL && amd_rtn(L, A, name) && mcadd(A, L);
+
+    amd_mdel(L);
+    return ok;
+}
+
+int mc_link(amd_module_t *A)
+{
+    static const char *const name[MC_NUM] = { "udiv64", "urem64", "sdiv64", "srem64" };
+    uint16_t slot[MC_NUM];
+    uint32_t used = 0, grow, at = A->num_mfuncs;
+
+    for (uint32_t f = 0; f < A->num_mfuncs; f++) used |= A->mfuncs[f].mcall;
+    if (used == 0) return 1;
+    for (uint32_t r = 0; r < MC_NUM; r++) {
+        slot[r] = (uint16_t)(AMD_MAX_GLIT + at);
+        at += (used >> r) & 1u;
+    }
+    grow = mcgro(A, slot);
+    if (grow > AMD_MAX_MINSTS - A->num_minsts) {
+        (void)be_fail(BC_E545, "amdgpu", "machine instructions", (unsigned)AMD_MAX_MINSTS);
+        return 0;
+    }
+    mcrew(A, slot, grow);
+    for (uint32_t r = 0; r < MC_NUM; r++)
+        if (((used >> r) & 1u) != 0 && !mcrtn(A, name[r])) return 0;
+    return 1;
 }
 
 /* ---- Msgpack Encoder (minimal, bounded) ---- */
