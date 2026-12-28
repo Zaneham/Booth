@@ -132,6 +132,10 @@ iss444d blackhole kath refuses blackhole
 iss444d nvidia ptx on emu disagrees with ptx
 iss444d turing sm75 on cpu: the front end refused k
 iss444d wormhole kath refuses wormhole
+iss67 blackhole kath refuses blackhole
+iss67 cdna gfx90a on cpu: the front end refused lane
+iss67 rdna gfx1030 on cpu: the front end refused lane
+iss67 wormhole kath refuses wormhole
 lambda blackhole kath refuses blackhole
 lambda wormhole kath refuses wormhole
 many_args ampere kath refuses sm80
@@ -203,6 +207,7 @@ sass_bits wormhole kath refuses wormhole
 sass_loop blackhole kath refuses blackhole
 sass_loop wormhole kath refuses wormhole
 sass_shr blackhole kath refuses blackhole
+sass_shr rdna gfx1030 on emu: the emulator: emulated, 1 problem
 sass_shr wormhole kath refuses wormhole
 sret blackhole kath refuses blackhole
 sret wormhole kath refuses wormhole
@@ -244,6 +249,7 @@ test_load wormhole wormhole on emu: the emulator: emulated, 1 problem
 test_loadonly wormhole wormhole on emu: the emulator: emulated, 1 problem
 test_loop blackhole kath refuses blackhole
 test_loop wormhole kath refuses wormhole
+test_lds rdna gfx1200 on emu: the emulator: emulated, 1 problem
 test_mfma ampere kath refuses ptx
 test_mfma blackhole kath refuses blackhole
 test_mfma cdna kath refuses ptx

@@ -42,6 +42,10 @@ Booth — Changelog
 
 ### Backends
 
+- #67: HIP's `__lane_id()` returns a thread's index within its warp, and GFX10+
+  kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so kernels launch in
+  wave32 as compiled (Amrendra Singh, 2026-12-23)
+
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 

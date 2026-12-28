@@ -168,6 +168,7 @@ typedef enum {
     /* Warp-level primitives — Tenstorrent backend lowers to SRAM movement */
     BIR_SHFL, BIR_SHFL_UP, BIR_SHFL_DOWN, BIR_SHFL_XOR,
     BIR_BALLOT, BIR_VOTE_ANY, BIR_VOTE_ALL,
+    BIR_LANE_ID,                /* this lane's place in the warp. Not thread_id: blocks outgrow warps */
 
     /* Matrix */
     BIR_MFMA,                   /* subop = variant ID, ops: [0]=A, [1]=B, [2]=C(accum) */
