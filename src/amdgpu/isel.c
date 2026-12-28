@@ -2892,10 +2892,62 @@ static int amd_ph(uint32_t v)
         && S.bir->consts[c].d.ival == 32;
 }
 
+/* ---- 64-bit Integer Pairs ---- */
+
+static int w64_i(uint32_t ty)
+{
+    return bir_type_kind(ty) == BIR_TYPE_INT && bir_type_width(ty) == 64;
+}
+
+static int w64_d(int op)
+{
+    static const int16_t rt[MC_NUM] = {
+        [MC_UDIV64] = BIR_UDIV, [MC_UREM64] = BIR_UREM,
+        [MC_SDIV64] = BIR_SDIV, [MC_SREM64] = BIR_SREM
+    };
+
+    for (int i = 0; i < MC_NUM; i++)
+        if (rt[i] == op) return i;
+    return -1;
+}
+
+static int w64_g(int op)
+{
+    return op == BIR_ZEXT || op == BIR_SHL || op == BIR_LSHR || op == BIR_OR;
+}
+
+static uint64_t w64_c(uint32_t v)
+{
+    uint32_t c = BIR_VAL_INDEX(v);
+
+    if (c >= S.bir->num_consts || S.bir->consts[c].kind != BIR_CONST_INT) return 0;
+    return (uint64_t)S.bir->consts[c].d.ival;
+}
+
+static int w64_z(uint32_t v, int h)
+{
+    const bir_inst_t *I;
+
+    if (BIR_VAL_IS_CONST(v)) return (uint32_t)(w64_c(v) >> (32 * h)) == 0;
+    if (v >= S.bir->num_insts) return 0;
+    I = &S.bir->insts[v];
+    return I->op == BIR_SHL ? !h : h && (I->op == BIR_ZEXT || I->op == BIR_LSHR);
+}
+
+static int w64_ok(const bir_inst_t *I)
+{
+    if (I->op == BIR_TRUNC) return bir_type_width(I->type) == 32;
+    if (!w64_i(I->type)) return 0;
+    if (I->op == BIR_ZEXT)
+        return BIR_VAL_IS_CONST(I->operands[0]) || operand_width(I->operands[0]) == 32;
+    if (I->op == BIR_SHL || I->op == BIR_LSHR)
+        return BIR_VAL_IS_CONST(I->operands[1]) && w64_c(I->operands[1]) == 32;
+    return I->op == BIR_OR || w64_d(I->op) >= 0;
+}
+
 static int amd_w64(const bir_func_t *F)
 {
     char what[64];
-    uint32_t glue = 0;
     int nw;
     int kern = (F->cuda_flags & CUDA_GLOBAL) != 0;
 
@@ -2908,17 +2960,76 @@ static int amd_w64(const bir_func_t *F)
             if (kern && (amd_p64(i) || amd_ph(i))) continue;
             if (kern && op == BIR_TRUNC && (amd_p64(S.bir->insts[i].operands[0])
                                             || amd_ph(S.bir->insts[i].operands[0]))) continue;
+            if (w64_ok(&S.bir->insts[i])) continue;
             if (op == BIR_ZEXT || op == BIR_TRUNC || op == BIR_SHL
-                || op == BIR_LSHR || op == BIR_OR) { glue++; continue; }
-            if (op == BIR_PARAM) nw = snprintf(what, sizeof what, "a 64-bit integer parameter");
+                || op == BIR_LSHR || op == BIR_OR) nw = snprintf(what, sizeof what, "a 64-bit integer");
+            else if (op == BIR_PARAM) nw = snprintf(what, sizeof what, "a 64-bit integer parameter");
             else nw = snprintf(what, sizeof what, "%s on a 64-bit integer", bir_op_name(op));
             if (nw < 0) what[0] = 0;
             isel_refuse(what);
             return 1;
         }
     }
-    if (glue > 0) isel_refuse("a 64-bit integer");
-    return glue > 0;
+    return 0;
+}
+
+static moperand_t w64_h(uint32_t v, int h)
+{
+    for (int g = 0; g < 64; g++) {
+        const bir_inst_t *I;
+
+        if (BIR_VAL_IS_CONST(v)) return mop_imm((int32_t)(uint32_t)(w64_c(v) >> (32 * h)));
+        if (v >= S.bir->num_insts) break;
+        if (S.is_kernel && amd_p64(v)) return mop_sgpr((uint16_t)(S.amd->val_sbase[v] + h));
+        I = &S.bir->insts[v];
+        if (I->op == BIR_ZEXT) return h ? mop_imm(0) : resolve_val(I->operands[0], 0);
+        if (w64_d(I->op) >= 0)
+            return S.amd->val_vreg[v] < AMD_MAX_VREGS - 1
+                 ? mop_vreg_v((uint16_t)(S.amd->val_vreg[v] + (uint32_t)h)) : mop_imm(0);
+        if (w64_z(v, h)) return mop_imm(0);
+        if (I->op == BIR_SHL) h = 0;
+        else if (I->op == BIR_LSHR) h = 1;
+        else if (I->op != BIR_OR) break;
+        v = I->operands[I->op == BIR_OR && w64_z(I->operands[0], h)];
+        if (I->op == BIR_OR && !w64_z(I->operands[v == I->operands[0]], h)) break;
+    }
+    isel_refuse("a 64-bit integer");
+    return mop_imm(0);
+}
+
+static void w64_div(uint32_t idx, const bir_inst_t *I)
+{
+    int rt = w64_d(I->op);
+    uint32_t lo = map_bir_val(idx, 1);
+    uint32_t hi = new_vreg(1);
+    moperand_t o[MINST_MAX_OPS];
+
+    if (hi != lo + 1) { isel_refuse("a 64-bit integer"); return; }
+    o[0] = mop_vreg_v((uint16_t)lo);
+    o[1] = mop_vreg_v((uint16_t)hi);
+    for (int k = 0; k < 4; k++) o[2 + k] = w64_h(I->operands[k / 2], k % 2);
+    emit_minst(AMD_MCALL, 2, 4, o, (uint16_t)rt);
+    S.mf->mcall |= (uint8_t)(1u << rt);
+}
+
+static int isel_w64(uint32_t idx, const bir_inst_t *I)
+{
+    moperand_t s;
+    uint32_t vr;
+    int vec;
+
+    if (I->op == BIR_TRUNC) {
+        if (operand_width(I->operands[0]) != 64) return 0;
+        if (S.is_kernel && (amd_p64(I->operands[0]) || amd_ph(I->operands[0]))) return 0;
+        s = w64_h(I->operands[0], 0);
+        vec = s.kind == MOP_VREG_V || is_divergent(idx);
+        vr = map_bir_val(idx, vec);
+        emit1(vec ? AMD_V_MOV_B32 : AMD_S_MOV_B32, mop_vreg((uint16_t)vr, vec), s);
+        return 1;
+    }
+    if (!w64_i(I->type) || (S.is_kernel && amd_ph(idx))) return 0;
+    if (w64_d(I->op) >= 0) w64_div(idx, I);
+    return w64_d(I->op) >= 0 || w64_g(I->op);
 }
 
 static void isel_function(uint32_t fi)
@@ -3119,6 +3230,8 @@ static void isel_function(uint32_t fi)
             const bir_inst_t *I = &M->insts[idx];
             int div = is_divergent(idx);
 
+            if (isel_w64(idx, I)) continue;
+
             switch (I->op) {
             /* Arithmetic + Bitwise */
             case BIR_ADD: case BIR_SUB: case BIR_MUL:
@@ -3317,6 +3430,8 @@ static void isel_function(uint32_t fi)
         if (etop > MF->first_alloc_sgpr)
             MF->first_alloc_sgpr = etop;
     }
+    if (MF->mcall && MF->first_alloc_sgpr > MC_SLOW)
+        isel_refuse("a 64-bit divide next to this many parameters");
 }
 
 /* ---- Public API ---- */

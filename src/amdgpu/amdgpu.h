@@ -164,6 +164,7 @@ typedef enum {
     AMD_V_MIN_F32,
     AMD_V_MAX_F32,
     AMD_V_MIN_U32,      /* clamps the -1 that ffbl/ffbh answer for zero */
+    AMD_V_MAX_U32,
 
     /* -- VOP1: vector one-input -- */
     AMD_V_MOV_B32,
@@ -202,6 +203,9 @@ typedef enum {
     AMD_V_BFE_U32,
     AMD_V_LSHL_ADD_U32,
     AMD_V_ADD3_U32,
+    AMD_V_ALIGNBIT_B32,
+    AMD_V_BFI_B32,
+    AMD_V_XAD_U32,
 
     /* -- VOPC: vector compare -- */
     AMD_V_CMP_EQ_U32,
@@ -300,6 +304,7 @@ typedef enum {
     AMD_PSEUDO_COPY,
     AMD_PSEUDO_DEF,       /* defines a vreg (for phi elimination temps) */
     AMD_GADDR,
+    AMD_MCALL,
     AMD_INSN,
     AMD_RAW,
 
@@ -331,6 +336,15 @@ typedef struct {
 
 #define RA_MFMA_LO 208u  /* v208..v247: the aligned fragment window */
 #define RA_MFMA_HI 248u
+
+/* ---- Millicode ---- */
+
+enum { MC_UDIV64, MC_UREM64, MC_SDIV64, MC_SREM64, MC_NUM };
+
+#define MC_VTOP 10u
+#define MC_SLOW 86u
+#define MC_SRET 88u
+#define MC_STOP 90u
 
 typedef struct {
     uint16_t op;              /* amd_op_t */
@@ -405,6 +419,7 @@ typedef struct {
     uint32_t karg0, nkarg;
     uint16_t kdix;
     uint8_t  p2al;
+    uint8_t  mcall, milli;
 } mfunc_t;
 
 /* ---- Kernel Descriptor (64 bytes, AMD spec) ---- */
@@ -574,6 +589,8 @@ void     print_minst(amd_module_t *A, const minst_t *mi);
 void     gadput(amd_module_t *A, uint16_t base, const char *lb);
 int      glname(uint32_t slot, const char *nm, char *out, int size);
 void     kdput(amd_module_t *A, const mfunc_t *F);
+const char *mfnam(const amd_module_t *A, const mfunc_t *F);
+int      mc_link(amd_module_t *A);
 
 /* SSA register allocator (ra_ssa.c) */
 void ra_ssa(amd_module_t *A, uint32_t mf_idx);
