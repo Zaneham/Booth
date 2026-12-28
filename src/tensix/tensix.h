@@ -137,9 +137,10 @@ typedef enum {
 #define TT_IADD_MOD1_SUB     2
 #define TT_IADD_MOD1_NOCC    4
 
-#define TT_ENCC_INIT         0
-#define TT_ENCC_COMP         1
-#define TT_ENCC_AND          2
+#define TT_ENCC_EI           2
+#define TT_ENCC_RI           8
+#define TT_ENCC_E            1
+#define TT_ENCC_R            2
 
 /* ---- Machine Operand ---- */
 
