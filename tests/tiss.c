@@ -1897,3 +1897,156 @@ static void iss426(void)
     PASS();
 }
 TH_REG("iss", 426, "amd writes -1 as -1", iss426)
+
+typedef struct { int op, d; uint32_t k[3]; int r[3]; } dv_in_t;
+
+static const char *const dv_ops[] = {
+    "v_mov_b32", "v_not_b32", "v_and_b32", "v_or_b32", "v_xor_b32", "v_min_u32", "v_max_u32",
+    "v_lshlrev_b32", "v_lshrrev_b32", "v_ashrrev_i32", "v_xad_u32", "v_add3_u32", "v_bfi_b32",
+    "v_alignbit_b32", "s_mov_b32", "s_sub_u32", "s_sub_co_u32", "s_cbranch_scc0", "s_setpc_b64"
+};
+
+static int dv_arg(const char *s, uint32_t *k)
+{
+    char *e;
+    long r = -1;
+
+    if (s[0] == 'v') r = strtol(s + 1, &e, 10);
+    else if (s[0] == 's') r = 256 + strtol(s + 1, &e, 10);
+    else *k = (uint32_t)strtoll(s, &e, 0);
+    return *e == '\0' && r < 512 ? (int)r : -2;
+}
+
+static int dv_get(const char *fn, dv_in_t *in, int cap)
+{
+    char tag[32], op[32], a[4][16];
+    const char *p;
+    int n = 0;
+
+    snprintf(tag, sizeof tag, "\n%s:\n", fn);
+    p = strstr(dk_out, tag);
+    if (p == NULL || strstr(p + 1, tag) != NULL) return 0;
+    for (p = strchr(p + 1, '\n'); p != NULL && n < cap; p = strchr(p + 1, '\n')) {
+        int c, o = 0;
+        if (p[1] == '.') { in[n++].op = -1; continue; }
+        c = sscanf(p + 1, " %31s %15[^,\n], %15[^,\n], %15[^,\n], %15[^,\n]", op, a[0], a[1], a[2], a[3]);
+        while (o < 19 && strcmp(op, dv_ops[o]) != 0) o++;
+        if (c < 2 || o == 19) return 0;
+        in[n].op = o;
+        if (o == 18) return strcmp(a[0], "s[88:89]") == 0 ? n + 1 : 0;
+        in[n].d = o == 17 ? 0 : dv_arg(a[0], &in[n].k[0]);
+        for (int i = 0; i < 3; i++) {
+            in[n].k[i] = 0;
+            in[n].r[i] = i + 2 < c ? dv_arg(a[i + 1], &in[n].k[i]) : -1;
+            if (in[n].r[i] == -2 || in[n].d < 0) return 0;
+        }
+        n++;
+    }
+    return 0;
+}
+
+static uint32_t dv_alu(int op, uint32_t a, uint32_t b, uint32_t c)
+{
+    switch (op) {
+    case 0: case 14: return a;
+    case 1:  return ~a;
+    case 2:  return a & b;
+    case 3:  return a | b;
+    case 4:  return a ^ b;
+    case 5:  return a < b ? a : b;
+    case 6:  return a > b ? a : b;
+    case 7:  return b << (a & 31);
+    case 8:  return b >> (a & 31);
+    case 9:  return (b >> (a & 31)) | ((b >> 31) != 0 && (a & 31) != 0 ? ~0u << (32 - (a & 31)) : 0);
+    case 10: return (a ^ b) + c;
+    case 11: return a + b + c;
+    case 12: return (a & b) | (~a & c);
+    case 13: return (uint32_t)((((uint64_t)a << 32) | b) >> (c & 31));
+    default: return a - b;
+    }
+}
+
+static int dv_run(const dv_in_t *in, int n, uint64_t x, uint64_t y, uint64_t *q)
+{
+    uint32_t r[512];
+    int scc = 0, top = 0, pc = 0;
+
+    for (int i = 0; i < 512; i++) r[i] = 0xA5A50000u + (uint32_t)i;
+    r[0] = (uint32_t)x; r[1] = (uint32_t)(x >> 32);
+    r[4] = (uint32_t)y; r[5] = (uint32_t)(y >> 32);
+    for (int g = 0; g < 4096 && pc < n; g++) {
+        const dv_in_t *t = &in[pc++];
+        uint32_t k[3];
+        if (t->op == -1) { top = pc; continue; }
+        if (t->op == 17) { if (!scc) pc = top; continue; }
+        if (t->op == 18) break;
+        for (int i = 0; i < 3; i++) k[i] = t->r[i] < 0 ? t->k[i] : r[t->r[i]];
+        if (t->op > 14) scc = k[0] < k[1];
+        r[t->d] = dv_alu(t->op, k[0], k[1], k[2]);
+    }
+    for (int i = 10; i < 512; i++)
+        if (i != 256 + 86 && r[i] != 0xA5A50000u + (uint32_t)i) return 0;
+    *q = (uint64_t)r[3] << 32 | r[2];
+    return pc == n;
+}
+
+static uint64_t dv_ref(int f, uint64_t x, uint64_t y)
+{
+    int nx = f > 1 && (x >> 63) != 0, ny = f > 1 && (y >> 63) != 0;
+    uint64_t a = nx ? 0 - x : x, b = ny ? 0 - y : y, r;
+
+    if (y == 0) return 0;
+    r = (f & 1) != 0 ? a % b : a / b;
+    return ((f & 1) != 0 ? nx : nx != ny) ? 0 - r : r;
+}
+
+static void dv_nums(void)
+{
+    static const char *const fn[] = { "__udiv64", "__urem64", "__sdiv64", "__srem64" };
+    static const uint64_t ed[] = {
+        0, 1, 2, 3, 10, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu, 0x100000000u, 0x123456789ABCDEFu,
+        0x7FFFFFFFFFFFFFFFu, 0x8000000000000000u, 0x8000000000000001u, 0xFFFFFFFF00000000u,
+        0xFFFFFFFFFFFFFFFEu, 0xFFFFFFFFFFFFFFFFu
+    };
+    static dv_in_t in[128];
+
+    for (int f = 0; f < 4; f++) {
+        uint64_t s = 280, got = 0;
+        int n = dv_get(fn[f], in, 128);
+        CHECK(n > 0);
+        for (int i = 0; i < 556; i++) {
+            uint64_t x = ed[i & 15], y = ed[(i >> 4) & 15];
+            if (i >= 256) {
+                s = s * 6364136223846793005u + 1442695040888963407u;
+                x = s ^ (s >> 31);
+                s = s * 6364136223846793005u + 1442695040888963407u;
+                y = (s ^ (s >> 33)) >> (i & 63);
+            }
+            CHECK(dv_run(in, n, x, y, &got));
+            CHECK(got == dv_ref(f, x, y));
+        }
+    }
+}
+
+static void iss280(void)
+{
+    static const char *const tgt[] = {
+        "gfx90a", "gfx942", "gfx1010", "gfx1030", "gfx1100", "gfx1150", "gfx1200"
+    };
+
+    for (int t = 0; t < 7; t++) {
+        int n = 0;
+        CHECK(as_trip("tests/iss280a.cu", tgt[t]));
+        for (const char *p = dk_out; (p = strstr(p, "s_swappc_b64 s[88:89], s[88:89]")) != NULL; p++) n++;
+        CHEQ(n, 6);
+        CHEQ(strstr(dk_out, ".amdhsa_kernel __"), NULL);
+        dv_nums();
+        CHECK(as_trip("tests/iss280b.cu", tgt[t]));
+        CHEQ(strstr(dk_out, "div64"), NULL);
+    }
+    CHNE(th_run(BC_BIN " --amdgpu-bin --gfx1100 --ssa-ra tests/iss280a.cu -o build/iss280.o",
+                obuf, TH_BUFSZ), 0);
+    CHNE(strstr(obuf, "a 64-bit divide under --ssa-ra"), NULL);
+    PASS();
+}
+TH_REG("iss", 280, "amd divides 64-bit integers", iss280)

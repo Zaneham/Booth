@@ -152,7 +152,8 @@ static int amd_sched(void *mmod)   { amdgpu_sched(mmod);    return BE_OK; }
 static int amd_regalc(void *mmod)
 {
     amdgpu_regalloc(mmod);
-    return ((const amd_module_t *)mmod)->enc_err ? BE_ERA : BE_OK;
+    if (((const amd_module_t *)mmod)->enc_err) return BE_ERA;
+    return mc_link(mmod) ? BE_OK : BE_ERA;
 }
 
 static int amd_verify(const void *mmod, int phase)
