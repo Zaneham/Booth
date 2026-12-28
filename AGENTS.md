@@ -61,7 +61,7 @@ priority. However I am open to newer ones as well.
 I am only one person and I will review everything in due time, so all of
 this helps me with my review capacity. Once you have two pull requests
 open, please send anything else you find as issues until one of them is
-merged.
+merged. Regular and ongoing contributors are exempt from the 2x PR rule.
 
 ## Comments
 
