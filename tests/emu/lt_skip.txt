@@ -52,7 +52,6 @@ i1esc blackhole kath refuses blackhole
 i1esc wormhole kath refuses wormhole
 idiv blackhole kath refuses blackhole
 idiv wormhole kath refuses wormhole
-iss197 ampere sm80 on cpu: the front end refused k
 iss197 blackhole kath refuses blackhole
 iss197 turing sm75 on cpu: the front end refused k
 iss197 wormhole kath refuses wormhole
@@ -90,7 +89,6 @@ iss375 blackhole kath refuses blackhole
 iss375 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss375 turing sm75 on emu: the emulator: emulated, 2 problems
 iss375 wormhole kath refuses wormhole
-iss381 ampere sm80 on cpu: the front end refused k
 iss381 blackhole kath refuses blackhole
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
