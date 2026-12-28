@@ -5,6 +5,7 @@
 #ifndef BOOTH_BE_H
 #define BOOTH_BE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 struct bir_module;
@@ -118,6 +119,11 @@ typedef struct be_desc {
     int  (*emit)   (const void *mmod, const struct be_cfg *cfg,
                     const void *opts, const char *out_path);
     void (*mfree)  (void *mmod);
+
+    int  (*sniff)  (const unsigned char *head, size_t n,
+                    char *what, size_t cap);
+    int  (*dump)   (const char *path, const char *kern);
+    int  (*asmb)   (const char *src, const char *out);
 } be_desc_t;
 
 /* ---- Registration ---- */

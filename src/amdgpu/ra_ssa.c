@@ -988,26 +988,8 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
     }
     F->scratch_bytes = scr_off;
 
-    /* Find scratch FP SGPR — scan for existing scratch op */
-    uint16_t scr_sgpr = 0;
-    for (uint16_t bi = 0; bi < nb && scr_sgpr == 0; bi++) {
-        const mblock_t *MB = &A->mblocks[F->first_block + bi];
-        for (uint32_t ii = 0; ii < MB->num_insts; ii++) {
-            const minst_t *mi = &A->minsts[MB->first_inst + ii];
-            if (mi->op == AMD_SCRATCH_LOAD_DWORD ||
-                mi->op == AMD_SCRATCH_STORE_DWORD) {
-                /* SADDR operand */
-                for (uint8_t k = 0; k < mi->num_defs + mi->num_uses && k < MINST_MAX_OPS; k++) {
-                    if (mi->operands[k].kind == MOP_VREG_S ||
-                        mi->operands[k].kind == MOP_SGPR) {
-                        scr_sgpr = mi->operands[k].reg_num;
-                        break;
-                    }
-                }
-                if (scr_sgpr) break;
-            }
-        }
-    }
+    if (rs_nspill > 0) ra_fpin(A, F);
+    uint16_t scr_sgpr = F->scr_sgp;
 
     /* Process each block: expand into rs_ebuf, copy back */
     for (uint16_t bi = 0; bi < nb; bi++) {
@@ -1263,6 +1245,7 @@ static void rs_phie(amd_module_t *A, mfunc_t *F, uint16_t nb)
 
                 /* If same color → free coalesce, no copy needed */
                 if (src_vr != 0xFFFF && rs_col[src_vr] == dst_col &&
+                    A->reg_file[src_vr] == file &&
                     !rs_spd[src_vr])
                     continue;
 

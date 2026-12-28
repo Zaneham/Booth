@@ -14,7 +14,7 @@
 
 /* ---- Constants ---- */
 
-#define SCHED_MAX_DEPS      32
+#define SCHED_MAX_DEPS      128
 #define SCHED_MAX_BLOCK     4096   /* max instructions per block we schedule */
 #define SCHED_MAX_BARRIERS  64
 #define SCHED_LATENCY_VMEM  80
@@ -53,7 +53,7 @@ typedef struct {
     uint8_t  wait_kind;              /* WAIT_VMEM / WAIT_SMEM / WAIT_DS */
     uint8_t  is_store;               /* memory store */
     uint8_t  is_barrier;             /* s_barrier: full fence */
-    uint8_t  deps_overflow;          /* too many deps, pin in place */
+    uint8_t  deps_overflow;          /* too many deps to record */
 } sched_node_t;
 
 /* ---- Scheduler state (static to avoid stack issues) ---- */
@@ -163,6 +163,8 @@ static int is_store(uint16_t op)
 static int sop2_writes_scc(uint16_t op)
 {
     return op == AMD_S_ADD_U32  || op == AMD_S_SUB_U32  ||
+           op == AMD_S_ADDC_U32 || op == AMD_S_ADD_I32  ||
+           op == AMD_S_NOT_B32  || op == AMD_S_NOT_B64  ||
            op == AMD_S_AND_B32  || op == AMD_S_OR_B32   ||
            op == AMD_S_XOR_B32  || op == AMD_S_LSHL_B32 ||
            op == AMD_S_LSHR_B32 || op == AMD_S_ASHR_I32 ||
@@ -171,6 +173,19 @@ static int sop2_writes_scc(uint16_t op)
            op == AMD_S_AND_B64  || op == AMD_S_OR_B64   ||
            op == AMD_S_XOR_B64  || op == AMD_S_ANDN2_B64 ||
            op == AMD_S_ORN2_B64;
+}
+
+static int is_skip(const minst_t *mi, uint32_t left)
+{
+    return (mi->op == AMD_S_CBRANCH_EXECZ || mi->op == AMD_S_CBRANCH_EXECNZ) &&
+           left > 1 && !is_terminator(mi[1].op);
+}
+
+static int is_entry(const minst_t *mi, uint16_t epoch)
+{
+    return !amd_ra_ssa && epoch == 0 && mi->op == AMD_V_MOV_B32 && mi->num_uses == 1 &&
+           mi->operands[1].kind == MOP_VGPR &&
+           s_last_def[PHYS_VGPR_KEY(mi->operands[1].reg_num)] == 0xFFFF;
 }
 
 static uint32_t inst_latency(uint16_t op)
@@ -252,6 +267,7 @@ static int build_dag(uint16_t n)
     memset(s_last_use, 0xFF, sizeof(s_last_use));
     uint16_t last_store = 0xFFFF;
     uint16_t cur_epoch = 0;
+    int tail = 0;
     s_num_barriers = 0;
 
     for (uint16_t i = 0; i < n; i++) {
@@ -260,7 +276,7 @@ static int build_dag(uint16_t n)
         uint16_t op = mi->op;
 
         nd->latency = inst_latency(op);
-        nd->is_pinned_start = (uint8_t)is_pseudo_start(op);
+        nd->is_pinned_start = (uint8_t)(is_pseudo_start(op) || is_entry(mi, cur_epoch));
         nd->is_pinned_end = (uint8_t)is_terminator(op);
         nd->is_store = (uint8_t)is_store(op);
         /* Exec mask modifiers are scheduling barriers — every vector
@@ -272,6 +288,10 @@ static int build_dag(uint16_t n)
             op == AMD_S_AND_SAVEEXEC_B32 ||
             op == AMD_S_AND_SAVEEXEC_B64)
             nd->is_barrier = 1;
+        if (is_skip(mi, (uint32_t)(n - i))) {
+            nd->is_pinned_end = 0;
+            nd->is_barrier = 1;
+        }
         for (uint8_t d = 0; !nd->is_barrier && d < mi->num_defs; d++) {
             if (mi->operands[d].kind == MOP_SPECIAL &&
                 mi->operands[d].imm == AMD_SPEC_EXEC)
@@ -286,6 +306,16 @@ static int build_dag(uint16_t n)
             nd->is_load = 1;
             nd->wait_kind = load_wait_kind(op);
         }
+
+        /* A switch is a chain of compare and branch. Everything after the
+         * first SCC branch stays behind it, in the order it came in. The
+         * loads are noted above, so their waits are put back. */
+        if (tail) {
+            nd->is_pinned_start = 0;
+            nd->is_pinned_end = 1;
+            continue;
+        }
+        tail = op == AMD_S_CBRANCH_SCC0 || op == AMD_S_CBRANCH_SCC1;
 
         /* Barrier: implicit fence between scheduling regions.
          * No explicit edges -- epoch boundaries enforce ordering. */
@@ -465,12 +495,9 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     count_preds(sn);
     compute_priorities(sn);
 
-    /* Pin any node that overflowed its dep list */
-    for (uint16_t i = 0; i < sn; i++) {
-        if (s_nodes[i].deps_overflow) {
-            s_nodes[i].is_pinned_start = 1;
-        }
-    }
+    /* Too many deps to record, so leave the block in the order it came in */
+    for (uint16_t i = 0; i < sn; i++)
+        if (s_nodes[i].deps_overflow) return 0;
 
     /* Step 3: List schedule with epoch-based barrier handling.
      * Barriers divide the block into epochs. Instructions in epoch N
@@ -724,7 +751,8 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     /* Trailing waits: loads consumed in successor blocks */
     uint16_t term_pos = fn;
     for (uint16_t i = 0; i < fn; i++) {
-        if (is_terminator(s_final[i].op)) {
+        if (is_terminator(s_final[i].op) &&
+            !is_skip(&s_final[i], (uint32_t)(fn - i))) {
             term_pos = i;
             break;
         }

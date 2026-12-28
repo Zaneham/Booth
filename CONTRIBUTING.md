@@ -97,6 +97,7 @@ Booth generates code for the following targets. This is codegen support; the sil
 
 - **AMD CDNA 2** (gfx90a, MI250)
 - **AMD CDNA 3** (gfx942, MI300X)
+- **AMD RDNA 1** (gfx1010 family)
 - **AMD RDNA 2** (gfx1030 family)
 - **AMD RDNA 3** (gfx1100 family, gfx1150 family)
 - **AMD RDNA 4** (gfx1200 family)
@@ -139,6 +140,14 @@ latimer run --host cpu --emu kernel.cubin
 ```
 
 The first run translates the kernel and prints a digest of what it wrote. Build the same kernel as PTX or for AMD and the digests should match. `--emu` runs it under the card's own rules, and tells you about things like a missing wait that a translation would never notice. `latimer asm -p kernel.cubin` lists the SASS if you want to read what Booth emitted.
+
+For AMD, Booth reads its own. You can dump any AMD object, Booth's or anyone else's, and assemble the text back into an object. The syntax is in [docs/gcn-asm.md](docs/gcn-asm.md).
+
+```bash
+kath dump kernel.hsaco            # every kernel in the object
+kath dump kernel.hsaco name       # just the one
+kath asm kernel.s -o kernel.hsaco
+```
 
 ### Test naming
 

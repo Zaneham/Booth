@@ -5791,9 +5791,10 @@ static void rpi291(void)
 
     CHNE(p, NULL);
     if (p) {
-        CHNE(strstr(p, "s_load_dwordx2"), NULL);
+        CHNE(strstr(p, "s_load_b64"), NULL);
         CHEQ(strstr(p, "s_getpc_b64"), NULL);
-        CHEQ(strstr(p, ".section .rodata"), NULL);
+        CHEQ(strstr(p, ".Lgs"), NULL);
+        CHEQ(strstr(p, ".byte"), NULL);
     }
     PASS();
 }
@@ -5819,8 +5820,8 @@ static void rpi292(void)
                 if (c) CHEQ(strncmp(c + 1, "    s_addc_u32 ", 15), 0);
             }
         }
-        CHNE(strstr(p, "global_load_dword"), NULL);
-        CHEQ(strstr(p, "s_load_dword s"), NULL);
+        CHNE(strstr(p, "global_load_b32"), NULL);
+        CHEQ(strstr(p, "s_load_b32 s"), NULL);
     }
     PASS();
 }
@@ -5866,8 +5867,8 @@ static void rpi294(void)
 
     CHNE(p, NULL);
     if (p) {
-        CHNE(strstr(p, "global_load_dword"), NULL);
-        CHEQ(strstr(p, "s_load_dword s"), NULL);
+        CHNE(strstr(p, "global_load_b32"), NULL);
+        CHEQ(strstr(p, "s_load_b32 s"), NULL);
     }
     PASS();
 }

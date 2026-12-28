@@ -4,7 +4,7 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
-#include "amdgpu.h"
+#include "encode.h"
 #include "sched.h"
 #include "verify.h"
 #include "barracuda.h"
@@ -33,6 +33,9 @@ static const struct {
 } amd_parts[] = {
     { "--gfx90a",  AMD_TARGET_GFX90A,  0x3F,  "gfx90a"  },  /* CDNA 2      */
     { "--gfx942",  AMD_TARGET_GFX942,  0x54C, "gfx942"  },  /* CDNA 3      */
+    { "--gfx1010", AMD_TARGET_GFX1010, 0x33,  "gfx1010" },  /* RDNA 1      */
+    { "--gfx1011", AMD_TARGET_GFX1010, 0x34,  "gfx1011" },
+    { "--gfx1012", AMD_TARGET_GFX1010, 0x35,  "gfx1012" },
     { "--gfx1030", AMD_TARGET_GFX1030, 0x36,  "gfx1030" },  /* RDNA 2      */
     { "--gfx1031", AMD_TARGET_GFX1030, 0x37,  "gfx1031" },
     { "--gfx1032", AMD_TARGET_GFX1030, 0x38,  "gfx1032" },
@@ -58,6 +61,7 @@ static const char *const amd_flags[] = {
     "--amdgpu", "--amdgpu-bin", "--snap",
     "--no-graphcolor", "--ssa-ra", "--max-vgprs",
     "--gfx90a", "--gfx942",
+    "--gfx1010", "--gfx1011", "--gfx1012",
     "--gfx1030", "--gfx1031", "--gfx1032", "--gfx1033",
     "--gfx1034", "--gfx1035", "--gfx1036",
     "--gfx1100", "--gfx1101", "--gfx1102", "--gfx1103",
@@ -111,12 +115,22 @@ static uint32_t amd_warp(const void *o)
     return (uint32_t)amd_get_wave_size(p->set ? p->target : AMD_TARGET_GFX1100);
 }
 
+amd_module_t *amd_mnew(void)
+{
+    return calloc(1, sizeof(amd_module_t));
+}
+
+void amd_mdel(amd_module_t *A)
+{
+    free(A);
+}
+
 static int amd_isel(const struct bir_module *M, const be_cfg_t *cfg,
                     const void *o, void **out_mmod)
 {
     const amd_opts_t *p = (const amd_opts_t *)o;
     (void)cfg;
-    amd_module_t *amd = calloc(1, sizeof(*amd));
+    amd_module_t *amd = amd_mnew();
     if (amd == NULL) return BE_ENOMEM;
 
     /* RDNA 3 unless a part was named. */
@@ -127,7 +141,7 @@ static int amd_isel(const struct bir_module *M, const be_cfg_t *cfg,
              p->set && p->chip ? p->chip : "gfx1100");
 
     if (amdgpu_compile((const bir_module_t *)M, amd) != BC_OK) {
-        free(amd);
+        amd_mdel(amd);
         return BE_EISEL;
     }
     *out_mmod = amd;
@@ -135,7 +149,11 @@ static int amd_isel(const struct bir_module *M, const be_cfg_t *cfg,
 }
 
 static int amd_sched(void *mmod)   { amdgpu_sched(mmod);    return BE_OK; }
-static int amd_regalc(void *mmod)  { amdgpu_regalloc(mmod); return BE_OK; }
+static int amd_regalc(void *mmod)
+{
+    amdgpu_regalloc(mmod);
+    return ((const amd_module_t *)mmod)->enc_err ? BE_ERA : BE_OK;
+}
 
 static int amd_verify(const void *mmod, int phase)
 {
@@ -174,6 +192,85 @@ static int amd_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
     return amdgpu_emit_asm(mmod, stdout) == BC_OK ? BE_OK : BE_EEMIT;
 }
 
+static int amd_chip(uint32_t fl)
+{
+    static const uint32_t mask[2] = { 0xFFFFFFFFu, 0xFFu };
+
+    for (uint32_t m = 0; m < 2; m++)
+        for (uint32_t i = 0; i < AMD_NPARTS; i++)
+            if (((amd_parts[i].elfm ^ fl) & mask[m]) == 0) return (int)i;
+    return -1;
+}
+
+static int amd_sett(amd_module_t *A, int i)
+{
+    int w;
+
+    if (i < 0 || (uint32_t)i >= AMD_NPARTS) return 0;
+    A->target   = amd_parts[i].target;
+    A->elf_mach = amd_parts[i].elfm;
+    w = snprintf(A->chip_name, sizeof A->chip_name, "%s", amd_parts[i].chip);
+    return w > 0 && (size_t)w < sizeof A->chip_name;
+}
+
+int amd_tgt(amd_module_t *A, uint32_t elfm) { return amd_sett(A, amd_chip(elfm)); }
+
+int amd_tnam(amd_module_t *A, const char *chip)
+{
+    for (uint32_t i = 0; i < AMD_NPARTS; i++)
+        if (strcmp(chip, amd_parts[i].chip) == 0) return amd_sett(A, (int)i);
+    return 0;
+}
+
+static int amd_stxt(const unsigned char *h, size_t n)
+{
+    static const char dir[] = ".amdgcn_target";
+    size_t i = 0, k = sizeof dir - 1;
+
+    while (i < n) {
+        while (i < n && (h[i] == ' ' || h[i] == '\t')) i++;
+        if (n - i > k && memcmp(h + i, dir, k) == 0) return 1;
+        while (i < n && h[i] != '\n') i++;
+        i++;
+    }
+    return 0;
+}
+
+static int amd_snif(const unsigned char *h, size_t n, char *what, size_t cap)
+{
+    uint32_t fl;
+    int c, w;
+
+    if (amd_stxt(h, n)) {
+        w = snprintf(what, cap, "AMD assembly");
+        return w > 0 && (size_t)w < cap;
+    }
+    if (n < 52 || memcmp(h, "\177ELF", 4) != 0) return 0;
+    if (h[4] != 2 || h[5] != 1) return 0;
+    if (((uint32_t)h[18] | ((uint32_t)h[19] << 8)) != EM_AMDGPU) return 0;
+    fl = (uint32_t)h[48] | ((uint32_t)h[49] << 8)
+       | ((uint32_t)h[50] << 16) | ((uint32_t)h[51] << 24);
+    c = amd_chip(fl);
+    if (c >= 0) w = snprintf(what, cap, "an AMD code object for %s", amd_parts[c].chip);
+    else w = snprintf(what, cap, "an AMD code object for a chip Booth "
+                      "does not know (flags 0x%X)", (unsigned)fl);
+    return w > 0 && (size_t)w < cap;
+}
+
+static int amd_file(const char *in, const char *arg, int text)
+{
+    amd_module_t *A = amd_mnew();
+    int rc;
+
+    if (A == NULL) return 1;
+    rc = text ? amd_asm(A, in, arg) : amd_dump(A, in, arg);
+    amd_mdel(A);
+    return rc;
+}
+
+static int amd_dmpf(const char *path, const char *kern) { return amd_file(path, kern, 0); }
+static int amd_asmf(const char *src, const char *out)   { return amd_file(src, out, 1); }
+
 const be_desc_t be_amd = {
     .name      = "amdgpu",
     .triple    = "amdgcn--",
@@ -191,5 +288,8 @@ const be_desc_t be_amd = {
     .regalc    = amd_regalc,
     .verify    = amd_verify,
     .emit      = amd_emit,
-    .mfree     = free
+    .mfree     = free,
+    .sniff     = amd_snif,
+    .dump      = amd_dmpf,
+    .asmb      = amd_asmf
 };
