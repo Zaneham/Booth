@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [master]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   latimer:
     name: ${{ matrix.name }}
@@ -29,8 +33,8 @@ jobs:
           - set: wormhole
             name: Tenstorrent Wormhole
     env:
-      LT_VER: 0.1.4
-      LT_SHA: c7b03a45c99b1d211b3c94b071ddbec6ef91eaf6c71d53da0d44fcb3b60d6875
+      LT_VER: 0.1.5
+      LT_SHA: 2de57872d91890050fa34c404bf2780d111bbc986f3e7ec12ac324f537c92133
     steps:
       - uses: actions/checkout@v4
 
