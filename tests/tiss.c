@@ -1748,7 +1748,7 @@ static int as_kd(const char *path, uint32_t mask, const uint32_t *want)
 static void as_desc(void)
 {
     static const uint32_t rd[] = { 0x68AF0081u, 0x84u, 0x408u };
-    static const uint32_t rc[] = { 0x0CAF0000u, 0x84u, 0x8u };
+    static const uint32_t rc[] = { 0x0CAF0000u, 0x84u, 0x408u };
     static const uint32_t cd[] = { 0x00AF0000u, 0x84u, 0x8u };
     static const char *const src[] = {
         AS_T("gfx1030") "f:\ns_endpgm\n" AS_D, AS_T("gfx1100") "f:\ns_endpgm\n" AS_D,
@@ -1897,6 +1897,83 @@ static void iss426(void)
     PASS();
 }
 TH_REG("iss", 426, "amd writes -1 as -1", iss426)
+
+/* The kernel descriptor is .rodata, the one PROGBITS section that is ALLOC
+ * and nothing else. Returns its properties halfword, or -1. */
+static int is_kcp(const char *path)
+{
+    static uint8_t b[65536];
+    FILE *f = fopen(path, "rb");
+    uint64_t so, off;
+    uint16_t sn, kcp;
+    size_t n;
+
+    if (!f) return -1;
+    n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    if (n < 64) return -1;
+    memcpy(&so, b + 40, 8);
+    memcpy(&sn, b + 60, 2);
+    for (uint64_t i = 0; i < sn && so + (i + 1) * 64 <= n; i++) {
+        const uint8_t *sh = b + so + i * 64;
+        uint32_t ty;
+        uint64_t fl;
+
+        memcpy(&ty, sh + 4, 4);
+        memcpy(&fl, sh + 8, 8);
+        memcpy(&off, sh + 24, 8);
+        if (ty != 1u || fl != 2u || off + 64 > n) continue;
+        memcpy(&kcp, b + off + 56, 2);
+        return kcp;
+    }
+    return -1;
+}
+
+/* Each half of mbcnt counts 32 lanes, so wave32 wants the low one alone and
+ * wave64 wants both. Bit 10 of the descriptor is what asks the card for
+ * wave32, and without it lanes 32 to 63 turn up and all say 32. The CPU runs
+ * one lane at a time and it is always lane 0, the same answer __ballot gives
+ * there. */
+static void iss67(void)
+{
+    static const struct { const char *cpu; int w64; } tg[] = {
+        { "gfx90a", 1 }, { "gfx942", 1 }, { "gfx1030", 0 }, { "gfx1100", 0 }, { "gfx1200", 0 }
+    };
+    char cmd[128];
+    int32_t o[8];
+    FILE *f;
+    size_t n;
+
+    for (int i = 0; i < (int)(sizeof tg / sizeof tg[0]); i++) {
+        int kcp;
+
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu --%s tests/iss67.cu", tg[i].cpu);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "v_mbcnt_lo_u32_b32") != NULL);
+        CHEQ(strstr(obuf, "v_mbcnt_hi_u32_b32") != NULL, tg[i].w64);
+        CHECK(strstr(obuf, "exec") != NULL);
+
+        snprintf(cmd, sizeof cmd, BC_BIN " --amdgpu-bin --%s tests/iss67.cu -o build/iss67.hsaco", tg[i].cpu);
+        CHEQ(th_run(cmd, obuf, TH_BUFSZ), 0);
+        kcp = is_kcp("build/iss67.hsaco");
+        CHECK(kcp >= 0);
+        CHEQ((kcp >> 10) & 1, !tg[i].w64);
+    }
+
+    CHEQ(th_run(BC_BIN " --nvidia-sass tests/iss67.cu -o build/iss67.sass", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss67.cu -o build/iss67.ptx", obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss67.ptx", "rb");
+    CHECK(f != NULL);
+    n = fread(obuf, 1, TH_BUFSZ - 1, f);
+    fclose(f);
+    obuf[n] = '\0';
+    CHECK(strstr(obuf, "%laneid") != NULL);
+
+    CHECK(is_run("tests/iss67.cu", "", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 0);
+    PASS();
+}
+TH_REG("iss", 67, "__lane_id is the lane in the wavefront", iss67)
 
 typedef struct { int op, d; uint32_t k[3]; int r[3]; } dv_in_t;
 

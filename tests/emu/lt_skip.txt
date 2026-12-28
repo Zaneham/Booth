@@ -59,6 +59,8 @@ iss411e turing ptx on cpu: the front end refused six
 iss444d ampere sm80 on cpu: the front end refused k
 iss444d nvidia ptx on emu disagrees with ptx
 iss444d turing sm75 on cpu: the front end refused k
+iss67 cdna gfx90a on cpu: the front end refused lane
+iss67 rdna gfx1030 on cpu: the front end refused lane
 many_args ampere kath refuses sm80
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
@@ -101,6 +103,7 @@ rv_switch cdna gfx90a on cpu disagrees with ptx
 rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
 rv_switch turing sm75 on emu: the emulator: emulated, 2 problems
+sass_shr rdna gfx1030 on emu: the emulator: emulated, 1 problem
 stress ampere ptx on cpu does not finish
 stress cdna ptx on cpu does not finish
 stress nvidia ptx on cpu does not finish
@@ -119,6 +122,7 @@ test_errors cdna kath refuses ptx
 test_errors nvidia kath refuses ptx
 test_errors rdna kath refuses ptx
 test_errors turing kath refuses ptx
+test_lds rdna gfx1200 on emu: the emulator: emulated, 1 problem
 test_mfma ampere kath refuses ptx
 test_mfma cdna kath refuses ptx
 test_mfma nvidia kath refuses ptx
