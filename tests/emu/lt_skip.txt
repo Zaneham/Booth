@@ -4,165 +4,338 @@ fdiv nvidia cubin on emu disagrees with ptx
 fdiv rdna gfx1030 on cpu disagrees with ptx
 fdiv turing sm75 on cpu: the front end refused k
 kernel set why
+bstr blackhole kath refuses blackhole
+bstr wormhole kath refuses wormhole
+bstride blackhole kath refuses blackhole
+bstride wormhole kath refuses wormhole
 callbr ampere ptx on cpu: the front end refused ker
+callbr blackhole kath refuses blackhole
 callbr cdna ptx on cpu: W060 norule    no lowering rule matches, st.param.u32
 callbr nvidia ptx on cpu: the front end refused brf
 callbr rdna ptx on cpu: W060 norule    no lowering rule matches, st.param.u32
 callbr turing ptx on cpu: the front end refused ker
+callbr wormhole kath refuses wormhole
 canonical ampere kath refuses sm80
+canonical blackhole kath refuses blackhole
 canonical cdna gfx90a on cpu: W065 badexec   an exec push and pop do not pair
 canonical nvidia ptx on emu: the emulator refused matmul_general
 canonical rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 canonical turing kath refuses sm75
+canonical wormhole kath refuses wormhole
+cuda_features blackhole kath refuses blackhole
+cuda_features wormhole kath refuses wormhole
+device_calls blackhole kath refuses blackhole
+device_calls wormhole kath refuses wormhole
+fdiv blackhole kath refuses blackhole
+fdiv wormhole kath refuses wormhole
+grid_xb blackhole kath refuses blackhole
 grid_xb cdna ptx on cpu does not finish
 grid_xb rdna ptx on cpu does not finish
+grid_xb wormhole kath refuses wormhole
+hcvt blackhole kath refuses blackhole
 hcvt cdna gfx90a on cpu: W063 noslot    an operand resolved to nothing, sel, got 635 wanted 1159
 hcvt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hcvt turing kath refuses sm75
+hcvt wormhole kath refuses wormhole
+hdecl wormhole wormhole on emu: the emulator: emulated, 2 problems
+hmac blackhole kath refuses blackhole
 hmac cdna gfx90a on cpu disagrees with ptx
 hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
+hmac wormhole kath refuses wormhole
+hmulti wormhole wormhole on emu: the emulator: emulated, 3 problems
+htfn blackhole kath refuses blackhole
 htfn cdna gfx90a on cpu disagrees with ptx
 htfn rdna gfx1010 on cpu disagrees with ptx
+htfn wormhole kath refuses wormhole
+hvadd wormhole wormhole on emu: the emulator: emulated, 1 problem
+i1esc blackhole kath refuses blackhole
+i1esc wormhole kath refuses wormhole
+idiv blackhole kath refuses blackhole
+idiv wormhole kath refuses wormhole
 iss197 ampere sm80 on cpu: the front end refused k
+iss197 blackhole kath refuses blackhole
 iss197 turing sm75 on cpu: the front end refused k
+iss197 wormhole kath refuses wormhole
+iss199 blackhole kath refuses blackhole
+iss199 wormhole kath refuses wormhole
+iss207 blackhole kath refuses blackhole
+iss207 wormhole kath refuses wormhole
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
+iss246 blackhole kath refuses blackhole
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
 iss246 turing sm75 on emu: the emulator: emulated, 3 problems
+iss246 wormhole kath refuses wormhole
 iss252 ampere sm80 on emu: the emulator: emulated, 2 problems
+iss252 blackhole kath refuses blackhole
 iss252 nvidia ptx on emu: the emulator: emulated, 1 problem
 iss252 turing sm75 on emu: the emulator: emulated, 2 problems
+iss252 wormhole kath refuses wormhole
+iss280a blackhole kath refuses blackhole
 iss280a cdna gfx90a on cpu: the front end refused four
 iss280a rdna gfx1010 on cpu: the front end refused four
+iss280a wormhole kath refuses wormhole
 iss324 ampere sm80 on emu: the emulator: emulated, 2 problems
+iss324 blackhole kath refuses blackhole
 iss324 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss324 turing sm75 on emu: the emulator: emulated, 2 problems
+iss324 wormhole kath refuses wormhole
+iss325 blackhole kath refuses blackhole
+iss325 wormhole kath refuses wormhole
+iss341 blackhole kath refuses blackhole
+iss341 wormhole kath refuses wormhole
+iss343 blackhole kath refuses blackhole
+iss343 wormhole kath refuses wormhole
 iss375 ampere sm80 on emu: the emulator: emulated, 2 problems
+iss375 blackhole kath refuses blackhole
 iss375 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss375 turing sm75 on emu: the emulator: emulated, 2 problems
+iss375 wormhole kath refuses wormhole
 iss381 ampere sm80 on cpu: the front end refused k
+iss381 blackhole kath refuses blackhole
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
 iss381 turing sm75 on cpu: the front end refused k
+iss381 wormhole kath refuses wormhole
+iss384 blackhole kath refuses blackhole
+iss384 wormhole kath refuses wormhole
+iss385 blackhole kath refuses blackhole
+iss385 wormhole kath refuses wormhole
+iss386 blackhole kath refuses blackhole
+iss386 wormhole kath refuses wormhole
+iss407 blackhole kath refuses blackhole
+iss407 wormhole kath refuses wormhole
 iss411a ampere sm80 on emu: the emulator: emulated, 1 problem
+iss411a blackhole kath refuses blackhole
 iss411a nvidia cubin on emu: the emulator: emulated, 1 problem
 iss411a turing sm75 on emu: the emulator: emulated, 1 problem
+iss411a wormhole kath refuses wormhole
+iss411b blackhole kath refuses blackhole
+iss411b wormhole kath refuses wormhole
 iss411c ampere ptx on cpu: the front end refused pfmt
+iss411c blackhole kath refuses blackhole
 iss411c cdna ptx on cpu: the front end refused pfmt
 iss411c nvidia ptx on cpu: the front end refused pfmt
 iss411c rdna ptx on cpu: the front end refused pfmt
 iss411c turing ptx on cpu: the front end refused pfmt
+iss411c wormhole kath refuses wormhole
 iss411e ampere ptx on cpu: the front end refused six
+iss411e blackhole kath refuses blackhole
 iss411e cdna ptx on cpu: the front end refused six
 iss411e nvidia ptx on cpu: the front end refused six
 iss411e rdna ptx on cpu: the front end refused six
 iss411e turing ptx on cpu: the front end refused six
+iss411e wormhole kath refuses wormhole
+iss444a blackhole kath refuses blackhole
+iss444a wormhole kath refuses wormhole
+iss444b blackhole kath refuses blackhole
+iss444b wormhole kath refuses wormhole
 iss444d ampere sm80 on cpu: the front end refused k
+iss444d blackhole kath refuses blackhole
 iss444d nvidia ptx on emu disagrees with ptx
 iss444d turing sm75 on cpu: the front end refused k
+iss444d wormhole kath refuses wormhole
+lambda blackhole kath refuses blackhole
+lambda wormhole kath refuses wormhole
 many_args ampere kath refuses sm80
 many_args cdna gfx90a on cpu disagrees with ptx
 many_args nvidia kath refuses cubin
 many_args rdna gfx1030 on cpu disagrees with ptx
 many_args turing kath refuses sm75
+many_args wormhole wormhole on emu: the emulator: emulated, 3 problems
 mfbf ampere kath refuses ptx
+mfbf blackhole kath refuses blackhole
 mfbf cdna kath refuses ptx
 mfbf nvidia kath refuses ptx
 mfbf rdna kath refuses ptx
 mfbf turing kath refuses ptx
+mfbf wormhole kath refuses wormhole
 mfi8 ampere kath refuses ptx
+mfi8 blackhole kath refuses blackhole
 mfi8 cdna kath refuses ptx
 mfi8 nvidia kath refuses ptx
 mfi8 rdna kath refuses ptx
 mfi8 turing kath refuses ptx
+mfi8 wormhole kath refuses wormhole
 mfrg ampere kath refuses ptx
+mfrg blackhole kath refuses blackhole
 mfrg cdna kath refuses ptx
 mfrg nvidia kath refuses ptx
 mfrg rdna kath refuses ptx
 mfrg turing kath refuses ptx
+mfrg wormhole kath refuses wormhole
 mma16 ampere kath refuses sm80
+mma16 blackhole kath refuses blackhole
 mma16 cdna kath refuses gfx90a
 mma16 nvidia ptx on emu: the emulator: emulated, 8 problems
 mma16 rdna kath refuses gfx1030
 mma16 turing kath refuses sm75
+mma16 wormhole kath refuses wormhole
+mymathhomework blackhole kath refuses blackhole
 mymathhomework cdna gfx90a on cpu: W131 turnarg   the operand is a turn and the sine takes radians, and no rule writes the constant between, v_cos_f32_e32
 mymathhomework rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
+mymathhomework wormhole kath refuses wormhole
 notgpt ampere kath refuses sm80
+notgpt blackhole kath refuses blackhole
 notgpt cdna gfx90a on cpu: W060 norule    no lowering rule matches, ds_bpermute_b32
 notgpt nvidia ptx on emu: the emulator refused sgemm_tiled
 notgpt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 notgpt turing kath refuses sm75
+notgpt wormhole kath refuses wormhole
+packs wormhole wormhole on emu: the emulator: emulated, 10 problems
 ppovfl ampere kath refuses ptx
+ppovfl blackhole kath refuses blackhole
 ppovfl cdna kath refuses ptx
 ppovfl nvidia kath refuses ptx
 ppovfl rdna kath refuses ptx
 ppovfl turing kath refuses ptx
+ppovfl wormhole kath refuses wormhole
+ppvarg blackhole kath refuses blackhole
+ppvarg wormhole kath refuses wormhole
+rv_shared blackhole kath refuses blackhole
+rv_shared wormhole kath refuses wormhole
 rv_switch ampere sm80 on emu: the emulator: emulated, 2 problems
+rv_switch blackhole kath refuses blackhole
 rv_switch cdna gfx90a on cpu disagrees with ptx
 rv_switch nvidia cubin on emu: the emulator: emulated, 2 problems
 rv_switch rdna gfx1030 on cpu disagrees with ptx
 rv_switch turing sm75 on emu: the emulator: emulated, 2 problems
+rv_switch wormhole kath refuses wormhole
+sass_bits blackhole kath refuses blackhole
+sass_bits wormhole kath refuses wormhole
+sass_loop blackhole kath refuses blackhole
+sass_loop wormhole kath refuses wormhole
+sass_shr blackhole kath refuses blackhole
+sass_shr wormhole kath refuses wormhole
+sret blackhole kath refuses blackhole
+sret wormhole kath refuses wormhole
 stress ampere ptx on cpu does not finish
+stress blackhole kath refuses blackhole
 stress cdna ptx on cpu does not finish
 stress nvidia ptx on cpu does not finish
 stress rdna ptx on cpu does not finish
 stress turing ptx on cpu does not finish
+stress wormhole kath refuses wormhole
+templates wormhole wormhole on emu: the emulator: emulated, 4 problems
+test_3args wormhole wormhole on emu: the emulator: emulated, 1 problem
 test_bitcount ampere kath refuses sm80
+test_bitcount blackhole kath refuses blackhole
 test_bitcount nvidia kath refuses cubin
 test_bitcount turing kath refuses sm75
+test_bitcount wormhole kath refuses wormhole
+test_cf blackhole kath refuses blackhole
+test_cf wormhole kath refuses wormhole
+test_dce wormhole wormhole on emu: the emulator: emulated, 1 problem
 test_diag ampere kath refuses ptx
+test_diag blackhole kath refuses blackhole
 test_diag cdna kath refuses ptx
 test_diag nvidia kath refuses ptx
 test_diag rdna kath refuses ptx
 test_diag turing kath refuses ptx
+test_diag wormhole kath refuses wormhole
 test_errors ampere kath refuses ptx
+test_errors blackhole kath refuses blackhole
 test_errors cdna kath refuses ptx
 test_errors nvidia kath refuses ptx
 test_errors rdna kath refuses ptx
 test_errors turing kath refuses ptx
+test_errors wormhole kath refuses wormhole
+test_guard wormhole wormhole on emu: the emulator: emulated, 1 problem
+test_lds blackhole kath refuses blackhole
+test_lds wormhole kath refuses wormhole
+test_load wormhole wormhole on emu: the emulator: emulated, 1 problem
+test_loadonly wormhole wormhole on emu: the emulator: emulated, 1 problem
+test_loop blackhole kath refuses blackhole
+test_loop wormhole kath refuses wormhole
 test_mfma ampere kath refuses ptx
+test_mfma blackhole kath refuses blackhole
 test_mfma cdna kath refuses ptx
 test_mfma nvidia kath refuses ptx
 test_mfma rdna kath refuses ptx
 test_mfma turing kath refuses ptx
+test_mfma wormhole kath refuses wormhole
+test_preproc blackhole kath refuses blackhole
+test_preproc wormhole kath refuses wormhole
+test_sched wormhole wormhole on emu: the emulator: emulated, 1 problem
+test_scopy blackhole kath refuses blackhole
+test_scopy wormhole kath refuses wormhole
 test_shared2d ampere sm80 on emu: the emulator refused matmul_tile
+test_shared2d blackhole kath refuses blackhole
 test_shared2d cdna gfx90a on cpu disagrees with ptx
 test_shared2d nvidia ptx on emu: the emulator refused matmul_tile
 test_shared2d rdna gfx1030 on cpu disagrees with ptx
 test_shared2d turing sm75 on emu: the emulator refused matmul_tile
+test_shared2d wormhole kath refuses wormhole
 test_shfl ampere kath refuses sm80
+test_shfl blackhole kath refuses blackhole
 test_shfl cdna gfx90a on cpu: W060 norule    no lowering rule matches, ds_bpermute_b32
 test_shfl nvidia kath refuses cubin
 test_shfl rdna gfx1030 on cpu: W060 norule    no lowering rule matches, ds_bpermute_b32
 test_shfl turing kath refuses sm75
+test_shfl wormhole kath refuses wormhole
+test_struct blackhole kath refuses blackhole
+test_struct wormhole kath refuses wormhole
+test_tier12 blackhole kath refuses blackhole
+test_tier12 wormhole kath refuses wormhole
 test_umulhi ampere kath refuses sm80
+test_umulhi blackhole kath refuses blackhole
 test_umulhi cdna kath refuses gfx90a
 test_umulhi nvidia ptx on emu: the emulator: emulated, 1 problem
 test_umulhi rdna kath refuses gfx1030
 test_umulhi turing kath refuses sm75
+test_umulhi wormhole kath refuses wormhole
+test_unsigned blackhole kath refuses blackhole
+test_unsigned wormhole kath refuses wormhole
+tg_compat blackhole kath refuses blackhole
 tg_compat cdna gfx90a on cpu: W131 turnarg   the operand is a turn and the sine takes radians, and no rule writes the constant between, v_sin_f32_e32
 tg_compat rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
+tg_compat wormhole kath refuses wormhole
+tg_elem wormhole wormhole on emu: the emulator: emulated, 1 problem
+tg_fill blackhole kath refuses blackhole
+tg_fill wormhole kath refuses wormhole
 tg_reduce ampere sm80 on cpu disagrees with ptx
+tg_reduce blackhole kath refuses blackhole
 tg_reduce cdna gfx90a on cpu disagrees with ptx
 tg_reduce nvidia ptx on emu: the emulator refused r_2_1024_16_64
 tg_reduce rdna gfx1030 on cpu disagrees with ptx
 tg_reduce turing sm75 on cpu disagrees with ptx
+tg_reduce wormhole kath refuses wormhole
+tg_vec4 blackhole kath refuses blackhole
 tg_vec4 cdna gfx90a on cpu disagrees with ptx
 tg_vec4 rdna gfx1030 on cpu disagrees with ptx
+tg_vec4 wormhole kath refuses wormhole
+tid_spec blackhole kath refuses blackhole
+tid_spec wormhole kath refuses wormhole
+tinygrad_matmul wormhole wormhole on emu: the emulator: emulated, 1 problem
+tu_g1 blackhole kath refuses blackhole
 tu_g1 cdna gfx90a on cpu: the kernel faulted
 tu_g1 rdna gfx1030 on cpu: the kernel faulted
+tu_g1 wormhole kath refuses wormhole
+tu_g2 blackhole kath refuses blackhole
 tu_g2 cdna gfx90a on cpu: the kernel faulted
 tu_g2 rdna gfx1030 on cpu: the kernel faulted
+tu_g2 wormhole kath refuses wormhole
+tu_h1 blackhole kath refuses blackhole
 tu_h1 cdna gfx90a on cpu: the kernel faulted
 tu_h1 rdna gfx1030 on cpu: the kernel faulted
+tu_h1 wormhole kath refuses wormhole
+tu_h2 blackhole kath refuses blackhole
 tu_h2 cdna gfx90a on cpu: the kernel faulted
 tu_h2 rdna gfx1030 on cpu: the kernel faulted
+tu_h2 wormhole kath refuses wormhole
+tu_t1 wormhole wormhole on emu: the emulator: emulated, 1 problem
+tu_t2 wormhole wormhole on emu: the emulator: emulated, 1 problem
 tu_use ampere kath refuses ptx
+tu_use blackhole kath refuses blackhole
 tu_use cdna kath refuses ptx
 tu_use nvidia kath refuses ptx
 tu_use rdna kath refuses ptx
 tu_use turing kath refuses ptx
+tu_use wormhole kath refuses wormhole
+vector_add wormhole wormhole on emu: the emulator: emulated, 4 problems
 wmma16 ampere ptx on cpu: the front end refused wrc
+wmma16 blackhole kath refuses blackhole
 wmma16 cdna ptx on cpu: W147 matfrag   the fragment's row comes from the lane number and the descriptor has no digit for it, wmma.load.a.sync.aligned.row.m16n16k16.
 wmma16 nvidia ptx on cpu: the front end refused wrc
 wmma16 rdna ptx on cpu: W147 matfrag   the fragment's row comes from the lane number and the descriptor has no digit for it, wmma.load.a.sync.aligned.row.m16n16k16.
 wmma16 turing ptx on cpu: the front end refused wrc
+wmma16 wormhole kath refuses wormhole

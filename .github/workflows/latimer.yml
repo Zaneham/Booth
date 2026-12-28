@@ -24,6 +24,10 @@ jobs:
             name: NVIDIA Ampere (cubin, sm_80, sm_86)
           - set: turing
             name: NVIDIA Turing (cubin, sm_75)
+          - set: blackhole
+            name: Tenstorrent Blackhole
+          - set: wormhole
+            name: Tenstorrent Wormhole
     env:
       LT_VER: 0.1.4
       LT_SHA: c7b03a45c99b1d211b3c94b071ddbec6ef91eaf6c71d53da0d44fcb3b60d6875

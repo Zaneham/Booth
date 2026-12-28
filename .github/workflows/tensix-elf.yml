@@ -24,8 +24,8 @@ jobs:
       - name: Build tt-metal's ELF loader
         run: |
           base=https://raw.githubusercontent.com/tenstorrent/tt-metal/main/tt_metal/llrt
-          curl -fsSL -O "$base/tt_elffile.cpp"
-          curl -fsSL -O "$base/tt_elffile.hpp"
+          curl -fsSL --retry 3 -O "$base/tt_elffile.cpp"
+          curl -fsSL --retry 3 -O "$base/tt_elffile.hpp"
           g++ -std=c++20 -DELF_STANDALONE -include unistd.h -o tt_elfload tt_elffile.cpp
 
       # The point of the job. Our ELF writer was built by reading the loader

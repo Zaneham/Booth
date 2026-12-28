@@ -14,8 +14,12 @@ cdna)   TAGS="gfx90a gfx942" ;;
 nvidia) TAGS="cubin" ;;
 ampere) TAGS="sm80 sm86" ;;
 turing) TAGS="sm75" ;;
-*)      echo "usage: run_lt.sh rdna|cdna|nvidia|ampere|turing"; exit 2 ;;
+blackhole|wormhole) TAGS=$SET ;;
+*)      echo "usage: run_lt.sh rdna|cdna|nvidia|ampere|turing|blackhole|wormhole"; exit 2 ;;
 esac
+
+REFN=ptx
+[ "$TAGS" = "$SET" ] && REFN="the translator"
 
 mkdir -p "$OUT"
 bad=0
@@ -43,6 +47,13 @@ note() {
 build() {
     k=$1 tag=$2
     case $tag in
+    blackhole|wormhole)
+        timeout "$SECS" "$KATH" --tensix --tt-chip "$tag" "tests/$k.cu" \
+            -o "$OUT/$k.${tag}_compute.cpp" >/dev/null 2>&1 \
+            && [ -s "$OUT/$k.${tag}_compute.bin" ] \
+            && cp "$OUT/$k.${tag}_compute.bin" "$OUT/$k.$tag" && return 0
+        note "kath refuses $tag"
+        return 1 ;;
     ptx)   fl="--nvidia-ptx" ;;
     cubin) fl="--nvidia-cubin" ;;
     sm*)   fl="--nvidia-cubin --$tag" ;;
@@ -55,8 +66,10 @@ build() {
 
 run() {
     k=$1 tag=$2 mode=$3
-    if [ "$mode" = cpu ]; then r=$(cd "$OUT" && timeout "$SECS" "$LT" run --host cpu "$k.$tag" 2>&1); rc=$?
-    else r=$(cd "$OUT" && timeout "$SECS" "$LT" emu "$k.$tag" 2>&1); rc=$?; fi
+    st=
+    case $tag in blackhole|wormhole) st="$tag sem0=1" ;; esac
+    if [ "$mode" = cpu ]; then r=$(cd "$OUT" && timeout "$SECS" "$LT" run --host cpu "$k.$tag" $st 2>&1); rc=$?
+    else r=$(cd "$OUT" && timeout "$SECS" "$LT" emu "$k.$tag" $st 2>&1); rc=$?; fi
     nr=$((nr + 1))
     if [ $rc -eq 124 ]; then note "$tag on $mode does not finish"; return; fi
     case $r in *"no kernel called"*) none=1; return ;; esac
@@ -68,7 +81,7 @@ run() {
     d=$(dig "$r")
     if [ -z "$d" ]; then note "$tag on $mode gave no digest"; return; fi
     if [ -z "$ref" ]; then ref=$d; return; fi
-    [ "$d" = "$ref" ] || note "$tag on $mode disagrees with ptx"
+    [ "$d" = "$ref" ] || note "$tag on $mode disagrees with $REFN"
 }
 
 for src in tests/*.cu; do
@@ -76,7 +89,12 @@ for src in tests/*.cu; do
     ref=
     why=
     none=
-    if build "$k" ptx; then
+    if [ "$TAGS" = "$SET" ]; then
+        if build "$k" "$SET"; then
+            run "$k" "$SET" cpu
+            run "$k" "$SET" emu
+        fi
+    elif build "$k" ptx; then
         run "$k" ptx cpu
         [ "$SET" = nvidia ] && run "$k" ptx emu
         for tag in $TAGS; do
