@@ -1257,6 +1257,9 @@ static int sfp_run(const uint32_t *w, int n, const uint32_t *dst, uint32_t ndst,
             else return -1;
             break;
         }
+        case 0x8Au:
+            if (md & 8u) sfp_flag = (int)((word >> 13) & 1u);
+            break;
         default:
             return -1;
         }
@@ -6923,3 +6926,49 @@ static void rpi343(void)
     PASS();
 }
 TH_REG("rpi", 343, "bf16 refuses on --sm75", rpi343)
+
+static int sfp_cnt(int n, uint32_t op)
+{
+    int c = 0;
+
+    for (int i = 0; i < n; i++)
+        if (sfp_words[i] >> 24 == op) c++;
+    return c;
+}
+
+static void rpi344(void)
+{
+    static const char *const src[] = {
+        "__global__ void k(float *o, const float *in){ int t = threadIdx.x;"
+        " o[t] = (t & 1) ? 1.0f : 2.0f; }\n",
+        "__global__ void k(float *o, const float *in){ int t = threadIdx.x; float v = in[t];"
+        " if (t & 1) { if (t & 2) v = v + 1.0f; } else { if (t & 4) v = v + 2.0f; else v = v + 3.0f; }"
+        " if (t & 8) v = v * 2.0f; o[t] = v; }\n",
+        "__global__ void k(float *o, const float *in, int n){ int t = threadIdx.x;"
+        " if (t >= n) return; float v = in[t]; if (t & 1) return;"
+        " if (t & 2) v = v + 5.0f; o[t] = v; }\n",
+    };
+    static const char *const no[][2] = {
+        { "__global__ void k(float *o, const float *in){ float v = 0.0f;"
+          " for (int i = 0; i < 4; i++) v = v + in[i]; o[threadIdx.x] = v; }\n", "a loop" },
+        { "__global__ void k(float *o, const float *in){ int t = threadIdx.x; float v = in[t];"
+          " if (t & 1) { if (t & 2) return; v = v + 1.0f; } else { v = v + 2.0f; } o[t] = v; }\n",
+          "does not nest as plain ifs" },
+    };
+
+    for (int i = 0; i < 3; i++) {
+        int n = sfp_bld(src[i], "rpi344");
+        CHECK(n > 0);
+        CHEQ(sfp_cnt(n, 0x8Au), 1);
+        CHECK(sfp_cnt(n, 0x87u) > 0);
+        CHEQ(sfp_cnt(n, 0x87u), sfp_cnt(n, 0x88u));
+        for (int j = 0; j < n; j++)
+            CHECK(sfp_words[j] >> 24 != 0x8Au || sfp_words[j] == 0x8A00300Au);
+    }
+    for (int i = 0; i < 2; i++) {
+        CHEQ(sfp_bld(no[i][0], "rpi344"), -1);
+        CHNE(strstr(obuf, no[i][1]), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 344, "a tensix if keeps its compare and pops", rpi344)
