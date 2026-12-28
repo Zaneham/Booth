@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [master]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -38,32 +42,6 @@ jobs:
             exit 1
           fi
 
-  # Reports only, no threshold. We don't know the baseline yet, and a gate set
-  # from a guess just gets ignored. Add --fail-under-line once the number settles.
-  coverage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install gcovr
-        run: pipx install "gcovr>=8"
-      - name: Build instrumented and run suite
-        run: make coverage
-      - name: Summary
-        if: always()
-        run: |
-          {
-            echo '## Coverage'
-            echo '```'
-            cat coverage.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload HTML report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-html
-          path: coverage-html/
-
   windows:
     runs-on: windows-latest
     defaults:
@@ -86,12 +64,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: make
-      # The full test suite is not macOS-clean yet (header paths, clang
-      # nits), so it is informational here. The Metal check below is the
-      # gate that actually matters for this job.
-      - name: Test
-        continue-on-error: true
-        run: make test
       # The headline: GitHub's macOS runners ship the Metal toolchain, so
       # CI can compile the MSL the Metal backend emits and prove it is
       # real Metal, not just plausible-looking text.

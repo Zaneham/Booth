@@ -358,6 +358,9 @@ Booth — Changelog
   warnings
   (Vishwajeet Bedse, 2026-12-27)
 
+- #458: four jobs have been removed
+  (Zane Hambly, 2026-12-29)
+
 ## Booth 0.6.1
 
 ### Backends
