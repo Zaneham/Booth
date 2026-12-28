@@ -2,8 +2,6 @@ fdiv ampere sm80 on cpu: the front end refused k
 fdiv cdna gfx90a on cpu disagrees with ptx
 fdiv nvidia cubin on emu disagrees with ptx
 fdiv rdna gfx1030 on cpu disagrees with ptx
-idiv cdna gfx90a on cpu disagrees with ptx
-idiv rdna gfx1030 on cpu disagrees with ptx
 kernel set why
 callbr ampere ptx on cpu: the front end refused ker
 callbr cdna ptx on cpu: W060 norule    no lowering rule matches, st.param.u32
@@ -20,7 +18,7 @@ hcvt rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 hmac cdna gfx90a on cpu disagrees with ptx
 hmac rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 htfn cdna gfx90a on cpu disagrees with ptx
-htfn rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
+htfn rdna gfx1010 on cpu disagrees with ptx
 iss197 ampere sm80 on cpu: the front end refused k
 iss246 ampere sm80 on emu: the emulator: emulated, 3 problems
 iss246 nvidia cubin on emu: the emulator: emulated, 3 problems
@@ -33,8 +31,6 @@ iss375 nvidia cubin on emu: the emulator: emulated, 2 problems
 iss381 ampere sm80 on cpu: the front end refused k
 iss381 cdna gfx90a on cpu: the front end refused k
 iss381 rdna gfx1030 on cpu: the front end refused k
-iss384 cdna gfx90a on cpu disagrees with ptx
-iss384 rdna gfx1030 on cpu disagrees with ptx
 iss411a ampere sm80 on emu: the emulator: emulated, 1 problem
 iss411a nvidia cubin on emu: the emulator: emulated, 1 problem
 iss411c ampere ptx on cpu: the front end refused pfmt
@@ -113,8 +109,6 @@ test_umulhi nvidia ptx on emu: the emulator: emulated, 1 problem
 test_umulhi rdna kath refuses gfx1030
 tg_compat cdna gfx90a on cpu: W131 turnarg   the operand is a turn and the sine takes radians, and no rule writes the constant between, v_sin_f32_e32
 tg_compat rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
-tg_fill cdna gfx90a on cpu disagrees with ptx
-tg_fill rdna gfx1010 on cpu disagrees with ptx
 tg_reduce ampere sm80 on cpu disagrees with ptx
 tg_reduce cdna gfx90a on cpu disagrees with ptx
 tg_reduce nvidia ptx on emu: the emulator refused r_2_1024_16_64
