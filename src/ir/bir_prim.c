@@ -32,6 +32,8 @@ uint32_t bir_pclm(const char *name)
 {
     if (name == NULL) return 0u;
     if (strcmp(name, "div") == 0) return BIR_PC_DIV;
+    for (int k = 0; k < BIR_PT_NROW; k++)
+        if (strcmp(bir_ptab[k].name, name) == 0) return bir_ptab[k].clm;
     return 0u;
 }
 

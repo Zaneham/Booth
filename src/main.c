@@ -493,7 +493,7 @@ static void usage(const char *prog)
         "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
         "  --plain <p>   Use the plain body for a primitive the target has\n"
-        "                its own answer for: div.\n"
+        "                its own answer for: div, tanh, pow, expm1, log1p.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -628,7 +628,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         else if (strcmp(argv[i], "--plain") == 0 && i + 1 < argc) {
             uint32_t pc = bir_pclm(argv[++i]);
             if (pc == 0u) {
-                fprintf(stderr, "--plain takes div, not %s\n", argv[i]);
+                fprintf(stderr, "--plain takes div, tanh, pow, expm1 or log1p, not %s\n", argv[i]);
                 return 1;
             }
             plain |= pc;
