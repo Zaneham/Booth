@@ -84,6 +84,8 @@ iss341 blackhole kath refuses blackhole
 iss341 wormhole kath refuses wormhole
 iss343 blackhole kath refuses blackhole
 iss343 wormhole kath refuses wormhole
+iss365 blackhole kath refuses blackhole
+iss365 wormhole kath refuses wormhole
 iss375 ampere sm80 on emu: the emulator: emulated, 2 problems
 iss375 blackhole kath refuses blackhole
 iss375 nvidia cubin on emu: the emulator: emulated, 2 problems

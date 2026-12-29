@@ -110,6 +110,9 @@ Booth — Changelog
   as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
   `__ffs` or `__brev` is promoted to `int` first
   (Dan, 2026-12-24)
+- #365: Metal keeps a variable's value when an if skips its assignment, and
+  two variables swapped in a loop no longer both get the same value
+  (Hoo Kang Wei, 2026-12-29)
 - #392: the CPU backend emits string literals, half and double floats and
   structs, and 51 of 67 ggml-cuda files build for it (Zane Hambly, 2026-12-27)
 - #411: SASS gets device printf, more than four live predicates and working
