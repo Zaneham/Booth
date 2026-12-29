@@ -19,4 +19,15 @@ __global__ void big(unsigned *out, unsigned n)
     o[2] = n % 0xF0000000u;
     o[3] = 0xF0000000u >> (n & 7);
     o[4] = n * 0xF0000001u;
+    o[5] = n / -16u;
+}
+
+__global__ void lit(int *out, int n)
+{
+    int *o = out + 8 * threadIdx.x;
+    o[0] = n < 2147483648;
+    o[1] = out + 4294967295 > out;
+    o[2] = out + (unsigned char)255 > out;
+    o[3] = n < (short)-3;
+    o[4] = __float_as_int(__int_as_float((unsigned char)255));
 }

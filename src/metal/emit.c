@@ -477,41 +477,49 @@ static int mt_val(metal_module_t *mm, uint32_t v)
     return mt_wfmt(mm, "v%u", (unsigned)idx);
 }
 
-/* The ops that read a constant's sign, or need it to fit its type. The rest
- * print it as recorded, since signed overflow is undefined in Metal. */
+/* The ops that want a negative constant as plain bits. The unsigned ones
+ * read no sign, and signed overflow is undefined in Metal. */
 
-static int mt_sgnd(const bir_inst_t *I)
+static int mt_bits(const bir_inst_t *I)
 {
     switch (I->op) {
-    case BIR_SDIV: case BIR_SREM: case BIR_ASHR:
-    case BIR_SEXT: case BIR_SITOFP: case BIR_BITCAST:
-    case BIR_GEP: case BIR_CLZ: case BIR_BREV:
+    case BIR_ADD: case BIR_SUB: case BIR_MUL: case BIR_SHL:
+    case BIR_UDIV: case BIR_UREM: case BIR_LSHR: case BIR_UMULHI:
+    case BIR_ZEXT: case BIR_UITOFP:
         return 1;
     case BIR_ICMP:
-        return I->subop < BIR_ICMP_ULT;
+        return I->subop >= BIR_ICMP_ULT;
     default:
         return 0;
     }
 }
 
+/* A constant as its op reads it. The rest go out as recorded, except where
+ * the size matters: 4294967294 is a long in Metal, and so is -2147483648. */
+
 static int mt_opnd(metal_module_t *mm, const bir_inst_t *I, uint32_t k)
 {
     const bir_module_t *M = mm->bir;
-    uint32_t v = I->operands[k], ci = BIR_VAL_INDEX(v), w;
+    uint32_t v = I->operands[k], ci = BIR_VAL_INDEX(v);
     const bir_const_t *C;
-    int64_t top, x;
+    int64_t x;
 
-    if (v == BIR_VAL_NONE || !BIR_VAL_IS_CONST(v) || ci >= M->num_consts
-        || !mt_sgnd(I)) return mt_val(mm, v);
-    C = &M->consts[ci];
-    if (C->kind != BIR_CONST_INT || C->type >= M->num_types)
+    if (v == BIR_VAL_NONE || !BIR_VAL_IS_CONST(v) || ci >= M->num_consts)
         return mt_val(mm, v);
-    w = M->types[C->type].width;
-    if (w < 2 || w > 32) return mt_val(mm, v);
+    C = &M->consts[ci];
+    if (C->kind != BIR_CONST_INT || C->type >= M->num_types
+        || M->types[C->type].width != 32)
+        return mt_val(mm, v);
+    x = C->d.ival;
+    if (x < INT32_MIN || x > UINT32_MAX) return mt_val(mm, v);
 
-    top = (int64_t)1 << (w - 1);
-    x = ((C->d.ival & (2 * top - 1)) ^ top) - top;
-    if (x == INT32_MIN) return mt_wstr(mm, "(-2147483647 - 1)");
+    if (I->op == BIR_BITCAST || I->op == BIR_CLZ || I->op == BIR_BREV
+        || I->op == BIR_POPCOUNT) {
+        if (x > INT32_MAX) x -= 4294967296LL;
+        if (x == INT32_MIN) return mt_wstr(mm, "(-2147483647 - 1)");
+    } else if (mt_bits(I) && x < 0) {
+        x += 4294967296LL;
+    }
     return mt_wfmt(mm, "%lld", (long long)x);
 }
 
@@ -559,14 +567,15 @@ static int mtufn(metal_module_t *mm, uint32_t gi, const char *fn)
     return mt_wstr(mm, ");\n");
 }
 
-static int mtbfn(metal_module_t *mm, uint32_t gi, const char *fn,
-                 uint32_t a, uint32_t b)
+static int mtbfn(metal_module_t *mm, uint32_t gi, const char *fn)
 {
+    const bir_inst_t *I = &mm->bir->insts[gi];
+
     if (!mt_lhs(mm, gi)) return 0;
     if (!mt_wfmt(mm, "%s(", fn)) return 0;
-    if (!mt_val(mm, a)) return 0;
+    if (!mt_opnd(mm, I, 0)) return 0;
     if (!mt_wstr(mm, ", ")) return 0;
-    if (!mt_val(mm, b)) return 0;
+    if (!mt_opnd(mm, I, 1)) return 0;
     return mt_wstr(mm, ");\n");
 }
 
@@ -621,8 +630,7 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
     case BIR_CTZ:      return mtufn(mm, gi, "ctz");
     case BIR_CLZ:      return mtufn(mm, gi, "clz");
     case BIR_BREV:     return mtufn(mm, gi, "reverse_bits");
-    case BIR_UMULHI:   return mtbfn(mm, gi, "mulhi",
-                                    I->operands[0], I->operands[1]);
+    case BIR_UMULHI:   return mtbfn(mm, gi, "mulhi");
 
     /* unary math intrinsics */
     case BIR_SQRT:   mfn = "sqrt";  goto unfn;
