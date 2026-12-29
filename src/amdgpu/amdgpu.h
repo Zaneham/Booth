@@ -208,6 +208,10 @@ typedef enum {
     AMD_V_ALIGNBIT_B32,
     AMD_V_BFI_B32,
     AMD_V_XAD_U32,
+    AMD_V_FMA_F32,
+    AMD_V_DIV_SCALE_F32,
+    AMD_V_DIV_FMAS_F32,
+    AMD_V_DIV_FIXUP_F32,
 
     /* -- VOPC: vector compare -- */
     AMD_V_CMP_EQ_U32,
@@ -239,6 +243,12 @@ typedef enum {
     /* -- DS: data share (LDS) -- */
     AMD_DS_READ_B32,
     AMD_DS_WRITE_B32,
+    AMD_DS_READ_U8,
+    AMD_DS_READ_I8,
+    AMD_DS_READ_U16,
+    AMD_DS_READ_I16,
+    AMD_DS_WRITE_B8,
+    AMD_DS_WRITE_B16,
     AMD_DS_ADD_RTN_U32,
     AMD_DS_SUB_RTN_U32,
     AMD_DS_AND_RTN_B32,
@@ -254,6 +264,12 @@ typedef enum {
     AMD_GLOBAL_STORE_DWORD,
     AMD_GLOBAL_LOAD_DWORDX2,
     AMD_GLOBAL_STORE_DWORDX2,
+    AMD_GLOBAL_LOAD_UBYTE,
+    AMD_GLOBAL_LOAD_SBYTE,
+    AMD_GLOBAL_LOAD_USHORT,
+    AMD_GLOBAL_LOAD_SSHORT,
+    AMD_GLOBAL_STORE_BYTE,
+    AMD_GLOBAL_STORE_SHORT,
     AMD_GLOBAL_ATOMIC_ADD,
     AMD_GLOBAL_ATOMIC_SUB,
     AMD_GLOBAL_ATOMIC_AND,
@@ -267,6 +283,12 @@ typedef enum {
     /* -- FLAT_SCR: scratch memory -- */
     AMD_SCRATCH_LOAD_DWORD,
     AMD_SCRATCH_STORE_DWORD,
+    AMD_SCRATCH_LOAD_UBYTE,
+    AMD_SCRATCH_LOAD_SBYTE,
+    AMD_SCRATCH_LOAD_USHORT,
+    AMD_SCRATCH_LOAD_SSHORT,
+    AMD_SCRATCH_STORE_BYTE,
+    AMD_SCRATCH_STORE_SHORT,
 
     /* -- FLAT: true flat (SEG=0, CDNA private aperture scratch) -- */
     AMD_FLAT_LOAD_DWORD,
@@ -341,7 +363,7 @@ typedef struct {
 
 /* ---- Millicode ---- */
 
-enum { MC_UDIV64, MC_UREM64, MC_SDIV64, MC_SREM64, MC_NUM };
+enum { MC_UDIV64, MC_UREM64, MC_SDIV64, MC_SREM64, MC_FREM32, MC_TANH32, MC_SIN32, MC_COS32, MC_EXP32, MC_POW32, MC_ERF32, MC_EXM32, MC_LGP32, MC_NUM };
 
 #define MC_VTOP 10u
 #define MC_SLOW 86u
@@ -375,6 +397,8 @@ typedef struct {
 #define AMD_FLAG_DLC     0x0004
 #define AMD_FLAG_EDGE    0x0008
 #define AMD_FLAG_E64     0x0010
+#define AMD_FLAG_NEG0    0x0020   /* source 0 is negated, sources 1 and 2 take the next two bits */
+#define AMD_FLAG_ABS0    0x0400   /* source 0 loses its sign, the same way */
 
 /* Waitcnt flag values (stored in flags for s_waitcnt) */
 #define AMD_WAIT_VMCNT0       0x0100   /* wait for all VM ops */
@@ -421,7 +445,8 @@ typedef struct {
     uint32_t karg0, nkarg;
     uint16_t kdix;
     uint8_t  p2al;
-    uint8_t  mcall, milli;
+    uint16_t mcall;
+    uint8_t  milli;
 } mfunc_t;
 
 /* ---- Kernel Descriptor (64 bytes, AMD spec) ---- */
@@ -593,6 +618,7 @@ int      glname(uint32_t slot, const char *nm, char *out, int size);
 void     kdput(amd_module_t *A, const mfunc_t *F);
 const char *mfnam(const amd_module_t *A, const mfunc_t *F);
 int      mc_link(amd_module_t *A);
+void     amd_hzpad(amd_module_t *A);
 
 /* SSA register allocator (ra_ssa.c) */
 void ra_ssa(amd_module_t *A, uint32_t mf_idx);

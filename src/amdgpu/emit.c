@@ -2215,8 +2215,14 @@ static void prn_opw(amd_module_t *A, const moperand_t *op, uint8_t w)
 static void prn_ops(amd_module_t *A, const minst_t *mi, uint32_t n)
 {
     for (uint32_t k = 0; k < n && k < MINST_MAX_OPS; k++) {
+        uint32_t s = k - mi->num_defs;
+        int neg = amd_fmod(mi->op) && k >= mi->num_defs && s < 3 && (mi->flags & (AMD_FLAG_NEG0 << s));
+        int mag = amd_fmod(mi->op) && k >= mi->num_defs && s < 3 && (mi->flags & (AMD_FLAG_ABS0 << s));
         asm_append(A, k > 0 ? ", " : " ");
+        if (neg) asm_append(A, "-");
+        if (mag) asm_append(A, "|");
         prn_opw(A, &mi->operands[k], amd_opw(A, mi, k));
+        if (mag) asm_append(A, "|");
     }
 }
 
@@ -2886,7 +2892,7 @@ static int mcrtn(amd_module_t *A, const char *name)
 
 int mc_link(amd_module_t *A)
 {
-    static const char *const name[MC_NUM] = { "udiv64", "urem64", "sdiv64", "srem64" };
+    static const char *const name[MC_NUM] = { "udiv64", "urem64", "sdiv64", "srem64", "frem32", "tanh32", "sin32", "cos32", "exp32", "pow32", "erf32", "exm32", "lgp32" };
     uint16_t slot[MC_NUM];
     uint32_t used = 0, grow, at = A->num_mfuncs;
 
@@ -2905,6 +2911,229 @@ int mc_link(amd_module_t *A)
     for (uint32_t r = 0; r < MC_NUM; r++)
         if (((used >> r) & 1u) != 0 && !mcrtn(A, name[r])) return 0;
     return 1;
+}
+
+/* ---- Wait States ---- */
+
+enum { HZWIN = 5 };
+
+typedef struct {
+    minst_t m[HZWIN];
+    uint8_t on[HZWIN];
+} hzwin_t;
+
+static int hzreal(const amd_module_t *A, const minst_t *mi)
+{
+    return mi->op < AMD_OP_COUNT && amd_ient(A, mi).fmt != AMD_FMT_PSEUDO;
+}
+
+static int hzvalu(const amd_module_t *A, const minst_t *mi)
+{
+    uint8_t f = amd_ient(A, mi).fmt;
+
+    return f == AMD_FMT_VOP1 || f == AMD_FMT_VOP2 || f == AMD_FMT_VOP3 ||
+           f == AMD_FMT_VOPC || f == AMD_FMT_VOP3P_MAI;
+}
+
+static int hzvmem(const amd_module_t *A, const minst_t *mi)
+{
+    uint8_t f = amd_ient(A, mi).fmt;
+
+    return f == AMD_FMT_FLAT_GBL || f == AMD_FMT_FLAT_SCR || f == AMD_FMT_FLAT;
+}
+
+static int hztrn(uint16_t op)
+{
+    return op >= AMD_V_RCP_F32 && op <= AMD_V_COS_F32;
+}
+
+static int hzvcc(const moperand_t *o)
+{
+    return o->kind == MOP_SPECIAL && o->imm == AMD_SPEC_VCC;
+}
+
+static int hzuse(const minst_t *c, uint8_t kind, uint32_t lo, uint32_t n)
+{
+    uint32_t tot = (uint32_t)c->num_defs + c->num_uses;
+
+    if (tot > MINST_MAX_OPS) tot = MINST_MAX_OPS;
+    for (uint32_t u = c->num_defs; u < tot; u++) {
+        const moperand_t *o = &c->operands[u];
+        uint32_t w = o->nreg > 1 ? o->nreg : (kind == MOP_SGPR ? 2u : 1u);
+
+        if (o->kind == kind && o->reg_num < lo + n && lo < o->reg_num + w) return 1;
+    }
+    return 0;
+}
+
+static int hzrvcc(const minst_t *c)
+{
+    uint32_t tot = (uint32_t)c->num_defs + c->num_uses;
+    int named = 0;
+
+    if (tot > MINST_MAX_OPS) tot = MINST_MAX_OPS;
+    if (c->op == AMD_V_DIV_FMAS_F32) return 1;
+    for (uint32_t u = c->num_defs; u < tot; u++) {
+        if (hzvcc(&c->operands[u])) return 1;
+        named |= c->operands[u].kind == MOP_SGPR;
+    }
+    return c->op == AMD_V_CNDMASK_B32 && !named;
+}
+
+/* per CDNA3 4.5 table 10, the waits the hardware does not insert for itself; per RDNA2 4.5 a later card needs none */
+static uint32_t hzneed(const amd_module_t *A, const minst_t *c, const hzwin_t *h)
+{
+    int g94 = A->target == AMD_TARGET_GFX942;
+    int g9 = A->target <= AMD_TARGET_GFX942;
+    int cv = hzvalu(A, c), cm = hzvmem(A, c);
+    uint32_t need = 0;
+
+    for (uint32_t k = 0; k < HZWIN; k++) {
+        const minst_t *p = &h->m[k];
+        uint32_t w = 0;
+        int cmp, pvcc;
+
+        if (!h->on[k] || !hzvalu(A, p)) continue;
+        cmp = p->op >= AMD_V_CMP_EQ_U32 && p->op <= AMD_V_CMP_NEQ_F32;
+        pvcc = cmp && p->num_defs == 0;
+        for (uint32_t d = 0; d < p->num_defs && d < MINST_MAX_OPS; d++) {
+            const moperand_t *o = &p->operands[d];
+            uint32_t n = o->nreg > 1 ? o->nreg : 1u;
+
+            if (o->kind == MOP_VGPR && g94 && cv && hzuse(c, MOP_VGPR, o->reg_num, n) &&
+                ((hztrn(p->op) && !hztrn(c->op)) || c->op == AMD_V_READFIRSTLANE_B32))
+                w = w > 1 ? w : 1;
+            if (o->kind == MOP_SGPR) {
+                if (cmp && n < 2) n = 2;
+                if (g94 && cv && hzuse(c, MOP_SGPR, o->reg_num, n)) w = w > 2 ? w : 2;
+                if (g9 && cm && hzuse(c, MOP_SGPR, o->reg_num, n)) w = 5;
+            }
+            pvcc |= hzvcc(o);
+        }
+        if (pvcc && g9 && c->op == AMD_V_DIV_FMAS_F32) w = w > 4 ? w : 4;
+        else if (pvcc && g94 && cv && hzrvcc(c)) w = w > 2 ? w : 2;
+        if (w > k && w - k > need) need = w - k;
+    }
+    return need;
+}
+
+static void hzpush(hzwin_t *h, const minst_t *mi, uint32_t n)
+{
+    if (n > HZWIN) n = HZWIN;
+    for (uint32_t k = HZWIN; k-- > n; ) {
+        h->m[k] = h->m[k - n];
+        h->on[k] = h->on[k - n];
+    }
+    for (uint32_t k = 0; k < n; k++) h->on[k] = 0;
+    if (mi != NULL && n > 0) {
+        h->m[0] = *mi;
+        h->on[0] = 1;
+    }
+}
+
+static void hzstep(const amd_module_t *A, hzwin_t *h, const minst_t *mi)
+{
+    if (!hzreal(A, mi)) return;
+    if (mi->op == AMD_S_NOP)
+        hzpush(h, NULL, mi->num_uses > 0 ? ((uint32_t)mi->operands[0].imm & 15u) + 1u : 1u);
+    else
+        hzpush(h, mi, 1);
+}
+
+static int hzput(amd_module_t *A, uint32_t b, uint32_t rel, uint32_t n)
+{
+    mblock_t *B = &A->mblocks[b];
+    uint32_t at = B->first_inst + rel;
+    minst_t *mi;
+
+    if (A->num_minsts >= AMD_MAX_MINSTS) {
+        (void)be_fail(BC_E545, "amdgpu", "machine instructions", (unsigned)AMD_MAX_MINSTS);
+        A->enc_err = 1;
+        return 0;
+    }
+    memmove(&A->minsts[at + 1], &A->minsts[at], (A->num_minsts - at) * sizeof(minst_t));
+    mi = &A->minsts[at];
+    memset(mi, 0, sizeof *mi);
+    mi->op = AMD_S_NOP;
+    mi->num_uses = 1;
+    mi->operands[0].kind = MOP_IMM;
+    mi->operands[0].imm = (int32_t)n - 1;
+    A->num_minsts++;
+    B->num_insts++;
+    for (uint32_t later = b + 1; later < A->num_mblocks; later++)
+        A->mblocks[later].first_inst++;
+    return 1;
+}
+
+static uint32_t hzblk(amd_module_t *A, uint32_t b, hzwin_t *h, int whole)
+{
+    uint32_t put = 0;
+
+    for (uint32_t ii = 0; ii < A->mblocks[b].num_insts; ii++) {
+        minst_t *mi = &A->minsts[A->mblocks[b].first_inst + ii];
+        uint32_t need, live = 0;
+
+        if (!hzreal(A, mi)) continue;
+        for (uint32_t k = 0; k < HZWIN; k++) live |= h->on[k];
+        if (!whole && !live) break;
+        need = hzneed(A, mi, h);
+        if (need > 0) {
+            if (!hzput(A, b, ii, need)) return put;
+            put++;
+            ii++;
+            mi = &A->minsts[A->mblocks[b].first_inst + ii];
+            hzpush(h, NULL, need);
+        }
+        hzstep(A, h, mi);
+        if (mi->op == AMD_S_BRANCH || mi->op == AMD_S_ENDPGM || mi->op == AMD_S_SETPC_B64)
+            memset(h, 0, sizeof *h);
+    }
+    return put;
+}
+
+static void hzback(const amd_module_t *A, const mfunc_t *F, uint32_t b, uint32_t ii, hzwin_t *h)
+{
+    minst_t rev[HZWIN];
+    uint32_t n = 0;
+
+    for (uint32_t left = HZWIN * 4u; left > 0 && n < HZWIN; left--) {
+        const minst_t *mi;
+
+        while (ii == 0 && b > F->first_block) ii = A->mblocks[--b].num_insts;
+        if (ii == 0) break;
+        mi = &A->minsts[A->mblocks[b].first_inst + --ii];
+        if (hzreal(A, mi)) rev[n++] = *mi;
+    }
+    memset(h, 0, sizeof *h);
+    while (n > 0) hzstep(A, h, &rev[--n]);
+}
+
+void amd_hzpad(amd_module_t *A)
+{
+    for (uint32_t fi = 0; fi < A->num_mfuncs; fi++) {
+        const mfunc_t *F = &A->mfuncs[fi];
+        hzwin_t h;
+
+        memset(&h, 0, sizeof h);
+        for (uint32_t bi = 0; bi < F->num_blocks; bi++)
+            (void)hzblk(A, F->first_block + bi, &h, 1);
+        for (uint32_t bi = 0; bi < F->num_blocks; bi++) {
+            uint32_t b = F->first_block + bi;
+
+            for (uint32_t ii = 0; ii < A->mblocks[b].num_insts; ii++) {
+                const minst_t *mi = &A->minsts[A->mblocks[b].first_inst + ii];
+                uint32_t to, put;
+
+                if (!hzreal(A, mi) || amd_ient(A, mi).fmt != AMD_FMT_SOPP ||
+                    mi->num_uses == 0 || mi->operands[0].kind != MOP_LABEL) continue;
+                to = (uint32_t)mi->operands[0].imm;
+                if (to < F->first_block || to >= F->first_block + F->num_blocks) continue;
+                hzback(A, F, b, ii + 1, &h);
+                put = hzblk(A, to, &h, 0);
+                if (to == b) ii += put;
+            }
+        }
+    }
 }
 
 /* ---- Msgpack Encoder (minimal, bounded) ---- */

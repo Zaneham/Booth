@@ -454,7 +454,19 @@ static int dvop3(const uint32_t *w, minst_t *mi)
     mi->op = gop(AMD_FMT_VOP3, (w[0] >> 16) & 0x3FF);
     two = mi->op == AMD_V_MUL_LO_U32 || mi->op == AMD_V_MUL_HI_U32
        || mi->op == AMD_V_BCNT_U32_B32;
-    if ((w[0] & 0xFF00u) != 0 || w[1] >> 27 != 0) return 0;
+    if (mi->op == AMD_V_DIV_SCALE_F32) {
+        if ((w[0] & 0x8000u) != 0 || ((w[1] >> 27) & 3u) != 0) return 0;
+        mi->flags = (uint16_t)((w[1] >> 29) * AMD_FLAG_NEG0);
+        return pshv(mi, w[0] & 0xFF) && pdef(mi, pdst(mi, (w[0] >> 8) & 0x7F))
+            && psrc(mi, w[1] & 0x1FF, lit, 1) && psrc(mi, (w[1] >> 9) & 0x1FF, lit, 1)
+            && psrc(mi, s2, lit, 1);
+    }
+    if (amd_fmod(mi->op)) {
+        if ((w[0] & 0xF800u) != 0 || ((w[1] >> 27) & 3u) != 0) return 0;
+        mi->flags = (uint16_t)((w[1] >> 29) * AMD_FLAG_NEG0 + ((w[0] >> 8) & 7u) * AMD_FLAG_ABS0);
+    } else if ((w[0] & 0xFF00u) != 0 || w[1] >> 27 != 0) {
+        return 0;
+    }
     return pdef(mi, pshv(mi, w[0] & 0xFF)) && psrc(mi, w[1] & 0x1FF, lit, 1)
         && psrc(mi, (w[1] >> 9) & 0x1FF, lit, 1)
         && (two ? s2 == 0 : psrc(mi, s2, lit, 1));
@@ -487,12 +499,14 @@ static int dds(const uint32_t *w, minst_t *mi)
     uint32_t bad  = w[0] & (isg9() ? 0x02010000u : 0x00030000u);
     uint32_t dst  = w[1] >> 24, data = (w[1] >> 8) & 0xFF;
     int32_t  off  = (int32_t)(w[0] & 0xFFFF);
-    int one;
+    int one, wr;
 
     mi->op = gop(AMD_FMT_DS, hw);
-    one = mi->op == AMD_DS_READ_B32 || mi->op == AMD_DS_SWIZZLE_B32;
+    one = mi->op == AMD_DS_READ_B32 || mi->op == AMD_DS_SWIZZLE_B32
+       || (mi->op >= AMD_DS_READ_U8 && mi->op <= AMD_DS_READ_I16);
+    wr = mi->op == AMD_DS_WRITE_B32 || mi->op == AMD_DS_WRITE_B8 || mi->op == AMD_DS_WRITE_B16;
     if (bad != 0 || (w[1] & 0xFF0000u) != 0) return 0;
-    if (mi->op == AMD_DS_WRITE_B32 ? dst != 0 : !pdef(mi, pshv(mi, dst))) return 0;
+    if (wr ? dst != 0 : !pdef(mi, pshv(mi, dst))) return 0;
     if (!pshv(mi, w[1] & 0xFF)) return 0;
     if (one ? data != 0 : !pshv(mi, data)) return 0;
     return (!one && off == 0) || pshi(mi, off);
@@ -567,7 +581,9 @@ static int dflat(int fmt, const uint32_t *w, minst_t *mi)
     mi->op = gop(fmt, x.hw);
     atom = mi->op >= AMD_GLOBAL_ATOMIC_ADD && mi->op <= AMD_GLOBAL_ATOMIC_CMPSWAP;
     stor = mi->op == AMD_GLOBAL_STORE_DWORD || mi->op == AMD_GLOBAL_STORE_DWORDX2
-        || mi->op == AMD_SCRATCH_STORE_DWORD || mi->op == AMD_FLAT_STORE_DWORD;
+        || mi->op == AMD_SCRATCH_STORE_DWORD || mi->op == AMD_FLAT_STORE_DWORD
+            || mi->op == AMD_GLOBAL_STORE_BYTE || mi->op == AMD_GLOBAL_STORE_SHORT
+            || mi->op == AMD_SCRATCH_STORE_BYTE || mi->op == AMD_SCRATCH_STORE_SHORT;
     if (x.bad != 0 || (fmt != AMD_FMT_FLAT_SCR && x.sve)) return 0;
     if (fmt == AMD_FMT_FLAT_SCR && !scrva(&x, &va)) return 0;
     if (x.glc) mi->flags |= AMD_FLAG_GLC;

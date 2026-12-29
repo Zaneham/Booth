@@ -8351,6 +8351,10 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                     uint32_t ptr = lp ? lhs : rhs;
                     uint32_t idx = lp ? rhs : lhs;
                     uint32_t pt  = lp ? lt  : rt;
+                    uint32_t pe  = ptr_inner(L, pt);
+                    /* An array in `a + n` has decayed, the same as in a[n] */
+                    if (pe && pe < L->M->num_types && L->M->types[pe].kind == BIR_TYPE_ARRAY)
+                        pt = bir_type_ptr(L->M, L->M->types[pe].inner, L->M->types[pt].addrspace);
                     if (op == TOK_MINUS) {  /* ptr - n is ptr + (-n) */
                         uint32_t it  = ref_type(L, idx);
                         uint32_t z   = BIR_MAKE_CONST(bir_const_int(L->M, it, 0));

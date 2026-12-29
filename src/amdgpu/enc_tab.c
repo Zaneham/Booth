@@ -135,6 +135,11 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x216,"v_alignbit_b32"     },
     [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x212,"v_bfi_b32"          },
     [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x245,"v_xad_u32"          },
+    /* per RDNA3 t.85: VOP3 V_FMA_F32 = 531, V_DIV_FIXUP_F32 = 551, V_DIV_FMAS_F32 = 567. t.87: VOP3SD V_DIV_SCALE_F32 = 764 */
+    [AMD_V_FMA_F32]          = { AMD_FMT_VOP3, 0x213,"v_fma_f32"          },
+    [AMD_V_DIV_SCALE_F32]    = { AMD_FMT_VOP3, 0x2FC,"v_div_scale_f32"    },
+    [AMD_V_DIV_FMAS_F32]     = { AMD_FMT_VOP3, 0x237,"v_div_fmas_f32"     },
+    [AMD_V_DIV_FIXUP_F32]    = { AMD_FMT_VOP3, 0x227,"v_div_fixup_f32"    },
 
     /* VOPC — GFX11: OP at [24:17], 8-bit field */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0x4A, "v_cmp_eq_u32"       },
@@ -166,6 +171,12 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     /* DS */
     [AMD_DS_READ_B32]         = { AMD_FMT_DS, 0x36, "ds_load_b32"         },
     [AMD_DS_WRITE_B32]        = { AMD_FMT_DS, 0x0D, "ds_store_b32"        },
+    [AMD_DS_READ_U8] = { AMD_FMT_DS, 0x3A, "ds_load_u8" },
+    [AMD_DS_READ_I8] = { AMD_FMT_DS, 0x39, "ds_load_i8" },
+    [AMD_DS_READ_U16] = { AMD_FMT_DS, 0x3C, "ds_load_u16" },
+    [AMD_DS_READ_I16] = { AMD_FMT_DS, 0x3B, "ds_load_i16" },
+    [AMD_DS_WRITE_B8] = { AMD_FMT_DS, 0x1E, "ds_store_b8" },
+    [AMD_DS_WRITE_B16] = { AMD_FMT_DS, 0x1F, "ds_store_b16" },
     [AMD_DS_ADD_RTN_U32]      = { AMD_FMT_DS, 0x20, "ds_add_rtn_u32"      },
     [AMD_DS_SUB_RTN_U32]      = { AMD_FMT_DS, 0x21, "ds_sub_rtn_u32"      },
     [AMD_DS_AND_RTN_B32]      = { AMD_FMT_DS, 0x29, "ds_and_rtn_b32"      },
@@ -179,6 +190,12 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     /* FLAT_GBL — GFX11: OP at [25:18], seg at [17:16] (global=2) */
     [AMD_GLOBAL_LOAD_DWORD]      = { AMD_FMT_FLAT_GBL, 0x14, "global_load_b32"        },
     [AMD_GLOBAL_STORE_DWORD]     = { AMD_FMT_FLAT_GBL, 0x1A, "global_store_b32"       },
+    [AMD_GLOBAL_LOAD_UBYTE] = { AMD_FMT_FLAT_GBL, 0x10, "global_load_u8" },
+    [AMD_GLOBAL_LOAD_SBYTE] = { AMD_FMT_FLAT_GBL, 0x11, "global_load_i8" },
+    [AMD_GLOBAL_LOAD_USHORT] = { AMD_FMT_FLAT_GBL, 0x12, "global_load_u16" },
+    [AMD_GLOBAL_LOAD_SSHORT] = { AMD_FMT_FLAT_GBL, 0x13, "global_load_i16" },
+    [AMD_GLOBAL_STORE_BYTE] = { AMD_FMT_FLAT_GBL, 0x18, "global_store_b8" },
+    [AMD_GLOBAL_STORE_SHORT] = { AMD_FMT_FLAT_GBL, 0x19, "global_store_b16" },
     [AMD_GLOBAL_LOAD_DWORDX2]    = { AMD_FMT_FLAT_GBL, 0x15, "global_load_b64"        },
     [AMD_GLOBAL_STORE_DWORDX2]   = { AMD_FMT_FLAT_GBL, 0x1B, "global_store_b64"       },
     [AMD_GLOBAL_ATOMIC_ADD]      = { AMD_FMT_FLAT_GBL, 0x35, "global_atomic_add_u32"  },
@@ -194,6 +211,12 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     /* FLAT_SCR — GFX11: seg=1 (scratch) */
     [AMD_SCRATCH_LOAD_DWORD]     = { AMD_FMT_FLAT_SCR, 0x14, "scratch_load_b32"       },
     [AMD_SCRATCH_STORE_DWORD]    = { AMD_FMT_FLAT_SCR, 0x1A, "scratch_store_b32"      },
+    [AMD_SCRATCH_LOAD_UBYTE] = { AMD_FMT_FLAT_SCR, 0x10, "scratch_load_u8" },
+    [AMD_SCRATCH_LOAD_SBYTE] = { AMD_FMT_FLAT_SCR, 0x11, "scratch_load_i8" },
+    [AMD_SCRATCH_LOAD_USHORT] = { AMD_FMT_FLAT_SCR, 0x12, "scratch_load_u16" },
+    [AMD_SCRATCH_LOAD_SSHORT] = { AMD_FMT_FLAT_SCR, 0x13, "scratch_load_i16" },
+    [AMD_SCRATCH_STORE_BYTE] = { AMD_FMT_FLAT_SCR, 0x18, "scratch_store_b8" },
+    [AMD_SCRATCH_STORE_SHORT] = { AMD_FMT_FLAT_SCR, 0x19, "scratch_store_b16" },
 
     /* FLAT — not used on RDNA, CDNA only */
     [AMD_FLAT_LOAD_DWORD]        = { AMD_FMT_FLAT, 0x00, NULL },
@@ -364,6 +387,11 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x14E,"v_alignbit_b32"     },
     [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x14A,"v_bfi_b32"          },
     [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x345,"v_xad_u32"          },
+    /* per RDNA2 t.83: VOP3A V_FMA_F32 = 331, V_DIV_FIXUP_F32 = 351, V_DIV_FMAS_F32 = 367. t.85: VOP3B V_DIV_SCALE_F32 = 365 */
+    [AMD_V_FMA_F32]          = { AMD_FMT_VOP3, 0x14B,"v_fma_f32"          },
+    [AMD_V_DIV_SCALE_F32]    = { AMD_FMT_VOP3, 0x16D,"v_div_scale_f32"    },
+    [AMD_V_DIV_FMAS_F32]     = { AMD_FMT_VOP3, 0x16F,"v_div_fmas_f32"     },
+    [AMD_V_DIV_FIXUP_F32]    = { AMD_FMT_VOP3, 0x15F,"v_div_fixup_f32"    },
 
     /* VOPC — GCN heritage: float=0x00+, int-signed=0x80+, int-unsigned=0xC0+ */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0xC2, "v_cmp_eq_u32"       },
@@ -395,6 +423,12 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     /* DS — opcodes stable, mnemonics: read/write (not load/store) */
     [AMD_DS_READ_B32]         = { AMD_FMT_DS, 0x36, "ds_read_b32"         },
     [AMD_DS_WRITE_B32]        = { AMD_FMT_DS, 0x0D, "ds_write_b32"        },
+    [AMD_DS_READ_U8] = { AMD_FMT_DS, 0x3A, "ds_read_u8" },
+    [AMD_DS_READ_I8] = { AMD_FMT_DS, 0x39, "ds_read_i8" },
+    [AMD_DS_READ_U16] = { AMD_FMT_DS, 0x3C, "ds_read_u16" },
+    [AMD_DS_READ_I16] = { AMD_FMT_DS, 0x3B, "ds_read_i16" },
+    [AMD_DS_WRITE_B8] = { AMD_FMT_DS, 0x1E, "ds_write_b8" },
+    [AMD_DS_WRITE_B16] = { AMD_FMT_DS, 0x1F, "ds_write_b16" },
     [AMD_DS_ADD_RTN_U32]      = { AMD_FMT_DS, 0x20, "ds_add_rtn_u32"      },
     [AMD_DS_SUB_RTN_U32]      = { AMD_FMT_DS, 0x21, "ds_sub_rtn_u32"      },
     [AMD_DS_AND_RTN_B32]      = { AMD_FMT_DS, 0x29, "ds_and_rtn_b32"      },
@@ -408,6 +442,12 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     /* FLAT_GBL — load opcodes renumbered (0x0C/0x0D), stores same as GFX11 */
     [AMD_GLOBAL_LOAD_DWORD]      = { AMD_FMT_FLAT_GBL, 0x0C, "global_load_dword"      },
     [AMD_GLOBAL_STORE_DWORD]     = { AMD_FMT_FLAT_GBL, 0x1C, "global_store_dword"     },
+    [AMD_GLOBAL_LOAD_UBYTE] = { AMD_FMT_FLAT_GBL, 0x08, "global_load_ubyte" },
+    [AMD_GLOBAL_LOAD_SBYTE] = { AMD_FMT_FLAT_GBL, 0x09, "global_load_sbyte" },
+    [AMD_GLOBAL_LOAD_USHORT] = { AMD_FMT_FLAT_GBL, 0x0A, "global_load_ushort" },
+    [AMD_GLOBAL_LOAD_SSHORT] = { AMD_FMT_FLAT_GBL, 0x0B, "global_load_sshort" },
+    [AMD_GLOBAL_STORE_BYTE] = { AMD_FMT_FLAT_GBL, 0x18, "global_store_byte" },
+    [AMD_GLOBAL_STORE_SHORT] = { AMD_FMT_FLAT_GBL, 0x1A, "global_store_short" },
     [AMD_GLOBAL_LOAD_DWORDX2]    = { AMD_FMT_FLAT_GBL, 0x0D, "global_load_dwordx2"    },
     [AMD_GLOBAL_STORE_DWORDX2]   = { AMD_FMT_FLAT_GBL, 0x1D, "global_store_dwordx2"   },
     [AMD_GLOBAL_ATOMIC_ADD]      = { AMD_FMT_FLAT_GBL, 0x32, "global_atomic_add"      },
@@ -423,6 +463,12 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     /* FLAT_SCR — load renumbered (0x0C), store same */
     [AMD_SCRATCH_LOAD_DWORD]     = { AMD_FMT_FLAT_SCR, 0x0C, "scratch_load_dword"     },
     [AMD_SCRATCH_STORE_DWORD]    = { AMD_FMT_FLAT_SCR, 0x1C, "scratch_store_dword"    },
+    [AMD_SCRATCH_LOAD_UBYTE] = { AMD_FMT_FLAT_SCR, 0x08, "scratch_load_ubyte" },
+    [AMD_SCRATCH_LOAD_SBYTE] = { AMD_FMT_FLAT_SCR, 0x09, "scratch_load_sbyte" },
+    [AMD_SCRATCH_LOAD_USHORT] = { AMD_FMT_FLAT_SCR, 0x0A, "scratch_load_ushort" },
+    [AMD_SCRATCH_LOAD_SSHORT] = { AMD_FMT_FLAT_SCR, 0x0B, "scratch_load_sshort" },
+    [AMD_SCRATCH_STORE_BYTE] = { AMD_FMT_FLAT_SCR, 0x18, "scratch_store_byte" },
+    [AMD_SCRATCH_STORE_SHORT] = { AMD_FMT_FLAT_SCR, 0x1A, "scratch_store_short" },
 
     /* FLAT — not used on RDNA, CDNA only */
     [AMD_FLAT_LOAD_DWORD]        = { AMD_FMT_FLAT, 0x00, NULL },
@@ -575,6 +621,11 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     [AMD_V_ALIGNBIT_B32]     = { AMD_FMT_VOP3, 0x1CE,"v_alignbit_b32"     },
     [AMD_V_BFI_B32]          = { AMD_FMT_VOP3, 0x1CA,"v_bfi_b32"          },
     [AMD_V_XAD_U32]          = { AMD_FMT_VOP3, 0x1F3,"v_xad_u32"          },
+    /* per CDNA3 12.11: V_FMA_F32 = 459, V_DIV_FIXUP_F32 = 478, V_DIV_SCALE_F32 = 480, V_DIV_FMAS_F32 = 482 */
+    [AMD_V_FMA_F32]          = { AMD_FMT_VOP3, 0x1CB,"v_fma_f32"          },
+    [AMD_V_DIV_SCALE_F32]    = { AMD_FMT_VOP3, 0x1E0,"v_div_scale_f32"    },
+    [AMD_V_DIV_FMAS_F32]     = { AMD_FMT_VOP3, 0x1E2,"v_div_fmas_f32"     },
+    [AMD_V_DIV_FIXUP_F32]    = { AMD_FMT_VOP3, 0x1DE,"v_div_fixup_f32"    },
 
     /* VOPC — GCN heritage: opcodes doubled to make room for v_cmpx_ */
     [AMD_V_CMP_EQ_U32]       = { AMD_FMT_VOPC, 0xCA, "v_cmp_eq_u32"       },
@@ -606,6 +657,12 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     /* DS — read/write (not load/store). swizzle/bpermute renumbered */
     [AMD_DS_READ_B32]         = { AMD_FMT_DS, 0x36, "ds_read_b32"         },
     [AMD_DS_WRITE_B32]        = { AMD_FMT_DS, 0x0D, "ds_write_b32"        },
+    [AMD_DS_READ_U8] = { AMD_FMT_DS, 0x3A, "ds_read_u8" },
+    [AMD_DS_READ_I8] = { AMD_FMT_DS, 0x39, "ds_read_i8" },
+    [AMD_DS_READ_U16] = { AMD_FMT_DS, 0x3C, "ds_read_u16" },
+    [AMD_DS_READ_I16] = { AMD_FMT_DS, 0x3B, "ds_read_i16" },
+    [AMD_DS_WRITE_B8] = { AMD_FMT_DS, 0x1E, "ds_write_b8" },
+    [AMD_DS_WRITE_B16] = { AMD_FMT_DS, 0x1F, "ds_write_b16" },
     [AMD_DS_ADD_RTN_U32]      = { AMD_FMT_DS, 0x20, "ds_add_rtn_u32"      },
     [AMD_DS_SUB_RTN_U32]      = { AMD_FMT_DS, 0x21, "ds_sub_rtn_u32"      },
     [AMD_DS_AND_RTN_B32]      = { AMD_FMT_DS, 0x29, "ds_and_rtn_b32"      },
@@ -619,6 +676,12 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     /* FLAT_GBL — loads/stores renumbered, atomics in 0x40+ range */
     [AMD_GLOBAL_LOAD_DWORD]      = { AMD_FMT_FLAT_GBL, 0x14, "global_load_dword"      },
     [AMD_GLOBAL_STORE_DWORD]     = { AMD_FMT_FLAT_GBL, 0x1C, "global_store_dword"     },
+    [AMD_GLOBAL_LOAD_UBYTE] = { AMD_FMT_FLAT_GBL, 0x10, "global_load_ubyte" },
+    [AMD_GLOBAL_LOAD_SBYTE] = { AMD_FMT_FLAT_GBL, 0x11, "global_load_sbyte" },
+    [AMD_GLOBAL_LOAD_USHORT] = { AMD_FMT_FLAT_GBL, 0x12, "global_load_ushort" },
+    [AMD_GLOBAL_LOAD_SSHORT] = { AMD_FMT_FLAT_GBL, 0x13, "global_load_sshort" },
+    [AMD_GLOBAL_STORE_BYTE] = { AMD_FMT_FLAT_GBL, 0x18, "global_store_byte" },
+    [AMD_GLOBAL_STORE_SHORT] = { AMD_FMT_FLAT_GBL, 0x1A, "global_store_short" },
     [AMD_GLOBAL_LOAD_DWORDX2]    = { AMD_FMT_FLAT_GBL, 0x15, "global_load_dwordx2"    },
     [AMD_GLOBAL_STORE_DWORDX2]   = { AMD_FMT_FLAT_GBL, 0x1D, "global_store_dwordx2"   },
     [AMD_GLOBAL_ATOMIC_ADD]      = { AMD_FMT_FLAT_GBL, 0x42, "global_atomic_add"      },
@@ -634,6 +697,12 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     /* FLAT_SCR — same opcodes as FLAT_GBL, differentiated by SEG field */
     [AMD_SCRATCH_LOAD_DWORD]     = { AMD_FMT_FLAT_SCR, 0x14, "scratch_load_dword"     },
     [AMD_SCRATCH_STORE_DWORD]    = { AMD_FMT_FLAT_SCR, 0x1C, "scratch_store_dword"    },
+    [AMD_SCRATCH_LOAD_UBYTE] = { AMD_FMT_FLAT_SCR, 0x10, "scratch_load_ubyte" },
+    [AMD_SCRATCH_LOAD_SBYTE] = { AMD_FMT_FLAT_SCR, 0x11, "scratch_load_sbyte" },
+    [AMD_SCRATCH_LOAD_USHORT] = { AMD_FMT_FLAT_SCR, 0x12, "scratch_load_ushort" },
+    [AMD_SCRATCH_LOAD_SSHORT] = { AMD_FMT_FLAT_SCR, 0x13, "scratch_load_sshort" },
+    [AMD_SCRATCH_STORE_BYTE] = { AMD_FMT_FLAT_SCR, 0x18, "scratch_store_byte" },
+    [AMD_SCRATCH_STORE_SHORT] = { AMD_FMT_FLAT_SCR, 0x1A, "scratch_store_short" },
 
     /* FLAT — true flat (SEG=0). CDNA uses private aperture for scratch. */
     [AMD_FLAT_LOAD_DWORD]        = { AMD_FMT_FLAT, 0x14, "flat_load_dword"        },
@@ -736,6 +805,11 @@ int amd_o32(uint16_t op)
         && op != AMD_V_CVT_F32_F64 && amd_mfsh(op) == NULL;
 }
 
+int amd_fmod(uint16_t op)
+{
+    return op >= AMD_V_FMA_F32 && op <= AMD_V_DIV_FIXUP_F32;
+}
+
 uint8_t amd_opw(const amd_module_t *A, const minst_t *mi, uint32_t k)
 {
     if (isb64(mi->op)) return 2;
@@ -743,6 +817,8 @@ uint8_t amd_opw(const amd_module_t *A, const minst_t *mi, uint32_t k)
     if (mi->op == AMD_V_CVT_F32_F64) return k == 1 ? 2 : 1;
     if (mi->op == AMD_V_CNDMASK_B32)
         return k == 3 && A->target <= AMD_TARGET_GFX942 ? 2 : 1;
+    if (mi->op == AMD_V_DIV_SCALE_F32)
+        return k == 1 && A->target <= AMD_TARGET_GFX942 ? 2 : 1;
     if (mi->op == AMD_S_LOAD_DWORDX4 && k == 0) return 4;
     if (mi->op == AMD_S_LOAD_DWORDX2 && k == 0) return 2;
     return mi->op >= AMD_S_LOAD_DWORD && mi->op <= AMD_S_LOAD_DWORDX4 && k == 1 ? 2 : 1;

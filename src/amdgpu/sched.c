@@ -68,6 +68,7 @@ static minst_t       s_stripped[SCHED_MAX_BLOCK];
 static minst_t       s_final[SCHED_MAX_BLOCK * 2];
 static uint16_t      s_ready[SCHED_MAX_BLOCK];
 static uint8_t       s_load_waited[SCHED_MAX_BLOCK];
+static uint8_t       s_load_out[SCHED_MAX_BLOCK];
 static uint16_t      s_barrier_pos[SCHED_MAX_BARRIERS];
 static uint16_t      s_num_barriers;
 static minst_t       s_output[AMD_MAX_MINSTS];
@@ -122,6 +123,10 @@ static int is_vmem_write(uint16_t op)
         return 1;
     if (op == AMD_SCRATCH_LOAD_DWORD || op == AMD_FLAT_LOAD_DWORD)
         return 1;
+    if (op >= AMD_GLOBAL_LOAD_UBYTE && op <= AMD_GLOBAL_LOAD_SSHORT)
+        return 1;
+    if (op >= AMD_SCRATCH_LOAD_UBYTE && op <= AMD_SCRATCH_LOAD_SSHORT)
+        return 1;
     /* Atomic-with-return: contiguous range (guarded above) */
     if (op >= AMD_GLOBAL_ATOMIC_ADD && op <= AMD_GLOBAL_ATOMIC_CMPSWAP)
         return 1;
@@ -134,6 +139,8 @@ static int is_vmem_store(uint16_t op)
      * A load that arrives before the store commits reads whatever
      * was there previously, which is never what you wanted. */
     return op == AMD_GLOBAL_STORE_DWORD || op == AMD_GLOBAL_STORE_DWORDX2 ||
+           op == AMD_GLOBAL_STORE_BYTE || op == AMD_GLOBAL_STORE_SHORT ||
+           op == AMD_SCRATCH_STORE_BYTE || op == AMD_SCRATCH_STORE_SHORT ||
            op == AMD_SCRATCH_STORE_DWORD || op == AMD_FLAT_STORE_DWORD;
 }
 
@@ -146,6 +153,7 @@ static int is_scalar_load(uint16_t op)
 static int is_ds_load(uint16_t op)
 {
     return op == AMD_DS_READ_B32 || op == AMD_DS_ADD_RTN_U32 ||
+           (op >= AMD_DS_READ_U8 && op <= AMD_DS_READ_I16) ||
            op == AMD_DS_SUB_RTN_U32 || op == AMD_DS_AND_RTN_B32 ||
            op == AMD_DS_OR_RTN_B32 || op == AMD_DS_XOR_RTN_B32 ||
            op == AMD_DS_MIN_RTN_I32 || op == AMD_DS_MAX_RTN_I32 ||
@@ -155,7 +163,10 @@ static int is_ds_load(uint16_t op)
 static int is_store(uint16_t op)
 {
     return op == AMD_GLOBAL_STORE_DWORD || op == AMD_GLOBAL_STORE_DWORDX2 ||
+           op == AMD_GLOBAL_STORE_BYTE || op == AMD_GLOBAL_STORE_SHORT ||
+           op == AMD_SCRATCH_STORE_BYTE || op == AMD_SCRATCH_STORE_SHORT ||
            op == AMD_SCRATCH_STORE_DWORD || op == AMD_DS_WRITE_B32 ||
+           op == AMD_DS_WRITE_B8 || op == AMD_DS_WRITE_B16 ||
            op == AMD_FLAT_STORE_DWORD;
 }
 
@@ -371,6 +382,10 @@ static int build_dag(uint16_t n)
 
         /* v_cndmask_b32 implicitly reads VCC */
         if (op == AMD_V_CNDMASK_B32)
+            track_use(SPEC_KEY(AMD_SPEC_VCC), i);
+
+        /* per CDNA3 12.11 V_DIV_FMAS_F32: scales by 2**32 if VCC is set */
+        if (op == AMD_V_DIV_FMAS_F32)
             track_use(SPEC_KEY(AMD_SPEC_VCC), i);
 
         /* SOPC implicitly writes SCC */
@@ -625,6 +640,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     }
 
     memset(s_load_waited, 0, (size_t)sn);
+    memset(s_load_out, 0, (size_t)sn);
     memset(s_vmem_pending, 0, sizeof(s_vmem_pending));
     s_has_vmem_store = 0;
     uint16_t fn = 0;
@@ -643,7 +659,8 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
          * arriving before Monday's.  Royal Mail would be proud.
          * Only wait when there's actually a store outstanding. */
         if ((mi->op == AMD_FLAT_LOAD_DWORD ||
-             mi->op == AMD_SCRATCH_LOAD_DWORD) && s_has_vmem_store)
+             mi->op == AMD_SCRATCH_LOAD_DWORD ||
+             (mi->op >= AMD_SCRATCH_LOAD_UBYTE && mi->op <= AMD_SCRATCH_LOAD_SSHORT)) && s_has_vmem_store)
             needs_wait[WAIT_VMEM] = 1;
 
         /* ---- Per-VGPR RAW hazard check ----
@@ -660,7 +677,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
                     needs_wait[WAIT_VMEM] = 1;
                 /* Also check the per-load tracker for good measure */
                 uint16_t li = s_vreg_load[k];
-                if (li != 0xFFFF && !s_load_waited[li]) {
+                if (li != 0xFFFF && s_load_out[li] && !s_load_waited[li]) {
                     needs_wait[s_nodes[li].wait_kind] = 1;
                     s_load_waited[li] = 1;
                 }
@@ -672,7 +689,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
                     if (s_vmem_pending[k2])
                         needs_wait[WAIT_VMEM] = 1;
                     uint16_t li2 = s_vreg_load[k2];
-                    if (li2 != 0xFFFF && !s_load_waited[li2]) {
+                    if (li2 != 0xFFFF && s_load_out[li2] && !s_load_waited[li2]) {
                         needs_wait[s_nodes[li2].wait_kind] = 1;
                         s_load_waited[li2] = 1;
                     }
@@ -715,6 +732,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
 
         if (fn >= SCHED_MAX_BLOCK * 2) return 0;
         s_final[fn++] = *mi;
+        if (orig < sn) s_load_out[orig] = 1;
 
         /* Note which VGPRs this instruction owes us.
          * We'll collect when someone tries to read them. */

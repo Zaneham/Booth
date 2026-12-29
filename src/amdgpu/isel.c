@@ -93,7 +93,7 @@ static struct {
     /* Block mapping: BIR block index -> machine block index */
     uint32_t        block_map[BIR_MAX_BLOCKS];
 
-    amd_module_t   *rtn[4];
+    amd_module_t   *rtn[5];
 } S;
 
 /* ---- Divergence Analysis ---- */
@@ -988,7 +988,8 @@ static int rtnin(const amd_module_t *L, moperand_t dst, moperand_t a, moperand_t
     if (L->num_mfuncs != 1 || L->num_mblocks != 1) return 0;
     for (uint32_t i = 0; i < L->num_minsts; i++) {
         const minst_t *m = &L->minsts[i];
-        if (m->num_defs != 1 || m->num_defs + m->num_uses > MINST_MAX_OPS) return 0;
+        if (m->num_defs < 1 || m->num_defs + m->num_uses > MINST_MAX_OPS) return 0;
+        if (m->num_defs > 1 && (m->num_defs > 2 || m->operands[1].kind != MOP_SPECIAL)) return 0;
         if (m->operands[0].kind == MOP_VGPR && m->operands[0].reg_num == 0) last = i;
     }
     if (last == L->num_minsts) return 0;
@@ -997,20 +998,21 @@ static int rtnin(const amd_module_t *L, moperand_t dst, moperand_t a, moperand_t
     for (uint32_t i = 0; i < L->num_minsts; i++) {
         minst_t m = L->minsts[i];
         uint16_t d = m.operands[0].reg_num;
-        for (uint32_t k = 1; k < 1u + m.num_uses; k++)
+        for (uint32_t k = m.num_defs; k < (uint32_t)m.num_defs + m.num_uses; k++)
             if (!rtnop(&m, k, map)) return 0;
         if (m.operands[0].kind != MOP_VGPR || d >= AMD_MAX_VGPRS) return 0;
         map[d] = i == last ? dst.reg_num + 1u : new_vreg(1) + 1u;
         if (!rtnop(&m, 0, map)) return 0;
-        emit_minst(m.op, 1, m.num_uses, m.operands, m.flags);
+        emit_minst(m.op, m.num_defs, m.num_uses, m.operands, m.flags);
     }
     return 1;
 }
 
 static void idiv(uint16_t op, moperand_t dst, moperand_t a, moperand_t b)
 {
-    static const char *const name[4] = { "udiv32", "urem32", "sdiv32", "srem32" };
-    uint32_t r = op == BIR_UDIV ? 0 : op == BIR_UREM ? 1 : op == BIR_SDIV ? 2 : 3;
+    static const char *const name[5] = { "udiv32", "urem32", "sdiv32", "srem32", "fdiv32" };
+    uint32_t r = op == BIR_UDIV ? 0 : op == BIR_UREM ? 1 : op == BIR_SDIV ? 2
+               : op == BIR_SREM ? 3 : 4;
 
     if (S.rtn[r] == NULL) {
         S.rtn[r] = amd_mnew();
@@ -1019,12 +1021,114 @@ static void idiv(uint16_t op, moperand_t dst, moperand_t a, moperand_t b)
     if (!rtnin(S.rtn[r], dst, a, b)) isel_refuse(name[r]);
 }
 
+static void fun2(moperand_t dst, moperand_t a, moperand_t b, uint32_t rt)
+{
+    moperand_t o[MINST_MAX_OPS];
+
+    o[0] = dst;
+    o[1] = mop_vreg_v((uint16_t)new_vreg(1));
+    o[2] = ensure_vgpr(a);
+    o[3] = mop_imm(0);
+    o[4] = ensure_vgpr(b);
+    o[5] = mop_imm(0);
+    emit_minst(AMD_MCALL, 2, 4, o, (uint16_t)rt);
+    S.mf->mcall |= (uint16_t)(1u << rt);
+}
+
+static int fcis(uint32_t v, double want)
+{
+    uint32_t c = BIR_VAL_INDEX(v);
+
+    return BIR_VAL_IS_CONST(v) && c < S.bir->num_consts
+        && S.bir->consts[c].kind == BIR_CONST_FLOAT && S.bir->consts[c].d.fval == want;
+}
+
+static const bir_inst_t *finst(uint32_t v, int op)
+{
+    uint32_t i = BIR_VAL_INDEX(v);
+
+    if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v) || i >= S.bir->num_insts) return NULL;
+    return S.bir->insts[i].op == op ? &S.bir->insts[i] : NULL;
+}
+
+/* tanhf arrives as (e - 1) / (e + 1) with e = exp2(x * 2/ln 2), which is inf/inf for a big x */
+static int tanhx(const bir_inst_t *I, uint32_t *x)
+{
+    const bir_inst_t *n = finst(I->operands[0], BIR_FSUB), *d = finst(I->operands[1], BIR_FADD);
+    const bir_inst_t *e, *m;
+
+    if (n == NULL || d == NULL || n->operands[0] != d->operands[0]) return 0;
+    if (!fcis(n->operands[1], 1.0) || !fcis(d->operands[1], 1.0)) return 0;
+    e = finst(n->operands[0], BIR_EXP2);
+    m = e != NULL ? finst(e->operands[0], BIR_FMUL) : NULL;
+    if (m == NULL || !fcis(m->operands[1], 2.8853900817779268)) return 0;
+    *x = m->operands[0];
+    return 1;
+}
+
+/* erff arrives as x < 0 ? -r : r with r = 1 - poly * exp2(-x^2 / ln 2), which is zero for a small x */
+static int erfx(const bir_inst_t *I, uint32_t *x)
+{
+    const bir_inst_t *n = finst(I->operands[1], BIR_FSUB), *r = finst(I->operands[2], BIR_FSUB);
+    const bir_inst_t *m, *e, *q, *s, *a;
+
+    if (n == NULL || r == NULL || n->operands[1] != I->operands[2]) return 0;
+    if (!fcis(n->operands[0], 0.0) || !fcis(r->operands[0], 1.0)) return 0;
+    m = finst(r->operands[1], BIR_FMUL);
+    e = m != NULL ? finst(m->operands[1], BIR_EXP2) : NULL;
+    q = e != NULL ? finst(e->operands[0], BIR_FMUL) : NULL;
+    if (q == NULL || !fcis(q->operands[1], -1.4426950408889634)) return 0;
+    s = finst(q->operands[0], BIR_FMUL);
+    if (s == NULL || s->operands[0] != s->operands[1]) return 0;
+    a = finst(s->operands[0], BIR_FABS);
+    if (a == NULL) return 0;
+    *x = a->operands[0];
+    return 1;
+}
+
+/* expm1f arrives as exp2(x / ln 2) - 1 and log1pf as log2(x + 1) * ln 2, both zero for a small x */
+static int m1x(const bir_inst_t *I, uint32_t *x)
+{
+    const bir_inst_t *e, *m;
+
+    if (I->op == BIR_FSUB && fcis(I->operands[1], 1.0)) {
+        e = finst(I->operands[0], BIR_EXP2);
+        m = e != NULL ? finst(e->operands[0], BIR_FMUL) : NULL;
+        if (m == NULL || !fcis(m->operands[1], 1.4426950408889634)) return -1;
+        *x = m->operands[0];
+        return MC_EXM32;
+    }
+    if (I->op == BIR_FMUL && fcis(I->operands[1], 0.6931471805599453)) {
+        e = finst(I->operands[0], BIR_LOG2);
+        m = e != NULL ? finst(e->operands[0], BIR_FADD) : NULL;
+        if (m == NULL || !fcis(m->operands[1], 1.0)) return -1;
+        *x = m->operands[0];
+        return MC_LGP32;
+    }
+    return -1;
+}
+
+static void fun1(moperand_t dst, moperand_t a, uint32_t rt)
+{
+    moperand_t o[MINST_MAX_OPS];
+
+    o[0] = dst;
+    o[1] = mop_vreg_v((uint16_t)new_vreg(1));
+    o[2] = ensure_vgpr(a);
+    o[3] = mop_imm(0);
+    o[4] = mop_imm(0);
+    o[5] = mop_imm(0);
+    emit_minst(AMD_MCALL, 2, 4, o, (uint16_t)rt);
+    S.mf->mcall |= (uint16_t)(1u << rt);
+}
+
 static void isel_arith(uint32_t idx, const bir_inst_t *I, int div)
 {
     moperand_t src0 = resolve_val(I->operands[0], div);
     moperand_t src1 = resolve_val(I->operands[1], div);
     uint32_t vr = map_bir_val(idx, div);
     moperand_t dst = mop_vreg((uint16_t)vr, div);
+    uint32_t tx = BIR_VAL_NONE;
 
     if (div) {
         src0 = ensure_vgpr(src0);
@@ -1034,31 +1138,21 @@ static void isel_arith(uint32_t idx, const bir_inst_t *I, int div)
         case BIR_SUB:  emit2(AMD_V_SUB_U32, dst, src0, ensure_vgpr(src1)); break;
         case BIR_MUL:  emit2(AMD_V_MUL_LO_U32, dst, src0, ensure_vgpr(src1)); break;
         case BIR_FADD: emit2(AMD_V_ADD_F32, dst, src0, ensure_vgpr(src1)); break;
-        case BIR_FSUB: emit2(AMD_V_SUB_F32, dst, src0, ensure_vgpr(src1)); break;
-        case BIR_FMUL: emit2(AMD_V_MUL_F32, dst, src0, ensure_vgpr(src1)); break;
+        case BIR_FSUB:
+            if (m1x(I, &tx) >= 0) fun1(dst, resolve_val(tx, 1), (uint32_t)m1x(I, &tx));
+            else emit2(AMD_V_SUB_F32, dst, src0, ensure_vgpr(src1));
+            break;
+        case BIR_FMUL:
+            if (m1x(I, &tx) >= 0) fun1(dst, resolve_val(tx, 1), (uint32_t)m1x(I, &tx));
+            else emit2(AMD_V_MUL_F32, dst, src0, ensure_vgpr(src1));
+            break;
         case BIR_FMAX: emit2(AMD_V_MAX_F32, dst, src0, ensure_vgpr(src1)); break;
         case BIR_FMIN: emit2(AMD_V_MIN_F32, dst, src0, ensure_vgpr(src1)); break;
-        case BIR_FDIV: {
-            /* v_rcp_f32 + v_mul_f32 */
-            uint32_t tmp = new_vreg(1);
-            emit1(AMD_V_RCP_F32, mop_vreg_v((uint16_t)tmp), ensure_vgpr(src1));
-            emit2(AMD_V_MUL_F32, dst, src0, mop_vreg_v((uint16_t)tmp));
+        case BIR_FDIV:
+            if (tanhx(I, &tx)) fun1(dst, resolve_val(tx, 1), MC_TANH32);
+            else idiv(I->op, dst, src0, src1);
             break;
-        }
-        case BIR_FREM: {
-            /* floor(a/b)*b, then a - result. Use rcp approximation. */
-            uint32_t rcp = new_vreg(1);
-            uint32_t q = new_vreg(1);
-            uint32_t t = new_vreg(1);
-            moperand_t vs1 = ensure_vgpr(src1);
-            emit1(AMD_V_RCP_F32, mop_vreg_v((uint16_t)rcp), vs1);
-            emit2(AMD_V_MUL_F32, mop_vreg_v((uint16_t)q), src0, mop_vreg_v((uint16_t)rcp));
-            emit1(AMD_V_CVT_I32_F32, mop_vreg_v((uint16_t)t), mop_vreg_v((uint16_t)q));
-            emit1(AMD_V_CVT_F32_I32, mop_vreg_v((uint16_t)q), mop_vreg_v((uint16_t)t));
-            emit2(AMD_V_MUL_F32, mop_vreg_v((uint16_t)t), mop_vreg_v((uint16_t)q), vs1);
-            emit2(AMD_V_SUB_F32, dst, src0, mop_vreg_v((uint16_t)t));
-            break;
-        }
+        case BIR_FREM: fun2(dst, src0, src1, MC_FREM32); break;
         case BIR_AND:  emit2(AMD_V_AND_B32, dst, src0, ensure_vgpr(src1)); break;
         case BIR_OR:   emit2(AMD_V_OR_B32,  dst, src0, ensure_vgpr(src1)); break;
         case BIR_XOR:  emit2(AMD_V_XOR_B32, dst, src0, ensure_vgpr(src1)); break;
@@ -1133,24 +1227,15 @@ static void isel_arith(uint32_t idx, const bir_inst_t *I, int div)
             moperand_t vdst = mop_vreg_v((uint16_t)vr);
             moperand_t vs0 = ensure_vgpr(src0);
             moperand_t vs1 = ensure_vgpr(src1);
-            if (I->op == BIR_FADD) emit2(AMD_V_ADD_F32, vdst, vs0, vs1);
+            if (m1x(I, &tx) >= 0) fun1(vdst, resolve_val(tx, 1), (uint32_t)m1x(I, &tx));
+            else if (I->op == BIR_FADD) emit2(AMD_V_ADD_F32, vdst, vs0, vs1);
             else if (I->op == BIR_FSUB) emit2(AMD_V_SUB_F32, vdst, vs0, vs1);
             else if (I->op == BIR_FMUL) emit2(AMD_V_MUL_F32, vdst, vs0, vs1);
             else if (I->op == BIR_FMAX) emit2(AMD_V_MAX_F32, vdst, vs0, vs1);
             else if (I->op == BIR_FMIN) emit2(AMD_V_MIN_F32, vdst, vs0, vs1);
-            else if (I->op == BIR_FDIV) {
-                uint32_t rcp = new_vreg(1);
-                emit1(AMD_V_RCP_F32, mop_vreg_v((uint16_t)rcp), vs1);
-                emit2(AMD_V_MUL_F32, vdst, vs0, mop_vreg_v((uint16_t)rcp));
-            } else { /* FREM */
-                uint32_t rcp = new_vreg(1), q = new_vreg(1), t = new_vreg(1);
-                emit1(AMD_V_RCP_F32, mop_vreg_v((uint16_t)rcp), vs1);
-                emit2(AMD_V_MUL_F32, mop_vreg_v((uint16_t)q), vs0, mop_vreg_v((uint16_t)rcp));
-                emit1(AMD_V_CVT_I32_F32, mop_vreg_v((uint16_t)t), mop_vreg_v((uint16_t)q));
-                emit1(AMD_V_CVT_F32_I32, mop_vreg_v((uint16_t)q), mop_vreg_v((uint16_t)t));
-                emit2(AMD_V_MUL_F32, mop_vreg_v((uint16_t)t), mop_vreg_v((uint16_t)q), vs1);
-                emit2(AMD_V_SUB_F32, vdst, vs0, mop_vreg_v((uint16_t)t));
-            }
+            else if (I->op == BIR_FDIV && tanhx(I, &tx)) fun1(vdst, resolve_val(tx, 1), MC_TANH32);
+            else if (I->op == BIR_FDIV) idiv(I->op, vdst, vs0, vs1);
+            else fun2(vdst, vs0, vs1, MC_FREM32);
             break;
         }
         case BIR_SDIV: case BIR_UDIV: case BIR_SREM: case BIR_UREM:
@@ -1543,11 +1628,62 @@ static void isel_conversion(uint32_t idx, const bir_inst_t *I, int div)
             {BIR_CEIL,AMD_V_CEIL_F32},{BIR_FTRUNC,AMD_V_TRUNC_F32},
             {BIR_RNDNE,AMD_V_RNDNE_F32},
         };
-        for (int mi = 0; mi < (int)(sizeof m1 / sizeof m1[0]); mi++) {
-            if (m1[mi].bo == I->op) {
-                emit1((uint16_t)m1[mi].ao, mop_vreg_v((uint16_t)vr), ensure_vgpr(src));
+        moperand_t in = ensure_vgpr(src);
+        int dn = I->op == BIR_SQRT || I->op == BIR_RSQ || I->op == BIR_LOG2 || I->op == BIR_EXP2;
+        if (I->op == BIR_EXP2) {
+            /* expf arrives as exp2(x / ln 2), and the product has lost bits before v_exp sees it */
+            const bir_inst_t *m = finst(I->operands[0], BIR_FMUL);
+            if (m != NULL && fcis(m->operands[1], 1.4426950408889634)) {
+                fun1(mop_vreg_v((uint16_t)vr), resolve_val(m->operands[0], 1), MC_EXP32);
                 break;
             }
+            /* powf arrives as exp2(y * log2 x), which has no answer for a negative x */
+            const bir_inst_t *lg = m != NULL ? finst(m->operands[1], BIR_LOG2) : NULL;
+            if (lg != NULL) {
+                fun2(mop_vreg_v((uint16_t)vr), resolve_val(lg->operands[0], 1),
+                     resolve_val(m->operands[0], 1), MC_POW32);
+                break;
+            }
+        }
+        if (I->op == BIR_SIN || I->op == BIR_COS) {
+            /* sinf and cosf arrive as the hardware op on x / 2pi; v_sin_f32 is too coarse for that */
+            const bir_inst_t *m = finst(I->operands[0], BIR_FMUL);
+            if (m != NULL && fcis(m->operands[1], 0.15915494309189535)) {
+                fun1(mop_vreg_v((uint16_t)vr), resolve_val(m->operands[0], 1),
+                     I->op == BIR_SIN ? MC_SIN32 : MC_COS32);
+                break;
+            }
+        }
+        for (int mi = 0; mi < (int)(sizeof m1 / sizeof m1[0]); mi++) {
+            if (m1[mi].bo != I->op) continue;
+            if (!dn) {
+                emit1((uint16_t)m1[mi].ao, mop_vreg_v((uint16_t)vr), in);
+                break;
+            }
+            /* v_sqrt, v_rsq and v_log read a denormal as zero, so one below 2^-96 goes in scaled by 2^32.
+             * v_exp gives zero for a denormal answer, so below -126 it works 32 higher and comes back down. */
+            moperand_t lim = mop_vreg_v((uint16_t)new_vreg(1));
+            moperand_t sc  = mop_vreg_v((uint16_t)new_vreg(1));
+            moperand_t pk  = mop_vreg_v((uint16_t)new_vreg(1));
+            moperand_t raw = mop_vreg_v((uint16_t)new_vreg(1));
+            moperand_t fix = mop_vreg_v((uint16_t)new_vreg(1));
+            if (I->op == BIR_EXP2) {
+                emit1(AMD_V_MOV_B32, lim, mop_imm((int32_t)0xC2FC0000u));
+                emit2(AMD_V_ADD_F32, sc, mop_imm(0x42000000), in);
+            } else {
+                emit1(AMD_V_MOV_B32, lim, mop_imm(0x1F800000));
+                emit2(AMD_V_MUL_F32, sc, mop_imm(0x4F800000), in);
+            }
+            emit0_2(AMD_V_CMP_LT_F32, in, lim);
+            emit3(AMD_V_CNDMASK_B32, pk, in, sc, mop_special(AMD_SPEC_VCC));
+            emit1((uint16_t)m1[mi].ao, raw, pk);
+            if (I->op == BIR_SQRT)     emit2(AMD_V_MUL_F32, fix, mop_imm(0x37800000), raw);
+            else if (I->op == BIR_RSQ) emit2(AMD_V_MUL_F32, fix, mop_imm(0x47800000), raw);
+            else if (I->op == BIR_EXP2) emit2(AMD_V_MUL_F32, fix, mop_imm(0x2F800000), raw);
+            else                       emit2(AMD_V_ADD_F32, fix, mop_imm((int32_t)0xC2000000u), raw);
+            emit0_2(AMD_V_CMP_LT_F32, in, lim);
+            emit3(AMD_V_CNDMASK_B32, mop_vreg_v((uint16_t)vr), raw, fix, mop_special(AMD_SPEC_VCC));
+            break;
         }
         break;
     }
@@ -1565,8 +1701,32 @@ static void isel_conversion(uint32_t idx, const bir_inst_t *I, int div)
     }
 }
 
+enum { MW_B8, MW_B16, MW_B32 };
+
+static int memw(int w)
+{
+    return w > 0 && w <= 8 ? MW_B8 : w > 8 && w <= 16 ? MW_B16 : MW_B32;
+}
+
+static int valmw(uint32_t v)
+{
+    if (v == BIR_VAL_NONE) return MW_B32;
+    uint32_t i = BIR_VAL_INDEX(v);
+    if (BIR_VAL_IS_CONST(v))
+        return i < S.bir->num_consts ? memw(bir_type_width(S.bir->consts[i].type)) : MW_B32;
+    return i < S.bir->num_insts ? memw(bir_type_width(S.bir->insts[i].type)) : MW_B32;
+}
+
+static const uint16_t mw_gld[3] = { AMD_GLOBAL_LOAD_UBYTE, AMD_GLOBAL_LOAD_USHORT, AMD_GLOBAL_LOAD_DWORD };
+static const uint16_t mw_gst[3] = { AMD_GLOBAL_STORE_BYTE, AMD_GLOBAL_STORE_SHORT, AMD_GLOBAL_STORE_DWORD };
+static const uint16_t mw_sld[3] = { AMD_SCRATCH_LOAD_UBYTE, AMD_SCRATCH_LOAD_USHORT, AMD_SCRATCH_LOAD_DWORD };
+static const uint16_t mw_sst[3] = { AMD_SCRATCH_STORE_BYTE, AMD_SCRATCH_STORE_SHORT, AMD_SCRATCH_STORE_DWORD };
+static const uint16_t mw_dld[3] = { AMD_DS_READ_U8, AMD_DS_READ_U16, AMD_DS_READ_B32 };
+static const uint16_t mw_dst[3] = { AMD_DS_WRITE_B8, AMD_DS_WRITE_B16, AMD_DS_WRITE_B32 };
+
 static void isel_load(uint32_t idx, const bir_inst_t *I, int div)
 {
+    int mw = memw(bir_type_width(I->type));
     /* ops[0] = address */
     uint32_t ptr_type = 0;
     uint16_t sbase = 0xFFFF;
@@ -1590,17 +1750,17 @@ static void isel_load(uint32_t idx, const bir_inst_t *I, int div)
             ops[0] = mop_vreg_v((uint16_t)vr);
             ops[1] = voff;
             ops[2] = mop_sgpr(sbase);
-            emit_minst(AMD_GLOBAL_LOAD_DWORD, 1, 2, ops, 0);
+            emit_minst(mw_gld[mw], 1, 2, ops, 0);
         } else {
             moperand_t vaddr = ensure_vgpr(resolve_val(I->operands[0], div));
-            emit2(AMD_GLOBAL_LOAD_DWORD, mop_vreg_v((uint16_t)vr), vaddr, mop_imm(0));
+            emit2(mw_gld[mw], mop_vreg_v((uint16_t)vr), vaddr, mop_imm(0));
         }
         emit_wait_vm();
         break;
     }
     case BIR_AS_SHARED: {
         moperand_t vaddr = ensure_vgpr(resolve_val(I->operands[0], div));
-        emit2(AMD_DS_READ_B32, mop_vreg_v((uint16_t)vr), vaddr, mop_imm(0));
+        emit2(mw_dld[mw], mop_vreg_v((uint16_t)vr), vaddr, mop_imm(0));
         emit_wait_ds();
         break;
     }
@@ -1617,11 +1777,11 @@ static void isel_load(uint32_t idx, const bir_inst_t *I, int div)
             /* SADDR-only: scratch_load_dword vdst, off, sN offset:K */
             ops[1] = mop_sgpr(S.sgpr_scrfp);
             ops[2] = mop_imm(scr_off);
-            emit_minst(AMD_SCRATCH_LOAD_DWORD, 1, 2, ops, 0);
+            emit_minst(mw_sld[mw], 1, 2, ops, 0);
         } else {
             ops[1] = ensure_vgpr(resolve_val(I->operands[0], div));
             ops[2] = mop_imm(0);
-            emit_minst(AMD_SCRATCH_LOAD_DWORD, 1, 2, ops, 0);
+            emit_minst(mw_sld[mw], 1, 2, ops, 0);
         }
         emit_wait_vm();
         break;
@@ -1635,6 +1795,7 @@ static void isel_store(const bir_inst_t *I, int div)
 {
     /* BIR: store value, address — ops[0] = value, ops[1] = address */
     moperand_t val = resolve_val(I->operands[0], div);
+    int mw = valmw(I->operands[0]);
     uint32_t ptr_type = 0;
     uint16_t sbase = 0xFFFF;
     if (I->operands[1] != BIR_VAL_NONE && !BIR_VAL_IS_CONST(I->operands[1])) {
@@ -1656,12 +1817,12 @@ static void isel_store(const bir_inst_t *I, int div)
             moperand_t vaddr = ensure_vgpr(resolve_val(I->operands[1], div));
             ops[0] = vaddr; ops[1] = vval; ops[2] = mop_imm(0);
         }
-        emit_minst(AMD_GLOBAL_STORE_DWORD, 0, 3, ops, 0);
+        emit_minst(mw_gst[mw], 0, 3, ops, 0);
         break;
     }
     case BIR_AS_SHARED: {
         moperand_t vaddr = ensure_vgpr(resolve_val(I->operands[1], div));
-        emit0_2(AMD_DS_WRITE_B32, vaddr, ensure_vgpr(val));
+        emit0_2(mw_dst[mw], vaddr, ensure_vgpr(val));
         break;
     }
     case BIR_AS_PRIVATE: {
@@ -1677,12 +1838,12 @@ static void isel_store(const bir_inst_t *I, int div)
             ops[0] = ensure_vgpr(val);
             ops[1] = mop_sgpr(S.sgpr_scrfp);
             ops[2] = mop_imm(scr_off);
-            emit_minst(AMD_SCRATCH_STORE_DWORD, 0, 3, ops, 0);
+            emit_minst(mw_sst[mw], 0, 3, ops, 0);
         } else {
             ops[0] = ensure_vgpr(resolve_val(I->operands[1], div));
             ops[1] = ensure_vgpr(val);
             ops[2] = mop_imm(0);
-            emit_minst(AMD_SCRATCH_STORE_DWORD, 0, 3, ops, 0);
+            emit_minst(mw_sst[mw], 0, 3, ops, 0);
         }
         break;
     }
@@ -2272,9 +2433,50 @@ static void isel_ret(const bir_inst_t *I, int nops)
     }
 }
 
+/* A pointer is an SGPR pair and an offset. A phi or select of pointers keeps
+ * the pair when every way into it leads back to the same one. */
+#define PSB_MAX 64
+
+static uint16_t psbas(uint32_t idx)
+{
+    uint32_t stk[PSB_MAX], seen[PSB_MAX];
+    uint32_t sp = 0, ns = 0, g;
+    uint16_t sb = 0xFFFF;
+
+    stk[sp++] = idx;
+    for (g = 0; sp > 0 && g < PSB_MAX * 8; g++) {
+        uint32_t v = stk[--sp], lo, hi, st, k, j;
+        const bir_inst_t *I;
+
+        if (v >= S.bir->num_insts || v >= BIR_MAX_INSTS) return 0xFFFF;
+        if (S.amd->val_sbase[v] != 0xFFFF) {
+            if (sb != 0xFFFF && sb != S.amd->val_sbase[v]) return 0xFFFF;
+            sb = S.amd->val_sbase[v];
+            continue;
+        }
+        for (j = 0; j < ns && seen[j] != v; j++) ;
+        if (j < ns) continue;
+        if (ns == PSB_MAX) return 0xFFFF;
+        seen[ns++] = v;
+        I = &S.bir->insts[v];
+        if (I->op == BIR_PHI)         { lo = 1; hi = get_num_ops(I); st = 2; }
+        else if (I->op == BIR_SELECT) { lo = 1; hi = 3; st = 1; }
+        else if (I->op == BIR_GEP)    { lo = 0; hi = 1; st = 1; }
+        else return 0xFFFF;
+        for (k = lo; k < hi; k += st) {
+            uint32_t o = get_op(I, k);
+            if (BIR_VAL_IS_CONST(o) || o == BIR_VAL_NONE || sp == PSB_MAX) return 0xFFFF;
+            stk[sp++] = BIR_VAL_INDEX(o);
+        }
+    }
+    return sp == 0 ? sb : 0xFFFF;
+}
+
 static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
 {
     /* Emit pseudo-PHI, will be eliminated later */
+    uint16_t psb = bir_type_kind(I->type) == BIR_TYPE_PTR ? psbas(idx) : 0xFFFF;
+    if (psb != 0xFFFF) { S.amd->val_sbase[idx] = psb; div = 1; }
     uint32_t vr = map_bir_val(idx, div);
     uint32_t nops = get_num_ops(I);
     moperand_t ops[MINST_MAX_OPS];
@@ -2755,8 +2957,17 @@ static void isel_select(uint32_t idx, const bir_inst_t *I, int div)
     moperand_t cond  = resolve_val(I->operands[0], div);
     moperand_t vtrue = resolve_val(I->operands[1], div);
     moperand_t vfalse = resolve_val(I->operands[2], div);
+    uint16_t psb = bir_type_kind(I->type) == BIR_TYPE_PTR ? psbas(idx) : 0xFFFF;
+    if (psb != 0xFFFF) S.amd->val_sbase[idx] = psb;
     uint32_t vr = map_bir_val(idx, div);
+    uint32_t ex = BIR_VAL_NONE;
 
+    if (erfx(I, &ex)) {
+        S.amd->val_file[idx] = 1;
+        S.amd->reg_file[vr] = 1;
+        fun1(mop_vreg_v((uint16_t)vr), resolve_val(ex, 1), MC_ERF32);
+        return;
+    }
     if (div) {
         /* v_cmp_ne_u32 vcc, 0, cond; v_cndmask_b32 dst, false, true, vcc */
         moperand_t vcond = ensure_vgpr(cond);
@@ -3023,7 +3234,7 @@ static void w64_div(uint32_t idx, const bir_inst_t *I)
     o[1] = mop_vreg_v((uint16_t)hi);
     for (int k = 0; k < 4; k++) o[2 + k] = w64_h(I->operands[k / 2], k % 2);
     emit_minst(AMD_MCALL, 2, 4, o, (uint16_t)rt);
-    S.mf->mcall |= (uint8_t)(1u << rt);
+    S.mf->mcall |= (uint16_t)(1u << rt);
 }
 
 static int isel_w64(uint32_t idx, const bir_inst_t *I)
@@ -3044,6 +3255,92 @@ static int isel_w64(uint32_t idx, const bir_inst_t *I)
     if (!w64_i(I->type) || (S.is_kernel && amd_ph(idx))) return 0;
     if (w64_d(I->op) >= 0) w64_div(idx, I);
     return w64_d(I->op) >= 0 || w64_g(I->op);
+}
+
+/* A libm call that goes to a GCN routine leaves its long-hand formula with
+ * nothing reading it. Those instructions are marked here and never selected. */
+#define GON_MAX 64
+
+static uint8_t s_ucnt[BIR_MAX_INSTS];
+static uint8_t s_gone[BIR_MAX_INSTS];
+
+static void gdrop(uint32_t v)
+{
+    uint32_t stk[GON_MAX];
+    uint32_t sp = 0, g;
+
+    stk[sp++] = v;
+    for (g = 0; sp > 0 && g < GON_MAX * 4; g++) {
+        uint32_t o = stk[--sp], i, k, n;
+        const bir_inst_t *I;
+
+        if (BIR_VAL_IS_CONST(o) || o == BIR_VAL_NONE) continue;
+        i = BIR_VAL_INDEX(o);
+        if (i >= S.bir->num_insts || i >= BIR_MAX_INSTS) continue;
+        if (s_ucnt[i] == 255 || s_ucnt[i] == 0 || --s_ucnt[i] > 0) continue;
+        I = &S.bir->insts[i];
+        if (I->op != BIR_FADD && I->op != BIR_FSUB && I->op != BIR_FMUL && I->op != BIR_FDIV
+            && I->op != BIR_EXP2 && I->op != BIR_LOG2 && I->op != BIR_FABS && I->op != BIR_FCMP) continue;
+        s_gone[i] = 1;
+        n = get_num_ops(I);
+        for (k = 0; k < n && sp < GON_MAX; k++) stk[sp++] = get_op(I, k);
+    }
+}
+
+static void gkeep(uint32_t v)
+{
+    uint32_t i = BIR_VAL_INDEX(v);
+
+    if (!BIR_VAL_IS_CONST(v) && v != BIR_VAL_NONE && i < S.bir->num_insts && i < BIR_MAX_INSTS
+        && s_ucnt[i] < 255) s_ucnt[i]++;
+}
+
+static void fgone(const bir_func_t *F)
+{
+    const bir_module_t *M = S.bir;
+
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        memset(&s_ucnt[B->first_inst], 0, B->num_insts);
+        memset(&s_gone[B->first_inst], 0, B->num_insts);
+    }
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+            const bir_inst_t *I = &M->insts[B->first_inst + ii];
+            uint32_t n = get_num_ops(I);
+            for (uint32_t k = 0; k < n; k++) {
+                uint32_t o = get_op(I, k), v = BIR_VAL_INDEX(o);
+                if (BIR_VAL_IS_CONST(o) || o == BIR_VAL_NONE) continue;
+                if (v < M->num_insts && v < BIR_MAX_INSTS && s_ucnt[v] < 255) s_ucnt[v]++;
+            }
+        }
+    }
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        for (uint32_t ii = 0; ii < B->num_insts; ii++) {
+            const bir_inst_t *I = &M->insts[B->first_inst + ii];
+            const bir_inst_t *m, *lg;
+            uint32_t x = BIR_VAL_NONE;
+
+            if (I->op == BIR_FDIV && tanhx(I, &x)) {
+                gkeep(x); gdrop(I->operands[0]); gdrop(I->operands[1]);
+            } else if (m1x(I, &x) >= 0) {
+                gkeep(x); gdrop(I->operands[0]);
+            } else if (I->op == BIR_SELECT && erfx(I, &x)) {
+                gkeep(x); gdrop(I->operands[0]); gdrop(I->operands[1]); gdrop(I->operands[2]);
+            } else if (I->op == BIR_EXP2 || I->op == BIR_SIN || I->op == BIR_COS) {
+                m = finst(I->operands[0], BIR_FMUL);
+                if (m == NULL) continue;
+                lg = I->op == BIR_EXP2 ? finst(m->operands[1], BIR_LOG2) : NULL;
+                if (fcis(m->operands[1], I->op == BIR_EXP2 ? 1.4426950408889634 : 0.15915494309189535)) {
+                    gkeep(m->operands[0]); gdrop(I->operands[0]);
+                } else if (lg != NULL) {
+                    gkeep(m->operands[0]); gkeep(lg->operands[0]); gdrop(I->operands[0]);
+                }
+            }
+        }
+    }
 }
 
 static void isel_function(uint32_t fi)
@@ -3120,6 +3417,7 @@ static void isel_function(uint32_t fi)
     /* Divergence analysis for this function */
     divergence_analysis(F, n_exec);
     use_cnt(F);
+    fgone(F);
 
     /* Create machine function */
     if (A->num_mfuncs >= AMD_MAX_MFUNCS) {
@@ -3222,10 +3520,27 @@ static void isel_function(uint32_t fi)
            First block of kernel only — like saving the black box before takeoff.
            Only save dims the kernel actually uses (max_dim). */
         if (bi == 0 && S.is_kernel) {
+            /* gfx90a, gfx94x, gfx11 and gfx12 launch with x, y and z packed ten bits each into v0 */
+            int pk = S.amd->target != AMD_TARGET_GFX1010 && S.amd->target != AMD_TARGET_GFX1030;
+            moperand_t raw = mop_vgpr(0);
+            if (pk) {
+                raw = mop_vreg_v((uint16_t)new_vreg(1));
+                emit1(AMD_V_MOV_B32, raw, mop_vgpr(0));
+            }
             for (uint32_t d = 0; d <= (uint32_t)S.max_dim && d < 3; d++) {
+                moperand_t t = raw;
                 S.saved_tid[d] = new_vreg(1);
-                emit1(AMD_V_MOV_B32, mop_vreg_v((uint16_t)S.saved_tid[d]),
-                      mop_vgpr((uint16_t)d));
+                if (!pk) {
+                    emit1(AMD_V_MOV_B32, mop_vreg_v((uint16_t)S.saved_tid[d]),
+                          mop_vgpr((uint16_t)d));
+                    continue;
+                }
+                if (d > 0) {
+                    uint32_t sh = new_vreg(1);
+                    emit2(AMD_V_LSHRREV_B32, mop_vreg_v((uint16_t)sh), mop_imm((int32_t)(10 * d)), t);
+                    t = mop_vreg_v((uint16_t)sh);
+                }
+                emit2(AMD_V_AND_B32, mop_vreg_v((uint16_t)S.saved_tid[d]), mop_imm(0x3ff), t);
             }
 
             /* Scratch frame pointer: SADDR for scratch_load/store.
@@ -3244,6 +3559,7 @@ static void isel_function(uint32_t fi)
             const bir_inst_t *I = &M->insts[idx];
             int div = is_divergent(idx);
 
+            if (idx < BIR_MAX_INSTS && s_gone[idx]) continue;
             if (isel_w64(idx, I)) continue;
 
             switch (I->op) {
@@ -3522,7 +3838,7 @@ int amdgpu_compile(const bir_module_t *bir, amd_module_t *amd)
     /* Resource plan: scan BIR, print kernel summaries */
     amd_rplan(amd);
 
-    for (uint32_t i = 0; i < 4; i++) amd_mdel(S.rtn[i]);
+    for (uint32_t i = 0; i < 5; i++) amd_mdel(S.rtn[i]);
 
     return S.had_error ? BC_ERR_AMDGPU : BC_OK;
 }
