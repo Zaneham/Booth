@@ -137,6 +137,8 @@ Booth — Changelog
 - #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
 - #280: 64-bit integer divides on AMD call a routine in assembly
   (Zane Hambly, 2026-12-28)
+- #459: on Metal, a negative constant in a compare, a divide or an index is no
+  longer read as a large positive number (Hoo Kang Wei, 2026-12-29)
 
 ### Tenstorrent
 

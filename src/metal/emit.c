@@ -477,6 +477,44 @@ static int mt_val(metal_module_t *mm, uint32_t v)
     return mt_wfmt(mm, "v%u", (unsigned)idx);
 }
 
+/* The ops that read a constant's sign, or need it to fit its type. The rest
+ * print it as recorded, since signed overflow is undefined in Metal. */
+
+static int mt_sgnd(const bir_inst_t *I)
+{
+    switch (I->op) {
+    case BIR_SDIV: case BIR_SREM: case BIR_ASHR:
+    case BIR_SEXT: case BIR_SITOFP: case BIR_BITCAST:
+    case BIR_GEP: case BIR_CLZ: case BIR_BREV:
+        return 1;
+    case BIR_ICMP:
+        return I->subop < BIR_ICMP_ULT;
+    default:
+        return 0;
+    }
+}
+
+static int mt_opnd(metal_module_t *mm, const bir_inst_t *I, uint32_t k)
+{
+    const bir_module_t *M = mm->bir;
+    uint32_t v = I->operands[k], ci = BIR_VAL_INDEX(v), w;
+    const bir_const_t *C;
+    int64_t top, x;
+
+    if (v == BIR_VAL_NONE || !BIR_VAL_IS_CONST(v) || ci >= M->num_consts
+        || !mt_sgnd(I)) return mt_val(mm, v);
+    C = &M->consts[ci];
+    if (C->kind != BIR_CONST_INT || C->type >= M->num_types)
+        return mt_val(mm, v);
+    w = M->types[C->type].width;
+    if (w < 2 || w > 32) return mt_val(mm, v);
+
+    top = (int64_t)1 << (w - 1);
+    x = ((C->d.ival & (2 * top - 1)) ^ top) - top;
+    if (x == INT32_MIN) return mt_wstr(mm, "(-2147483647 - 1)");
+    return mt_wfmt(mm, "%lld", (long long)x);
+}
+
 /* Lay down the current indent, four spaces a rung. Structured output earns
  * its keep by looking structured, and nothing says "a machine gave up here"
  * quite like a wall of statements all jammed against the left margin. */
@@ -513,11 +551,11 @@ static int mt_lhs(metal_module_t *mm, uint32_t gi)
     return mt_wfmt(mm, "v%u = ", (unsigned)gi);
 }
 
-static int mtufn(metal_module_t *mm, uint32_t gi, const char *fn, uint32_t a)
+static int mtufn(metal_module_t *mm, uint32_t gi, const char *fn)
 {
     if (!mt_lhs(mm, gi)) return 0;
     if (!mt_wfmt(mm, "%s(", fn)) return 0;
-    if (!mt_val(mm, a)) return 0;
+    if (!mt_opnd(mm, &mm->bir->insts[gi], 0)) return 0;
     return mt_wstr(mm, ");\n");
 }
 
@@ -567,22 +605,22 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
     case BIR_LSHR: case BIR_ASHR: bop = ">>"; goto bin;
     bin:
         if (!mt_lhs(mm, gi)) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         if (!mt_wfmt(mm, " %s ", bop)) return 0;
-        if (!mt_val(mm, I->operands[1])) return 0;
+        if (!mt_opnd(mm, I, 1)) return 0;
         return mt_wstr(mm, ";\n");
 
     case BIR_ICMP: case BIR_FCMP:
         if (!mt_lhs(mm, gi)) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         if (!mt_wfmt(mm, " %s ", mt_cmpop(I->subop))) return 0;
-        if (!mt_val(mm, I->operands[1])) return 0;
+        if (!mt_opnd(mm, I, 1)) return 0;
         return mt_wstr(mm, ";\n");
 
-    case BIR_POPCOUNT: return mtufn(mm, gi, "popcount", I->operands[0]);
-    case BIR_CTZ:      return mtufn(mm, gi, "ctz", I->operands[0]);
-    case BIR_CLZ:      return mtufn(mm, gi, "clz", I->operands[0]);
-    case BIR_BREV:     return mtufn(mm, gi, "reverse_bits", I->operands[0]);
+    case BIR_POPCOUNT: return mtufn(mm, gi, "popcount");
+    case BIR_CTZ:      return mtufn(mm, gi, "ctz");
+    case BIR_CLZ:      return mtufn(mm, gi, "clz");
+    case BIR_BREV:     return mtufn(mm, gi, "reverse_bits");
     case BIR_UMULHI:   return mtbfn(mm, gi, "mulhi",
                                     I->operands[0], I->operands[1]);
 
@@ -632,14 +670,14 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         if (!mt_wstr(mm, "(")) return 0;
         if (!mt_etype(mm, I->type)) return 0;
         if (!mt_wstr(mm, ")(")) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         return mt_wstr(mm, ");\n");
     case BIR_BITCAST:
         if (!mt_lhs(mm, gi)) return 0;
         if (!mt_wstr(mm, "as_type<")) return 0;
         if (!mt_etype(mm, I->type)) return 0;
         if (!mt_wstr(mm, ">(")) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         return mt_wstr(mm, ");\n");
 
     /* memory */
@@ -663,7 +701,7 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         }
         if (I->num_operands >= 2) {
             if (!mt_wstr(mm, " + (")) return 0;
-            if (!mt_val(mm, I->operands[1])) return 0;
+            if (!mt_opnd(mm, I, 1)) return 0;
             if (!mt_wstr(mm, ")")) return 0;
         }
         return mt_wstr(mm, ";\n");
