@@ -878,7 +878,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                         }
                         if (pc != 0xFFFF) { rs_col[w] = pc; s_used[pc] = 1; }
                     } else {
-                        for (uint16_t r = 0; r < vgpr_ceil; r++) {
+                        for (uint16_t r = F->vlow; r < vgpr_ceil; r++) {
                             if (!v_used[r]) { pc = r; break; }
                         }
                         if (pc != 0xFFFF) { rs_col[w] = pc; v_used[pc] = 1; }
@@ -897,7 +897,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                         if (!s_used[r]) { color = r; break; }
                     }
                 } else {
-                    for (uint16_t r = 0; r < vgpr_ceil; r++) {
+                    for (uint16_t r = F->vlow; r < vgpr_ceil; r++) {
                         if (!v_used[r]) { color = r; break; }
                     }
                 }
@@ -947,7 +947,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
     F->num_sgprs = max_sgpr;
     if (F->is_kernel && F->num_sgprs < F->first_alloc_sgpr)
         F->num_sgprs = F->first_alloc_sgpr;
-    F->num_vgprs = max_vgpr;
+    F->num_vgprs = max_vgpr > F->vlow ? max_vgpr : F->vlow;
     if (F->uses_mfma && F->num_vgprs < RA_MFMA_HI) F->num_vgprs = RA_MFMA_HI;
 
     return n_spill;

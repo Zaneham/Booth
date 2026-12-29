@@ -82,6 +82,7 @@ static minst_t       s_output[AMD_MAX_MINSTS];
  * particular register arrived yet."  Wisdom is retrospective. */
 static uint8_t       s_vmem_pending[SCHED_MAX_KEYS];
 static uint8_t       s_has_vmem_store;  /* VMEM store in flight */
+static uint8_t       s_vread[AMD_MAX_VREGS];  /* somebody reads this vreg */
 
 /* ---- Instruction classification ---- */
 
@@ -270,6 +271,11 @@ static void track_use(uint32_t key, uint16_t i)
 {
     if (s_last_def[key] != 0xFFFF)
         add_edge(s_last_def[key], i);
+    /* A physical VGPR or VCC is written again and again, and the next write
+     * only looks at the last use, so the uses before it stay in order. */
+    if (key >= PHYS_VGPR_KEY(0) && key < SCHED_PHYS &&
+        s_last_use[key] != 0xFFFF && s_last_use[key] != i)
+        add_edge(s_last_use[key], i);
     s_last_use[key] = i;
 }
 
@@ -354,6 +360,8 @@ static int build_dag(uint16_t n)
                  * conservatively track the second register too. */
                 if (mop->kind == MOP_SGPR)
                     track_use(PHYS_SGPR_KEY(mop->reg_num + 1), i);
+                for (uint32_t h = 1; mop->kind == MOP_VGPR && h < mop->nreg; h++)
+                    track_use(PHYS_VGPR_KEY(mop->reg_num + h), i);
             }
         }
 
@@ -362,6 +370,8 @@ static int build_dag(uint16_t n)
             const moperand_t *mop = &mi->operands[d];
             if (is_trackable(mop))
                 track_def(op_key(mop), i);
+            for (uint32_t h = 1; mop->kind == MOP_VGPR && h < mop->nreg; h++)
+                track_def(PHYS_VGPR_KEY(mop->reg_num + h), i);
         }
 
         /* 64-bit scalar ops define consecutive physical SGPRs */
@@ -488,6 +498,50 @@ static uint16_t emit_wait(uint16_t pos, int kind, amd_target_t target)
 }
 
 /* ---- Schedule one basic block ---- */
+
+static void note_reads(const amd_module_t *A)
+{
+    memset(s_vread, 0, sizeof s_vread);
+    for (uint32_t i = 0; i < A->num_minsts; i++) {
+        const minst_t *mi = &A->minsts[i];
+        for (uint32_t u = mi->num_defs; u < (uint32_t)mi->num_defs + mi->num_uses && u < MINST_MAX_OPS; u++) {
+            const moperand_t *o = &mi->operands[u];
+            if ((o->kind == MOP_VREG_S || o->kind == MOP_VREG_V) && o->reg_num < AMD_MAX_VREGS)
+                s_vread[o->reg_num] = 1;
+        }
+    }
+}
+
+/* Nobody waits for a load that nobody reads, and its register goes straight
+ * to someone else, so it has to be waited for where it stands. */
+static int dead_load(uint16_t i)
+{
+    const moperand_t *d = &s_stripped[i].operands[0];
+
+    return s_nodes[i].is_load && s_stripped[i].num_defs > 0
+        && (d->kind == MOP_VREG_S || d->kind == MOP_VREG_V)
+        && d->reg_num < AMD_MAX_VREGS && !s_vread[d->reg_num];
+}
+
+/* A physical pair can be loaded more than once in a block, so a register
+ * answers to the last load issued and not to the last one in the block. */
+static void note_load(uint16_t i)
+{
+    const minst_t *mi = &s_stripped[i];
+    int np;
+
+    if (!s_nodes[i].is_load) return;
+    for (uint8_t d = 0; d < mi->num_defs; d++) {
+        if (is_trackable(&mi->operands[d])) {
+            uint32_t k = op_key(&mi->operands[d]);
+            if (k < s_nkey) s_vreg_load[k] = i;
+        }
+    }
+    if (mi->num_defs == 0 || mi->operands[0].kind != MOP_SGPR) return;
+    np = mi->op == AMD_S_LOAD_DWORDX2 ? 2 : mi->op == AMD_S_LOAD_DWORDX4 ? 4 : 1;
+    for (int k = 1; k < np; k++)
+        s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + (uint32_t)k)] = i;
+}
 
 /* Takes input instructions and count, writes scheduled output to s_final.
  * Returns number of output instructions. Returns 0 if the block was
@@ -618,30 +672,6 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
 
     /* Step 4: Re-insert waits */
     memset(s_vreg_load, 0xFF, s_nkey * sizeof(s_vreg_load[0]));
-    for (uint16_t i = 0; i < sn; i++) {
-        if (s_nodes[i].is_load) {
-            const minst_t *mi = &s_stripped[i];
-            for (uint8_t d = 0; d < mi->num_defs; d++) {
-                if (is_trackable(&mi->operands[d])) {
-                    uint32_t k = op_key(&mi->operands[d]);
-                    if (k < s_nkey)
-                        s_vreg_load[k] = i;
-                }
-            }
-            /* Multi-dword loads define consecutive physical SGPRs */
-            uint16_t lop = mi->op;
-            if (lop == AMD_S_LOAD_DWORDX2 && mi->num_defs > 0 &&
-                mi->operands[0].kind == MOP_SGPR)
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 1)] = i;
-            if (lop == AMD_S_LOAD_DWORDX4 && mi->num_defs > 0 &&
-                mi->operands[0].kind == MOP_SGPR) {
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 1)] = i;
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 2)] = i;
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 3)] = i;
-            }
-        }
-    }
-
     memset(s_load_waited, 0, (size_t)sn);
     memset(s_load_out, 0, (size_t)sn);
     memset(s_vmem_pending, 0, s_nkey);
@@ -735,7 +765,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
 
         if (fn >= SCHED_MAX_BLOCK * 2) return 0;
         s_final[fn++] = *mi;
-        if (orig < sn) s_load_out[orig] = 1;
+        if (orig < sn) { s_load_out[orig] = 1; note_load(orig); }
 
         /* Note which VGPRs this instruction owes us.
          * We'll collect when someone tries to read them. */
@@ -750,6 +780,22 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
         }
         if (is_vmem_store(mi->op))
             s_has_vmem_store = 1;
+
+        if (orig < sn && dead_load(orig)) {
+            uint8_t wk = s_nodes[orig].wait_kind;
+            fn = emit_wait(fn, wk, target);
+            if (wk == WAIT_SMEM) smem_fly = 0;
+            if (wk == WAIT_VMEM) {
+                memset(s_vmem_pending, 0, s_nkey);
+                s_has_vmem_store = 0;
+            }
+            for (uint16_t p = 0; p <= i; p++) {
+                uint16_t oi = s_order[p];
+                if (oi < sn && s_nodes[oi].is_load && s_nodes[oi].wait_kind == wk)
+                    s_load_waited[oi] = 1;
+            }
+            continue;
+        }
 
         /* GFX942 errata: >11 outstanding SMEM loads causes
          * MEMORY_APERTURE_VIOLATION. Drain periodically. */
@@ -807,6 +853,7 @@ void amdgpu_sched(amd_module_t *A)
 {
     uint32_t out_pos = 0;
 
+    note_reads(A);
     s_nkey = SCHED_PHYS + (A->vreg_count < AMD_MAX_VREGS ? A->vreg_count : AMD_MAX_VREGS);
     for (uint32_t bi = 0; bi < A->num_mblocks; bi++) {
         mblock_t *blk = &A->mblocks[bi];

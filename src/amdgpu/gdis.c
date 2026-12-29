@@ -453,7 +453,8 @@ static int dvop3(const uint32_t *w, minst_t *mi)
 
     mi->op = gop(AMD_FMT_VOP3, (w[0] >> 16) & 0x3FF);
     two = mi->op == AMD_V_MUL_LO_U32 || mi->op == AMD_V_MUL_HI_U32
-       || mi->op == AMD_V_BCNT_U32_B32;
+       || mi->op == AMD_V_BCNT_U32_B32 || mi->op == AMD_V_MBCNT_LO_U32_B32
+       || mi->op == AMD_V_MBCNT_HI_U32_B32;
     if (mi->op == AMD_V_DIV_SCALE_F32) {
         if ((w[0] & 0x8000u) != 0 || ((w[1] >> 27) & 3u) != 0) return 0;
         mi->flags = (uint16_t)((w[1] >> 29) * AMD_FLAG_NEG0);

@@ -6995,6 +6995,10 @@ static const char *rpitg(const char *src, const char *stem, const char *tgt)
     n = fread(txt, 1, sizeof txt - 1, g);
     fclose(g);
     txt[n] = '\0';
+    for (char *r = txt, *w = txt; ; r++) {
+        if (*r != '\r') *w++ = *r;
+        if (*r == '\0') break;
+    }
     return txt;
 }
 
@@ -7345,14 +7349,26 @@ static void rpi357(void)
 }
 TH_REG("rpi", 357, "a pointer and its base carry into an i64", rpi357)
 
+static int rpict(const char *p, const char *w)
+{
+    int n = 0;
+
+    for (int k = 0; p != NULL && k < 4096 && (p = strstr(p, w)) != NULL; k++) {
+        n++;
+        p += strlen(w);
+    }
+    return n;
+}
+
 static void rpi358(void)
 {
     const char *p = rpitg(
         "__global__ void k(long long *o, int **a){ int i = threadIdx.x; o[i] = (long long)a[i]; }\n",
         "rpi358", "gfx942");
 
-    CHEQ(p, NULL);
-    CHNE(strstr(obuf, "ptrtoint on a 64-bit integer"), NULL);
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "global_load_dword"), 2);
+    CHEQ(rpict(p, "global_store_dword"), 2);
     p = rpitg(
         "__global__ void k(long long *o, int *a){ int i = threadIdx.x; o[i] = (long long)(a + (i - 5)); }\n",
         "rpi358", "gfx942");
@@ -7491,3 +7507,413 @@ static void rpi362(void)
     PASS();
 }
 TH_REG("rpi", 362, "a spill in one kernel leaves the next alone", rpi362)
+
+static void rpi364(void)
+{
+    static const char *const bd[] = {
+        "for (i = 0; i < 64; i++) { if (a[t] == i) break; s += b[i]; }",
+        "for (i = 0; i < 64; i++) { if (a[t] == i) break; s += b[i]; if (s > b[t]) break; s ^= i; }",
+        "for (i = 0; i < 64; i++) { if (b[t + i] & 1) { if (a[t] < i) break; s += 3; } s += b[i]; }",
+        "for (i = 0; i < a[t]; i++) { if (b[i] & 1) continue; if (b[i] == t) return; s += i; }",
+    };
+    static char src[1024];
+
+    for (int k = 0; k < 4; k++) {
+        const char *p;
+        snprintf(src, sizeof src,
+                 "__global__ void k(int *a, int *b, int *o){ int t = threadIdx.x, s = 0, i;\n%s\no[t] = s * 100 + i; }\n",
+                 bd[k]);
+        p = rpitg(src, "rpi364", "gfx942");
+        CHNE(p, NULL);
+        CHEQ(rpict(p, "s_cbranch_execnz"), 1);
+        CHEQ(rpict(p, "s_endpgm"), 1);
+        CHNE(rpitg(src, "rpi364", "gfx90a"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 364, "a lane leaves a loop on its own", rpi364)
+
+static void rpi365(void)
+{
+    const char *p = rpitg(
+        "__global__ void k(int *a, int *b, int *o){ int t = threadIdx.x, s = 0;\n"
+        "for (int i = 0; i < 9; i++) for (int j = 0; j < 9; j++) { if (a[t] == j) break; if (b[t] < i) break; s += j; }\n"
+        "o[t] = s; }\n", "rpi365", "gfx942");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "s_cbranch_execnz"), 2);
+    PASS();
+}
+TH_REG("rpi", 365, "a break keeps to its own loop", rpi365)
+
+static void rpi366(void)
+{
+    static const char *const tg[] = { "gfx1030", "gfx1100", "gfx1200" };
+    const char *src =
+        "__global__ void k(int *a, int *b, int *o){ int t = threadIdx.x, s = 0;\n"
+        "for (int i = 0; i < 64; i++) { if (a[t] == i) break; s += b[i]; } o[t] = s; }\n";
+
+    for (int k = 0; k < 3; k++) {
+        CHEQ(rpitg(src, "rpi366", tg[k]), NULL);
+        CHNE(strstr(obuf, "E541"), NULL);
+        CHNE(strstr(obuf, "a per-lane break out of a loop"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 366, "a per-lane break still refuses on RDNA", rpi366)
+
+static void rpi367(void)
+{
+    const char *p = rpitg(
+        "__constant__ int tab[8] = {3,1,4,1,5,9,2,6};\n"
+        "__global__ void k(int *a, int *b, int *o){ int t = threadIdx.x, s = b[t];\n"
+        "if (a[t] & 1) { s += tab[a[t] & 7]; if (a[t] & 2) s += tab[b[t] & 7] * 100; s += 1000; }\n"
+        "o[t] = s; }\n", "rpi367", "gfx942");
+    const char *q = p;
+    int n = 0;
+
+    CHNE(p, NULL);
+    while (q && (q = strstr(q, "s_and_saveexec_b64 s[")) != NULL) {
+        char w[64], r[16];
+        q += strlen("s_and_saveexec_b64 ");
+        CHEQ(sscanf(q, "%15[^,]", r), 1);
+        snprintf(w, sizeof w, "s_load_dwordx2 %s,", r);
+        CHEQ(strstr(q, w), NULL);
+        n++;
+    }
+    CHEQ(n, 2);
+    PASS();
+}
+TH_REG("rpi", 367, "a table address leaves the saved EXEC alone", rpi367)
+
+static void rpi368(void)
+{
+    const char *p = rpitg(
+        "__global__ void k(int *a, int *w, int *o){ int t = threadIdx.x, i = 0;\n"
+        "while (atomicAdd(&w[t], 1) < a[t]) i++; o[t] = i; }\n", "rpi368", "gfx942");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "atomic_add"), 1);
+    CHEQ(rpict(p, "s_cbranch_execnz"), 1);
+    PASS();
+}
+TH_REG("rpi", 368, "a lane out of a loop runs no more atomics", rpi368)
+
+static void rpi369(void)
+{
+    const char *p = rpitg(
+        "__global__ void k(int *a, int *b, int *o){ int t = threadIdx.x, s = 1;\n"
+        "switch (a[t] & 3) { case 0: s = b[t]; break; case 1: s = b[t] * 3; break; default: s = 7; }\n"
+        "if (s > 9) { if (b[t] & 1) return; s++; } o[t] = s; }\n", "rpi369", "gfx942");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "s_endpgm"), 1);
+    PASS();
+}
+TH_REG("rpi", 369, "a switch and a return go lane by lane", rpi369)
+
+
+/* A kernel of np u64 parameters, each summed, beside the given body. */
+static const char *rpinp(char *b, size_t cap, int np, const char *body)
+{
+    size_t n = 0;
+    int w = snprintf(b, cap, "typedef unsigned long long U; __global__ void k(U *o, U *z");
+
+    for (int j = 0; j < np && w > 0 && (n += (size_t)w) < cap; j++)
+        w = snprintf(b + n, cap - n, ", U p%d", j);
+    if (w < 0 || n >= cap) return NULL;
+    n = strlen(b);
+    w = snprintf(b + n, cap - n, "){ int i = threadIdx.x; U s = z[i], q = 0;\n%s\n s = q;\n", body);
+    for (int j = 0; j < np && w > 0 && (n += (size_t)w) < cap; j++)
+        w = snprintf(b + n, cap - n, " s = s * 3 + p%d;\n", j);
+    if (w < 0 || n >= cap) return NULL;
+    n = strlen(b);
+    w = snprintf(b + n, cap - n, " o[i] = s; }\n");
+    return w > 0 && n + (size_t)w < cap ? b : NULL;
+}
+
+static void rpi377(void)
+{
+    static char b[8192];
+    const char *src = rpinp(b, sizeof b, 40, " q = s / p39 + s % p38 + (U)((long long)s / (long long)p37);");
+    const char *p;
+
+    CHNE(src, NULL);
+    p = rpitg(src, "rpi377", "gfx942");
+    CHNE(p, NULL);
+    if (p) {
+        CHNE(strstr(p, "s_load_dwordx2 s[84:85]"), NULL);
+        CHNE(strstr(p, "s_load_dwordx2 s[90:91]"), NULL);
+        CHEQ(strstr(p, "s_load_dwordx2 s[86:87]"), NULL);
+        CHEQ(strstr(p, "s_load_dwordx2 s[88:89]"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 377, "parameters step over the millicode registers", rpi377)
+
+static void rpi378(void)
+{
+    static char b[8192];
+    const char *src = rpinp(b, sizeof b, 30,
+        " if (i & 1) { q = s / p29; if (i & 2) { q += s % p28; if (i & 4) q ^= s / p27; else q += p0; }"
+        " else q += p1; }\n for (int k = 0; k < (i & 7); k++) q += (s >> 3) % (p26 + k);");
+    const char *p, *r;
+
+    CHNE(src, NULL);
+    p = rpitg(src, "rpi378", "gfx942");
+    CHNE(p, NULL);
+    if (p) {
+        r = strstr(p, "scratch_load_dword");
+        CHNE(r, NULL);
+        if (r) r = strchr(r, '\n');
+        CHNE(r, NULL);
+        if (r) CHEQ(strncmp(r + 1 + strspn(r + 1, " "), "s_waitcnt vmcnt(0)", 18), 0);
+    }
+    PASS();
+}
+TH_REG("rpi", 378, "a spill reload is not itself spilled", rpi378)
+
+static void rpi379(void)
+{
+    static char b[8192];
+    const char *src = rpinp(b, sizeof b, 48, " q = s;");
+    const char *p;
+
+    CHNE(src, NULL);
+    p = rpitg(src, "rpi379", "gfx942");
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "scalar registers"), NULL);
+    PASS();
+}
+TH_REG("rpi", 379, "parameters past the SGPRs refuse by name", rpi379)
+
+static void rpi387(void)
+{
+    const char *src =
+        "__global__ void quiet(int *a, int n){ a[threadIdx.x] = n + blockDim.x; }\n"
+        "__global__ void loud(int *a, int n){ printf(\"%d\\n\", a[threadIdx.x] + n + blockDim.x); }\n";
+    const char *p = rpitg(src, "rpi387", "gfx942");
+    const char *q, *l;
+
+    CHNE(p, NULL);
+    if (p) {
+        q = strstr(p, ".k_args quiet");
+        l = strstr(p, ".k_args loud");
+        CHNE(q, NULL);
+        CHNE(l, NULL);
+        CHNE(strstr(p, "offset:40 size:8 kind:hidden_printf_buffer"), NULL);
+        if (q && l) {
+            const char *h = strstr(q, "hidden_printf_buffer");
+            CHECK(l > q ? h > l : strstr(h ? h + 1 : q, "hidden_printf_buffer") == NULL);
+        }
+    }
+    PASS();
+}
+TH_REG("rpi", 387, "only a kernel that prints gets a buffer", rpi387)
+
+static void rpi388(void)
+{
+    static const char *const bad[][2] = {
+        { "printf(\"%f\\n\", (double)a[0] * 2.0);", "straight from a float" },
+        { "printf(\"%d %d\\n\", 1);", "fewer arguments" },
+        { "printf(\"%d\\n\", a[0]);", "does not fit" },
+        { "printf(\"%n\\n\", a);", "conversion" },
+        { "printf(s);", "string literal" }
+    };
+    char src[256];
+
+    for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+        snprintf(src, sizeof src, "__global__ void k(float *a, const char *s){ %s }\n", bad[k][0]);
+        CHEQ(rpitg(src, "rpi388", "gfx942"), NULL);
+        CHNE(strstr(obuf, "E541"), NULL);
+        CHNE(strstr(obuf, bad[k][1]), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 388, "printf refuses what it cannot print", rpi388)
+
+static void rpi389(void)
+{
+    const char *src =
+        "__global__ void k(int *a){ int i = threadIdx.x;\n"
+        "  if (i & 1) a[i] = 1;\n"
+        "  printf(\"one %d\\n\", i); printf(\"two %d\\n\", i); printf(\"three\\n\"); }\n";
+    const char *p = rpitg(src, "rpi389", "gfx942");
+    int n = 0;
+
+    CHNE(p, NULL);
+    for (int g = 0; p && g < 64; g++) {
+        const char *a, *w, *l;
+        p = strstr(p, "s_getpc_b64");
+        if (!p) break;
+        l = strstr(p, "s_load_dwordx2");
+        CHNE(l, NULL);
+        if (!l) break;
+        w = strstr(l, "s_waitcnt lgkmcnt(0)");
+        a = strstr(l, "global_atomic_add");
+        CHECK(w != NULL && a != NULL && w < a);
+        n++;
+        p = l;
+    }
+    CHEQ(n, 3);
+    PASS();
+}
+TH_REG("rpi", 389, "a register loaded twice is waited for twice", rpi389)
+
+static void rpi390(void)
+{
+    static const char *const at[] = { " offset:8\n", " offset:12\n", " offset:16\n", " offset:24\n", " offset:32\n",
+                                      " offset:36\n", " offset:40\n", " offset:48\n", " offset:52\n" };
+    const char *src =
+        "__global__ void k(int *a, long long q, float f){ int i = threadIdx.x;\n"
+        "  printf(\"%d %lld %d %f\\n\", i, q, a[i], f); }\n";
+    const char *p = rpitg(src, "rpi390", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) {
+        for (size_t k = 0; k < sizeof at / sizeof at[0]; k++) CHNE(strstr(p, at[k]), NULL);
+        CHEQ(strstr(p, " offset:28\n"), NULL);
+        CHEQ(strstr(p, " offset:44\n"), NULL);
+        CHNE(strstr(p, "s_and_saveexec_b64"), NULL);
+        CHNE(strstr(p, "s_andn2_b64 exec"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 390, "printf packs its arguments as a C struct", rpi390)
+
+static void rpi380(void)
+{
+    const char *p = rpitg("struct S { int a, b, c, d; };\n"
+        "__global__ void k(S *a, S *b, int i){ b[i] = a[i]; }\n", "rpi380", "gfx942");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "global_load_dword"), 4);
+    CHEQ(rpict(p, "global_store_dword"), 4);
+    p = rpitg("struct T { char c[3]; };\n"
+        "__global__ void k(T *a, T *b, int i){ b[i] = a[i]; }\n", "rpi380", "gfx942");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "global_store_dword"), 0);
+    CHEQ(rpict(p, "global_store_short") + rpict(p, "global_store_byte"), 3);
+    PASS();
+}
+TH_REG("rpi", 380, "a struct is copied whole", rpi380)
+
+static void rpi381(void)
+{
+    char want[64];
+    const char *q, *p = rpitg("static const __device__ int t[4] = {1, 2, 3, 4};\n"
+        "__global__ void k(int *a, int *o){ int i = threadIdx.x; if (a[i] > 3) o[i] = t[i & 3]; }\n", "rpi381", "gfx942");
+    int lo = -1, hi = -1;
+
+    CHNE(p, NULL);
+    q = strstr(p, "s[0:1], 16");
+    CHNE(q, NULL);
+    while (q > p && *q != '\n') q--;
+    CHEQ(sscanf(q, " s_load_dwordx2 s[%d:%d]", &lo, &hi), 2);
+    snprintf(want, sizeof want, "saveexec_b64 s[%d:%d]", lo, hi);
+    CHNE(strstr(p, "saveexec_b64"), NULL);
+    CHEQ(strstr(p, want), NULL);
+    PASS();
+}
+TH_REG("rpi", 381, "a table pointer misses the EXEC save", rpi381)
+
+static void rpi382(void)
+{
+    const char *p = rpitg("struct S { int a[5]; };\n"
+        "__global__ void k(S s, int *o){ int i = threadIdx.x; o[i] = s.a[4] + blockDim.x; }\n", "rpi382", "gfx942");
+
+    CHNE(p, NULL);
+    CHNE(strstr(p, "s[0:1], 16"), NULL);
+    CHNE(strstr(p, "s[0:1], 24"), NULL);
+    CHNE(strstr(p, "offset:0 size:20"), NULL);
+    CHNE(strstr(p, "offset:24 size:8"), NULL);
+    PASS();
+}
+TH_REG("rpi", 382, "a struct parameter arrives whole", rpi382)
+
+static void rpi383(void)
+{
+    const char *p = rpitg("struct S { float *p; int n; };\n"
+        "__global__ void k(S s, float *o){ int i = threadIdx.x; o[i] = s.p[i]; }\n", "rpi383", "gfx942");
+
+    CHNE(p, NULL);
+    CHNE(strstr(p, "v[0:1], off"), NULL);
+    CHEQ(strstr(obuf, "sbase missing"), NULL);
+    PASS();
+}
+TH_REG("rpi", 383, "a pointer in a struct keeps 64 bits", rpi383)
+
+static void rpi384(void)
+{
+    const char *p = rpitg("__global__ void k(int *a, int *o){ int i = threadIdx.x; if (a) o[i] = 1; }\n",
+                          "rpi384", "gfx942");
+
+    CHNE(p, NULL);
+    CHNE(strstr(p, "v_or_b32"), NULL);
+    PASS();
+}
+TH_REG("rpi", 384, "a null test reads the whole pointer", rpi384)
+
+static void rpi385(void)
+{
+    const char *p = rpitg("__global__ void k(__half *a, __half *o){ int i = threadIdx.x; o[i] = a[i] * a[i + 1]; }\n",
+                          "rpi385", "gfx942");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "v_cvt_f32_f16"), 2);
+    CHEQ(rpict(p, "v_cvt_f16_f32"), 1);
+    PASS();
+}
+TH_REG("rpi", 385, "half arithmetic rounds to a half", rpi385)
+
+static void rpi386(void)
+{
+    const char *p = rpitg("struct S { int *p; };\n"
+        "__global__ void k(S *o){ int i = threadIdx.x; int l[4]; l[i & 3] = i; o[i].p = l; }\n", "rpi386", "gfx942");
+
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "a shared or private pointer made generic"), NULL);
+    PASS();
+}
+TH_REG("rpi", 386, "a private pointer stored as generic refuses", rpi386)
+
+static void rpi391(void)
+{
+    static const char *const bd[] = { "__shfl_sync(~0u, a[i], 3, 32)", "__shfl_down_sync(~0u, a[i], 3, 32)",
+                                      "__shfl_up_sync(~0u, a[i], 3, 32)", "__shfl_xor_sync(~0u, a[i], 3, 32)" };
+    char src[256];
+
+    for (size_t k = 0; k < sizeof bd / sizeof bd[0]; k++) {
+        const char *p;
+        snprintf(src, sizeof src, "__global__ void k(int *a, int *o){ int i = threadIdx.x; o[i] = %s; }\n", bd[k]);
+        p = rpitg(src, "rpi391", "gfx942");
+        CHNE(p, NULL);
+        CHEQ(rpict(p, "v_mbcnt_hi_u32_b32"), 1);
+        CHEQ(rpict(p, k == 0 ? "v_bfi_b32" : "v_cndmask_b32"), 1);
+    }
+    PASS();
+}
+TH_REG("rpi", 391, "a shuffle keeps to its own group of lanes", rpi391)
+
+static void rpi392(void)
+{
+    const char *p = rpitg(
+        "__global__ void k(const signed char *a, const short *s, float *f, half *h){ int i = threadIdx.x;\n"
+        "  f[i] = (float)a[i]; f[i + 64] = (float)s[i]; h[i] = (half)a[i]; }\n",
+        "rpi392", "gfx942");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, ", 0, 8\n"), 2);
+    CHEQ(rpict(p, ", 0, 16\n"), 1);
+    PASS();
+}
+TH_REG("rpi", 392, "a small signed int keeps its sign as a float", rpi392)
+
+static void rpi393(void)
+{
+    const char *p = rpitg("__global__ void k(const float *a, nv_bfloat16 *o){ int i = threadIdx.x;\n"
+                          "  o[i] = __float2bfloat16(a[i]); }\n", "rpi393", "gfx942");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "0x7fff,"), 1);
+    CHEQ(rpict(p, "v_cmp_u_f32"), 1);
+    PASS();
+}
+TH_REG("rpi", 393, "a float rounds to the nearest bf16", rpi393)

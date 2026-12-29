@@ -89,7 +89,7 @@ static void vfy_gbl(const minst_t *mi, uint32_t idx, const char *mn)
     int found = 0;
     for (i = mi->num_defs; i < mi->num_defs + mi->num_uses; i++) {
         uint8_t k = mi->operands[i].kind;
-        if (k == MOP_SGPR || k == MOP_VREG_S) {
+        if (k == MOP_SGPR || k == MOP_VREG_S || mi->operands[i].nreg == 2) {
             found = 1;
             break;
         }

@@ -29,6 +29,7 @@ typedef struct bc_kernel {
     /* internal handles — do not touch */
     uint64_t _exec;
     uint64_t _reader;
+    void    *_prt;
 } bc_kernel_t;
 
 /* ---- Device Context (opaque, stack-allocatable) ---- */

@@ -436,13 +436,14 @@ typedef struct {
     uint8_t  exec_w;     /* 0=B32 (Wave32), 1=B64 (Wave64) */
     uint8_t  smem_hz;    /* 1=SMEM→SALU hazard, promote to VALU */
     uint8_t  scr_afs;    /* 1=architected flat scratch (no prologue) */
-    uint8_t  rp_pad;
+    uint8_t  vlow;       /* VGPRs below this hold 64-bit addresses, not values */
     uint16_t imp_sgp;    /* implicit system SGPRs (6 on CDNA, 0 on RDNA) */
     uint16_t sgp_min;    /* min SGPR block count for KD */
     uint32_t r1_mode;    /* RSRC1 static mode bits (IEEE, DX10, WGP, etc) */
 
     uint32_t code_at, code_sz;
     uint32_t karg0, nkarg;
+    uint32_t prtk;
     uint16_t kdix;
     uint8_t  p2al;
     uint16_t mcall;
@@ -478,6 +479,7 @@ typedef struct {
 #define AMD_MAX_GLIT      1024
 #define AMD_MAX_GFIX      (1 << 14)
 #define AMD_GDAT_SIZE     (256*1024)
+#define AMD_PRT_SIZE      (1024*1024)
 #define AMD_MAX_KARG      (1 << 14)
 #define AMD_STR_SIZE      (1 << 20)
 
@@ -529,6 +531,9 @@ typedef struct {
     uint8_t     val_file[BIR_MAX_INSTS];   /* 0=scalar, 1=vector */
     uint16_t    val_sbase[BIR_MAX_INSTS];  /* SGPR pair base for pointers, 0xFFFF=none */
     int32_t     val_scroff[BIR_MAX_INSTS]; /* scratch byte offset, -1=dynamic */
+    uint32_t    val_wrt[BIR_MAX_INSTS];    /* the base a pointer comes from */
+    uint32_t    val_wpv[BIR_MAX_INSTS];    /* a based pointer's address, where a wide phi reads it */
+    uint8_t     val_wnd[BIR_MAX_INSTS];    /* a wide phi reads this pointer */
 
     /* Instruction byte offsets (populated by encode_function) */
     uint32_t    inst_off[AMD_MAX_MINSTS];
@@ -593,6 +598,7 @@ extern int amd_ra_lin;
 
 /* Set to 1 for divergence-aware SSA register allocation */
 extern int amd_ra_ssa;
+uint32_t amd_koff(const bir_module_t *M, const bir_func_t *F, uint32_t p);
 
 /* If non-zero, cap available VGPRs for regalloc (forces spills for testing) */
 extern int amd_max_vgpr;
