@@ -8351,6 +8351,10 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                     uint32_t ptr = lp ? lhs : rhs;
                     uint32_t idx = lp ? rhs : lhs;
                     uint32_t pt  = lp ? lt  : rt;
+                    uint32_t pe  = ptr_inner(L, pt);
+                    /* An array in `a + n` has decayed, the same as in a[n] */
+                    if (pe && pe < L->M->num_types && L->M->types[pe].kind == BIR_TYPE_ARRAY)
+                        pt = bir_type_ptr(L->M, L->M->types[pe].inner, L->M->types[pt].addrspace);
                     if (op == TOK_MINUS) {  /* ptr - n is ptr + (-n) */
                         uint32_t it  = ref_type(L, idx);
                         uint32_t z   = BIR_MAKE_CONST(bir_const_int(L->M, it, 0));
@@ -12985,15 +12989,25 @@ static void collect_global_var(lower_t *L, uint32_t node)
     uint32_t elem_t = rtype(L, type_n, ND(L, node)->d.oper.flags, cuda);
 
     uint32_t next = ND(L, name_n)->next_sibling;
-    int has_arr_size = 0;
-    if (next && ND(L, node)->d.oper.op > 0
-        && ND(L, next)->type != AST_INIT_LIST) {
-        int64_t aval;
-        if (cival(L, next, &aval) && aval >= 0 && aval <= CE_MAXDIM) {
-            has_arr_size = 1;
-            elem_t = bir_type_array(L->M, elem_t, (uint32_t)aval);
-        }
+    int ndcl = ND(L, node)->d.oper.op, ndim = 0;
+    uint32_t dims[8];
+    if (ndcl > 8) {
+        lower_error(L, node, BC_E131, gname);
+        return;
     }
+    while (next && ndim < ndcl && ND(L, next)->type != AST_INIT_LIST) {
+        int64_t aval;
+        if (!cival(L, next, &aval) || aval < 0 || aval > CE_MAXDIM) {
+            lower_error(L, node, BC_E131, gname);
+            return;
+        }
+        dims[ndim++] = (uint32_t)aval;
+        next = ND(L, next)->next_sibling;
+    }
+    for (int d = ndim - 1; d >= 0; d--)
+        elem_t = bir_type_array(L->M, elem_t, dims[d]);
+    if (ndcl < 0 && (cuda & CUDA_SHARED))
+        elem_t = bir_type_array(L->M, elem_t, 0);
 
     uint16_t glnk = BIR_TU_EXT;
     if (L->tu != BIR_TU_EXT && (ND(L, node)->qualifiers & QUAL_STATIC)) {
@@ -13024,9 +13038,8 @@ static void collect_global_var(lower_t *L, uint32_t node)
     G->type = elem_t;
     G->tu = glnk;
     G->initializer = BIR_VAL_NONE;
-    /* Check for literal initializer (skip past array size if present) */
     {
-        uint32_t ic = has_arr_size ? ND(L, next)->next_sibling : next;
+        uint32_t ic = next;
         if (ic && ND(L, ic)->type == AST_INT_LIT) {
             int64_t v = parse_int_text(L->src + ND(L, ic)->d.text.offset,
                                        (int)ND(L, ic)->d.text.len);

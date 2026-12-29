@@ -104,7 +104,7 @@ int main(int argc, char *argv[])
     args.hidden_group_size_z  = 1;
     printf("  dispatch: %u blocks x %d threads\n", num_blocks, BLOCK);
 
-    rc = bc_dispatch(&dev, &kern, num_blocks, 1, 1, BLOCK, 1, 1,
+    rc = bc_dispatch(&dev, &kern, num_blocks, 1, 1, BLOCK, 1, 1, 0,
                      &args, sizeof(args));
     if (rc != BC_RT_OK) {
         fprintf(stderr, "Dispatch failed (%d)\n", rc);
