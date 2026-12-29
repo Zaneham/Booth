@@ -625,9 +625,12 @@ int bc_copy_d2h(bc_device_t *dev, void *dst, const void *src, size_t size)
 
 /* ---- Kernel Dispatch ---- */
 
+#define BC_LDS_MAX 65536u
+
 int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
                 uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
                 uint32_t block_x, uint32_t block_y, uint32_t block_z,
+                uint32_t shmem,
                 const void *args, uint32_t args_size)
 {
     bc_device_impl_t *D = D_of(dev);
@@ -639,6 +642,12 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
     if (block_x == 0) block_x = 1;
     if (block_y == 0) block_y = 1;
     if (block_z == 0) block_z = 1;
+
+    if (shmem > BC_LDS_MAX || kern->group_size > BC_LDS_MAX - shmem) {
+        fprintf(stderr, "bc_runtime: %u + %u bytes of shared memory, "
+                "a workgroup has %u\n", kern->group_size, shmem, BC_LDS_MAX);
+        return BC_RT_ERR_NO_MEM;
+    }
 
     void *kernarg_buf = NULL;
     uint32_t alloc_sz = kern->kernarg_size;
@@ -701,7 +710,7 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
     pkt->grid_size_y       = grid_y * block_y;
     pkt->grid_size_z       = grid_z * block_z;
     pkt->private_segment_size = kern->private_size;
-    pkt->group_segment_size   = kern->group_size;
+    pkt->group_segment_size   = kern->group_size + shmem;
     pkt->kernel_object     = kern->kernel_object;
     pkt->kernarg_address   = kernarg_buf;
     pkt->reserved2         = 0;
@@ -781,10 +790,11 @@ int bc_copy_d2h(bc_device_t *dev, void *dst, const void *src, size_t size)
 int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
                 uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
                 uint32_t block_x, uint32_t block_y, uint32_t block_z,
+                uint32_t shmem,
                 const void *args, uint32_t args_size)
 {
     (void)dev; (void)kern; (void)grid_x; (void)grid_y; (void)grid_z;
-    (void)block_x; (void)block_y; (void)block_z;
+    (void)block_x; (void)block_y; (void)block_z; (void)shmem;
     (void)args; (void)args_size;
     return BC_RT_ERR_DLOPEN;
 }

@@ -60,10 +60,12 @@ void bc_trak(bc_device_t *dev, void *ptr, size_t size,
 int bc_copy_h2d(bc_device_t *dev, void *dst, const void *src, size_t size);
 int bc_copy_d2h(bc_device_t *dev, void *dst, const void *src, size_t size);
 
-/* Synchronous dispatch. grid = workgroups, block = work-items per group. */
+/* Synchronous dispatch. grid = workgroups, block = work-items per group,
+ * shmem = bytes for the kernel's unsized __shared__ arrays, 0 if it has none. */
 int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
                 uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
                 uint32_t block_x, uint32_t block_y, uint32_t block_z,
+                uint32_t shmem,
                 const void *args, uint32_t args_size);
 
 #endif /* BC_RUNTIME_H */

@@ -780,7 +780,7 @@ static void rpi24(void)
     static const char *const src =
         "__global__ void k(float *o, int i){ extern __shared__ float sf[];\n"
         "  sf[i] = 3.0f; o[0] = sf[i+1]; }\n";
-    static const char *const hosts[] = { "--amdgpu", "--cpu", "--rv64", NULL };
+    static const char *const hosts[] = { "--cpu", "--rv64", NULL };
     const char *path = scratch("rpi24.cu", src);
     char cmd[512];
 
@@ -7162,3 +7162,49 @@ static void rpi352(void)
     PASS();
 }
 TH_REG("rpi", 352, "an array plus an integer steps by the element", rpi352)
+
+static void rpi363(void)
+{
+    const char *src =
+        "__global__ void k(int *o, volatile int *f){ while (f[0] != 7) __nanosleep(100); o[threadIdx.x] = 1; }\n";
+    const char *p = rpitg(src, "rpi363", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) CHNE(strstr(p, "s_nop 15"), NULL);
+    p = rpitg(src, "rpi363", "gfx1100");
+    CHNE(p, NULL);
+    if (p) CHNE(strstr(p, "s_nop 15"), NULL);
+    PASS();
+}
+TH_REG("rpi", 363, "nanosleep is a run of no-ops on AMD", rpi363)
+
+static void rpi373(void)
+{
+    const char *src =
+        "__global__ void k(float *o){ extern __shared__ float d[]; __shared__ float s[5]; int t = threadIdx.x;"
+        " s[t % 5] = 1.0f; d[t] = 2.0f; __syncthreads(); o[t] = d[t] + s[t % 5]; }\n";
+    const char *p = rpitg(src, "rpi373", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) {
+        CHNE(strstr(p, ".amdhsa_group_segment_fixed_size 32"), NULL);
+        p = strstr(p, "s_mov_b32");
+        CHNE(p, NULL);
+        if (p) CHNE(strstr(p, ", 32"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 373, "unsized shared goes after the sized arrays", rpi373)
+
+static void rpi374(void)
+{
+    const char *src =
+        "__global__ void k(int *o){ extern __shared__ int u[]; extern __shared__ int v[]; int t = threadIdx.x;"
+        " u[t] = t; __syncthreads(); o[t] = v[t]; }\n";
+    const char *p = rpitg(src, "rpi374", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) CHNE(strstr(p, ".amdhsa_group_segment_fixed_size 0"), NULL);
+    PASS();
+}
+TH_REG("rpi", 374, "unsized shared arrays all share one base", rpi374)

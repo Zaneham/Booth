@@ -37,6 +37,8 @@ static struct {
 
     /* LDS (shared memory) offset tracking */
     uint32_t        lds_offset;
+    uint32_t        lds_dyn;
+    uint8_t         has_dyn;
 
     /* Pointer param SGPR pair allocation */
     uint16_t        next_param_sgpr;
@@ -2039,11 +2041,52 @@ static void isel_alloca(uint32_t idx, const bir_inst_t *I)
     S.scratch_offset += (sz + 3u) & ~3u;
 }
 
+#define LDS_DALN 16u
+#define LDS_MAX  65535u
+
+static int ldsun(uint32_t ty)
+{
+    const bir_module_t *M = S.bir;
+    uint32_t pe = ty < M->num_types ? M->types[ty].inner : M->num_types;
+
+    return pe < M->num_types && M->types[pe].kind == BIR_TYPE_ARRAY
+        && M->types[pe].count == 0 && bir_gsz(M, M->types[pe].inner, 0) != 0;
+}
+
+static void ldspre(const bir_func_t *F)
+{
+    const bir_module_t *M = S.bir;
+    uint32_t off = 0, top = LDS_DALN;
+
+    S.has_dyn = 0;
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &M->blocks[F->first_block + b];
+        for (uint32_t i = 0; i < B->num_insts; i++) {
+            const bir_inst_t *I = &M->insts[B->first_inst + i];
+            uint32_t al = 1u << (I->subop & 31u);
+            if (I->op != BIR_SHARED_ALLOC) continue;
+            if (al < 4u) al = 4u;
+            if (ldsun(I->type)) {
+                S.has_dyn = 1;
+                if (al > top) top = al;
+                continue;
+            }
+            off = ((off + al - 1u) & ~(al - 1u)) + pointee_size(I->type);
+        }
+    }
+    S.lds_dyn = (off + top - 1u) & ~(top - 1u);
+}
+
 static void isel_shared_alloc(uint32_t idx, const bir_inst_t *I)
 {
     uint32_t sz = pointee_size(I->type);
     uint32_t algn = 1u << (I->subop & 31u);
 
+    if (ldsun(I->type)) {
+        emit1(AMD_S_MOV_B32, mop_vreg_s((uint16_t)map_bir_val(idx, 0)),
+              mop_imm((int32_t)S.lds_dyn));
+        return;
+    }
     if (!sz) { amd_unsz("shared_alloc", I->type); return; }
     if (algn < 4u) algn = 4u;
     S.lds_offset = (S.lds_offset + algn - 1u) & ~(algn - 1u);
@@ -3357,6 +3400,7 @@ static void isel_function(uint32_t fi)
     S.is_kernel = (F->cuda_flags & CUDA_GLOBAL) ? 1 : 0;
     S.scratch_offset = 0;
     S.lds_offset = 0;
+    ldspre(F);
     S.hkrarg = F->num_params * 8;
     S.div_depth = 0;
     S.current_mb = 0;
@@ -3665,6 +3709,9 @@ static void isel_function(uint32_t fi)
             case BIR_FENCE:
                 isel_fence();
                 break;
+            case BIR_NANOSLP:
+                emit0_1(AMD_S_NOP, mop_imm(15));
+                break;
 
             /* Atomics */
             case BIR_ATOMIC_ADD: case BIR_ATOMIC_SUB:
@@ -3754,6 +3801,9 @@ static void isel_function(uint32_t fi)
     MF->num_blocks = (uint16_t)(A->num_mblocks - MF->first_block);
     MF->scratch_bytes = S.scratch_offset;
     MF->kernarg_bytes = S.hkrarg;
+    if (S.has_dyn) S.lds_offset = S.lds_dyn;
+    if (S.lds_offset > LDS_MAX)
+        isel_refuse("more than 65535 bytes of shared memory");
     MF->lds_bytes = (uint16_t)S.lds_offset;
     MF->first_alloc_sgpr = S.next_param_sgpr;
     if (S.mf->exec_w && S.esave_base != 0xFFFF) {
