@@ -6,6 +6,8 @@ If you're reading this and going "Ah heck I don't think I can do that, I'll get 
 
 You're more than welcome to write issues, PRs and comments in another language. Just add an English translation alongside.
 
+I'm currently working on the NVIDIA and AMD backends and the intermediate representation. You're more than welcome to work on those issues with me. If you would like to add something new, please raise an issue first. Or don't, I'm not your mum and I'm not your dad. We may step on each other's toes a bit, but I'm more than happy to help fix any conflicts. The Frontend is relatively free from me for the time being. 
+
 ## The Style
 
 Booth is written in a defensive C99 style. I spent too much time staring at NASA code in my Halmat project and it stuck. The rules exist because they eliminate entire categories of bugs by construction rather than by testing.
