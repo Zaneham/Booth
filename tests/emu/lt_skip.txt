@@ -5,8 +5,10 @@ fdiv rdna gfx1030 on cpu disagrees with ptx
 fdiv turing sm75 on cpu: the front end refused k
 kernel set why
 bstr blackhole kath refuses blackhole
+bstr rdna gfx1100 on cpu: the front end refused ccopy
 bstr wormhole kath refuses wormhole
 bstride blackhole kath refuses blackhole
+bstride rdna gfx1100 on cpu: the front end refused bglb
 bstride wormhole kath refuses wormhole
 callbr ampere ptx on cpu: the front end refused ker
 callbr blackhole kath refuses blackhole
@@ -296,16 +298,9 @@ tg_compat wormhole kath refuses wormhole
 tg_elem wormhole wormhole on emu: the emulator: emulated, 1 problem
 tg_fill blackhole kath refuses blackhole
 tg_fill wormhole kath refuses wormhole
-tg_reduce ampere sm80 on cpu disagrees with ptx
 tg_reduce blackhole kath refuses blackhole
-tg_reduce cdna gfx90a on cpu disagrees with ptx
-tg_reduce nvidia ptx on emu: the emulator refused r_2_1024_16_64
-tg_reduce rdna gfx1030 on cpu disagrees with ptx
-tg_reduce turing sm75 on cpu disagrees with ptx
 tg_reduce wormhole kath refuses wormhole
 tg_vec4 blackhole kath refuses blackhole
-tg_vec4 cdna gfx90a on cpu disagrees with ptx
-tg_vec4 rdna gfx1030 on cpu disagrees with ptx
 tg_vec4 wormhole kath refuses wormhole
 tid_spec blackhole kath refuses blackhole
 tid_spec wormhole kath refuses wormhole
