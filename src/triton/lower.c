@@ -24,6 +24,7 @@
  * that says anything is f32* if its name ends in _ptr and i32 otherwise. */
 
 #include "triton.h"
+#include "bir_prim.h"
 #include "backend.h"
 
 #include <string.h>
@@ -850,20 +851,8 @@ static uint32_t l_tanh(tn_lower_t *L, uint32_t call_idx)
     if (an == 0) return BIR_VAL_NONE;
     uint32_t v = l_expr(L, an);
     if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
-    /* 2*log2(e): scale for tanh(x) = (exp(2x) - 1) / (exp(2x) + 1). */
-    uint32_t x = l_fmul_k(L, v, 2.8853900817779268);
-    uint32_t e2 = l_emit(L, BIR_EXP2, L->t_f32, 0);
-    l_op(L, e2, x);
-    uint32_t one = BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, 1.0));
-    uint32_t nm = l_emit(L, BIR_FSUB, L->t_f32, 0);
-    l_op(L, nm, e2);
-    l_op(L, nm, one);
-    uint32_t dn = l_emit(L, BIR_FADD, L->t_f32, 0);
-    l_op(L, dn, e2);
-    l_op(L, dn, one);
-    uint32_t r = l_emit(L, BIR_FDIV, L->t_f32, 0);
-    l_op(L, r, nm);
-    l_op(L, r, dn);
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_f32, BIR_PN_TANH);
+    l_op(L, r, v);
     return r;
 }
 

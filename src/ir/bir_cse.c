@@ -80,6 +80,7 @@ static int pure(uint16_t op)
     case BIR_FTRUNC: case BIR_RNDNE: case BIR_FMAX: case BIR_FMIN:
     case BIR_GEP: case BIR_SELECT:
     case BIR_UMULHI: case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV:
+    case BIR_PRIM:
         return 1;
     default:
         return 0;

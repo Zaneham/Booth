@@ -951,7 +951,7 @@ static void rpi32(void)
 {
     static const struct { const char *body; const char *eid; } cases[] = {
         { "o[i] = a[i] / a[i + 1];",                        "E522" },
-        { "o[i] = (float)(i / (int)a[0]);",                 "E523" },
+        { "o[i] = (float)((long long)i / (long long)a[0]);", "E523" },
         { "atomicAdd(o, a[i]);",                            "E520" },
         { "o[i] = __shfl_down_sync(0xffffffffu, a[i], 1);", "E521" },
         { "switch (i) { case 0: o[0] = 1.0f; break;\n"

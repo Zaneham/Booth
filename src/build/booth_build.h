@@ -85,6 +85,7 @@ enum bb_cvt {
 bb_val bb_op    (bb_t *B, int op, uint32_t ty, bb_val a, bb_val b);
 bb_val bb_fn1   (bb_t *B, int fn, uint32_t ty, bb_val a);
 bb_val bb_fn2   (bb_t *B, int fn, uint32_t ty, bb_val a, bb_val b);
+bb_val bb_prim  (bb_t *B, int num, uint32_t ty, bb_val a, bb_val b, int n);
 bb_val bb_cvt   (bb_t *B, int c, uint32_t dst, bb_val a);
 bb_val bb_sel   (bb_t *B, uint32_t ty, bb_val c, bb_val t, bb_val f);
 

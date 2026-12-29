@@ -7,6 +7,7 @@
 #include <ctype.h>
 
 #include "bir_parse.h"
+#include "bir_prim.h"
 
 /* ---- Lexer ---- */
 
@@ -427,6 +428,22 @@ static int parse_inst(P *p, long long dest)
         bb_val fv = read_operand(p, t);
         r = bb_sel(p->B, t, cnd, tv, fv);
         goto done;
+    }
+
+    if (!strcmp(op, "prim")) {
+        int num, na;
+        uint32_t ft = bb_flt(p->B, 32);
+        bb_val a, b = 0;
+        if (L->cur.kind != T_IDENT) { lx_err(L, "expected a primitive"); return -1; }
+        num = bir_pnum(L->cur.text);
+        if (num < 0) { lx_err(L, "unknown primitive"); return -1; }
+        na = bir_parg((unsigned)num);
+        lx_next(L);
+        a = read_operand(p, ft);
+        if (na == 2) b = read_operand(p, ft);
+        r = bb_prim(p->B, num, ft, a, b, na);
+        if (dest >= 0) vmap_set(p, dest, r);
+        return p->L.err ? -1 : 0;
     }
 
     /* icmp/fcmp PRED TYPE %a, %b */

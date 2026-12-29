@@ -90,6 +90,7 @@ static int is_pure_op(uint16_t op)
     /* Misc */
     case BIR_SELECT:
     case BIR_FNREF:
+    case BIR_PRIM:
         return 1;
     default:
         return 0;

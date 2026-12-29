@@ -247,6 +247,13 @@ bb_val bb_fn2(bb_t *B, int fn, uint32_t ty, bb_val a, bb_val b)
     return bin(B, fn_tab[fn], ty, a, b);
 }
 
+bb_val bb_prim(bb_t *B, int num, uint32_t ty, bb_val a, bb_val b, int n)
+{
+    uint32_t o[2] = { BIR_MAKE_VAL(a), BIR_MAKE_VAL(b) };
+    if (num < 0 || num > 255 || n < 1 || n > 2) return BB_NONE;
+    return emit(B, BIR_PRIM, (uint8_t)num, ty, o, (uint8_t)n);
+}
+
 bb_val bb_cvt(bb_t *B, int c, uint32_t dst, bb_val a)
 {
     if (c < 0 || c >= NELEM(cvt_tab)) return BB_NONE;

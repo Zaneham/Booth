@@ -76,9 +76,9 @@ empty file is worse than one that says it cannot do this yet.
 
 ```
 BE_F_SIMT       BE_F_SCALAR    BE_F_ATOMIC   BE_F_SHARED
-BE_F_WARP       BE_F_MFMA      BE_F_BARRIER  BE_F_DIV
-BE_F_SCRATCH    BE_F_TRANSC    BE_F_F16      BE_F_F64
-BE_F_BF16       BE_F_MULTIOUT  BE_F_NOCALL
+BE_F_WARP       BE_F_MFMA      BE_F_BARRIER  BE_F_SCRATCH
+BE_F_F16        BE_F_F64       BE_F_BF16     BE_F_MULTIOUT
+BE_F_NOCALL
 ```
 
 Only claim what you have actually implemented. These are not

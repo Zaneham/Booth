@@ -347,6 +347,7 @@ static int hkind(const bir_inst_t *I)
     case BIR_FMAX: case BIR_FMIN:
     case BIR_GEP: case BIR_SELECT:
     case BIR_UMULHI: case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV:
+    case BIR_PRIM:
     case BIR_THREAD_ID: case BIR_BLOCK_ID:
     case BIR_BLOCK_DIM: case BIR_GRID_DIM:
         return 1;
