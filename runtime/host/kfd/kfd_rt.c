@@ -119,6 +119,65 @@ int kfd_pkt_build(uint8_t pkt[64], uint64_t ko, uint64_t ka, uint32_t ks, uint32
     p.priv = ps; p.grp = gs; p.ko = ko; p.ka = ka; p.sig = sig; (void)ks;
     memcpy(pkt, &p, sizeof(p)); return KFD_RT_OK;
 }
+int kfd_chip_name(uint32_t gfxv, char *out, size_t n)
+{
+    uint32_t maj, min, step;
+    if (out == NULL || n == 0u) return KFD_RT_ERR_ARG;
+    if (gfxv == 90010u) { snprintf(out, n, "gfx90a"); return KFD_RT_OK; }
+    maj = gfxv / 10000u; min = (gfxv / 100u) % 100u; step = gfxv % 100u;
+    if (maj < 6u || maj > 99u || min > 9u || step > 9u) { out[0] = '\0'; return KFD_RT_ERR_ARG; }
+    snprintf(out, n, "gfx%u%u%u", maj, min, step);
+    return KFD_RT_OK;
+}
+static uint64_t kfd_up(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u); }
+int kfd_scratch_plan(kfd_scratch_plan_t *out, uint32_t gfxv, uint32_t priv_bytes,
+                     uint32_t wave_size, uint32_t xcc, uint32_t total_cu,
+                     uint32_t slots_cu, uint32_t engines, uint64_t scratch_va)
+{
+    uint32_t major, align, lane_align, shift, srd3, max_ws;
+    uint64_t per_item, wave_bytes, slots, total, per_xcc, waves, wavesize;
+    if (out == NULL) return KFD_RT_ERR_ARG;
+    memset(out, 0, sizeof(*out));
+    major = gfxv / 10000u;
+    if (major < 8u || major > 12u || wave_size == 0u || xcc == 0u ||
+        total_cu == 0u || slots_cu == 0u) return KFD_RT_ERR_ARG;
+    if (engines == 0u) engines = 1u;
+    align = major >= 11u ? 256u : 1024u;
+    lane_align = align / wave_size;
+    if (lane_align == 0u) return KFD_RT_ERR_ARG;
+    per_item = kfd_up(priv_bytes ? priv_bytes : 1u, lane_align);
+    wave_bytes = per_item * wave_size;
+    slots = kfd_up(total_cu, engines) * (uint64_t)slots_cu;
+    total = wave_bytes * slots;
+    if (per_item > 0xFFFFFFFFull || wave_bytes > 0xFFFFFFFFull || total == 0u) return KFD_RT_ERR_ARG;
+    per_xcc = total / xcc;
+    if (per_xcc == 0u || per_xcc > 0xFFFFFFFFull) return KFD_RT_ERR_ARG;
+    shift = major >= 11u ? 8u : 10u;
+    max_ws = major >= 12u ? 0x3FFFFu : (major == 11u ? 0x7FFFu : 0x1FFFu);
+    wavesize = wave_bytes >> shift;
+    if (wavesize == 0u || wavesize > max_ws) return KFD_RT_ERR_ARG;
+    if (major >= 11u) waves = (total / wave_bytes) / engines;
+    else waves = per_xcc / wave_bytes;
+    if (waves == 0u) return KFD_RT_ERR_ARG;
+    if (waves > 0xFFFu) waves = 0xFFFu;
+    out->tmpring_size = (uint32_t)((waves & 0xFFFu) | (wavesize << 12));
+    out->wave64_lane_bytes = (uint32_t)(wave_bytes / 64u);
+    out->per_item = (uint32_t)per_item;
+    out->wave_bytes = (uint32_t)wave_bytes;
+    out->total_bytes = total;
+    out->srd[0] = (uint32_t)scratch_va;
+    out->srd[1] = ((uint32_t)(scratch_va >> 32) & 0xFFFFu) |
+                  ((major >= 11u) ? (1u << 30) : (1u << 31));
+    out->srd[2] = (uint32_t)per_xcc;
+    if (major >= 11u)
+        srd3 = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0x14u << 12) | (1u << 23) | (2u << 28);
+    else if (major == 10u)
+        srd3 = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0x14u << 12) | (1u << 23) | (1u << 24) | (2u << 28);
+    else
+        srd3 = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (4u << 12) | (4u << 15) | (1u << 19) | (3u << 21) | (1u << 23) | (1u << 24);
+    out->srd[3] = srd3;
+    return KFD_RT_OK;
+}
 #ifdef __linux__
 #include <dirent.h>
 #include <fcntl.h>
@@ -140,9 +199,14 @@ struct kfd_free { uint64_t handle; };
 struct kfd_map { uint64_t handle, ids; uint32_t n, ok; };
 struct kfd_queue { uint64_t ring, wptr, rptr, doorbell; uint32_t ring_size, gpu, type, pct, prio, id; uint64_t eop, eop_size, cwsr; uint32_t cwsr_size, ctl_stack, sdma, pad; };
 struct kfd_dq { uint32_t id, pad; };
+struct kfd_upd { uint64_t ring; uint32_t qid, ring_size, pct, prio; };
+struct kfd_pa { uint64_t lds_base, lds_limit, scratch_base, scratch_limit, gpuvm_base, gpuvm_limit; uint32_t gpu_id, pad; };
+struct kfd_pa_req { uint64_t ptr; uint32_t n, pad; };
 #define KFD_GET_VERSION KIR(0x01, struct kfd_ver)
 #define KFD_CREATE_QUEUE KIWR(0x02, struct kfd_queue)
 #define KFD_DESTROY_QUEUE KIWR(0x03, struct kfd_dq)
+#define KFD_UPDATE_QUEUE KIW(0x07, struct kfd_upd)
+#define KFD_GET_APERTURES KIWR(0x14, struct kfd_pa_req)
 #define KFD_ACQUIRE_VM KIW(0x15, struct kfd_avm)
 #define KFD_ALLOC KIWR(0x16, struct kfd_alloc)
 #define KFD_FREE KIW(0x17, struct kfd_free)
@@ -159,10 +223,12 @@ struct kfd_dq { uint32_t id, pad; };
 #define KFD_MAX_ALLOC 64u
 #define KFD_RING 0x4000u
 #define KFD_KARG 4096u
-typedef struct { uint32_t gpu_id, render_minor, gfxv, simd, spc, arrays, sae, xcc, cwsr, ctl, eop, dbg; } topo_t;
+typedef struct { uint32_t gpu_id, render_minor, gfxv, simd, spc, arrays, sae, xcc, cwsr, ctl, eop, dbg, maxw, slots_cu, wave_size; } topo_t;
 typedef struct { uint64_t va, size, handle; } alloc_t;
 typedef struct { int64_t kind; volatile int64_t value; uint8_t pad[48]; } kfd_sig_t;
-typedef struct { int fd, rfd; uint32_t gpu_id, qid; int have_queue; void *ring, *wptr, *rptr, *eop, *cwsr, *karg; uint64_t ring_bytes, next_index; void *db_map; size_t db_map_len; uint64_t db_off, db_base; volatile uint64_t *db; alloc_t allocs[KFD_MAX_ALLOC]; uint32_t nalloc; } ctx_t;
+typedef struct { int fd, rfd; uint32_t gpu_id, qid; int have_queue; void *ring, *ctrl, *wptr, *rptr, *eop, *cwsr, *karg; uint64_t ring_bytes, next_index; void *db_map; size_t db_map_len; uint64_t db_off, db_base; volatile uint64_t *db; alloc_t allocs[KFD_MAX_ALLOC]; uint32_t nalloc;
+    uint32_t gfxv, wave_size, xcc, total_cu, slots_cu, engines, max_cu_id, max_wave_id; uint64_t lds_base, scratch_aperture_base; char chip[16];
+    void *scratch; uint32_t scratch_per_item; int scratch_dirty; } ctx_t;
 typedef char kfd_sz_sig[sizeof(kfd_sig_t) == 64 ? 1 : -1];
 static ctx_t *kctx(kfd_dev_t *d) { return d ? (ctx_t *)d->_ctx : NULL; }
 static uint64_t aup(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u); }
@@ -218,9 +284,13 @@ static int topo_read(topo_t *T)
         (void)prop_u32(props, "drm_render_minor", &c.render_minor); (void)prop_u32(props, "gfx_target_version", &c.gfxv);
         (void)prop_u32(props, "simd_count", &c.simd); (void)prop_u32(props, "simd_per_cu", &c.spc);
         (void)prop_u32(props, "array_count", &c.arrays); (void)prop_u32(props, "simd_arrays_per_engine", &c.sae);
-        (void)prop_u32(props, "num_xcc", &c.xcc);
+        (void)prop_u32(props, "num_xcc", &c.xcc); (void)prop_u32(props, "max_waves_per_simd", &c.maxw);
+        (void)prop_u32(props, "max_slots_scratch_cu", &c.slots_cu); (void)prop_u32(props, "wave_front_size", &c.wave_size);
         if (c.render_minor == 0u) continue;
         if (c.xcc == 0u) c.xcc = (c.gfxv >= 90400u && c.gfxv < 90600u) ? 8u : 1u;
+        if (c.slots_cu == 0u) c.slots_cu = (c.gfxv < 100100u) ? 40u : 32u;
+        if (c.wave_size == 0u) c.wave_size = (c.gfxv < 100000u) ? 64u : 32u;
+        if (c.maxw == 0u) c.maxw = c.spc ? c.slots_cu / c.spc : 8u;
         topo_sizes(&c); *T = c; best = (int)num; have = 1;
     }
     closedir(d); return have ? 0 : -1;
@@ -283,6 +353,82 @@ static void *alloc_dev(ctx_t *C, size_t n, uint64_t *h)
     static const uint32_t t[5] = { F_VRAM | F_WR | F_EX | F_PUB | F_NOSUB, F_VRAM | F_WR | F_EX | F_PUB, F_GTT | F_WR | F_EX | F_COH | F_NOSUB, F_GTT | F_WR | F_EX | F_COH, F_GTT | F_WR | F_EX };
     return alloc_try(C, n, t, 5u, h);
 }
+static void wr32(void *p, size_t off, uint32_t v) { memcpy((uint8_t *)p + off, &v, 4u); }
+static void wr64(void *p, size_t off, uint64_t v) { memcpy((uint8_t *)p + off, &v, 8u); }
+static void get_apertures(ctx_t *C, uint64_t *lds, uint64_t *scratch)
+{
+    struct kfd_pa pa[8]; struct kfd_pa_req rq; uint32_t n, i;
+    *lds = 0u; *scratch = 0u;
+    memset(&rq, 0, sizeof(rq));
+    if (ioctl(C->fd, KFD_GET_APERTURES, &rq) != 0 || rq.n == 0u) return;
+    n = rq.n > 8u ? 8u : rq.n;
+    memset(pa, 0, sizeof(pa)); rq.ptr = (uint64_t)(uintptr_t)pa; rq.n = n;
+    if (ioctl(C->fd, KFD_GET_APERTURES, &rq) != 0) return;
+    for (i = 0u; i < rq.n && i < 8u; i++) {
+        if (pa[i].gpu_id != C->gpu_id) continue;
+        *lds = pa[i].lds_base; *scratch = pa[i].scratch_base; return;
+    }
+}
+static void queue_desc_init(ctx_t *C)
+{
+    /* amd_queue_t prefix the CP reads for queue geometry and scratch bounds. */
+    wr32(C->ctrl, 0u, 0u);                      /* HSA_QUEUE_TYPE_MULTI */
+    wr32(C->ctrl, 4u, 1u);                      /* FEATURE_KERNEL_DISPATCH */
+    wr64(C->ctrl, 8u, (uint64_t)(uintptr_t)C->ring);
+    wr64(C->ctrl, 16u, 0u);
+    wr32(C->ctrl, 24u, (uint32_t)(C->ring_bytes / 64u));
+    wr64(C->ctrl, 32u, ~0ull);                  /* hsa_queue.id */
+    wr64(C->ctrl, 56u, 0u);                     /* write_dispatch_id */
+    wr32(C->ctrl, 64u, (uint32_t)(C->lds_base >> 32));
+    wr32(C->ctrl, 68u, (uint32_t)(C->scratch_aperture_base >> 32));
+    wr32(C->ctrl, 72u, C->max_cu_id);
+    wr32(C->ctrl, 76u, C->max_wave_id);
+    wr32(C->ctrl, 136u, 128u);                  /* read_dispatch_id offset */
+    wr32(C->ctrl, 180u, 2u);                    /* IS_PTR64 */
+    wr64(C->ctrl, 184u, ~0ull);                 /* scratch_max_use_index */
+    wr64(C->ctrl, 200u, ~0ull);                 /* alt_scratch_max_use_index */
+}
+static int queue_pct(ctx_t *C, uint32_t pct)
+{
+    struct kfd_upd u; memset(&u, 0, sizeof(u));
+    u.ring = (uint64_t)(uintptr_t)C->ring; u.qid = C->qid;
+    u.ring_size = (uint32_t)C->ring_bytes; u.pct = pct; u.prio = 0u;
+    return ioctl(C->fd, KFD_UPDATE_QUEUE, &u) == 0 ? KFD_RT_OK : KFD_RT_ERR_DRV;
+}
+static int scratch_ensure(ctx_t *C, uint32_t priv)
+{
+    kfd_scratch_plan_t sp; void *va; int rc;
+    if (priv == 0u) return KFD_RT_OK;
+    rc = kfd_scratch_plan(&sp, C->gfxv, priv, C->wave_size, C->xcc,
+                          C->total_cu, C->slots_cu, C->engines, 0u);
+    if (rc != KFD_RT_OK) return rc;
+    if (C->scratch != NULL && sp.per_item <= C->scratch_per_item) return KFD_RT_OK;
+    if (sp.total_bytes > (uint64_t)(1024u * 1024u * 1024u)) return KFD_RT_ERR_MEM;
+    va = alloc_user(C, (size_t)sp.total_bytes);
+    if (va == NULL) return KFD_RT_ERR_MEM;
+    memset(va, 0, (size_t)sp.total_bytes);
+    rc = kfd_scratch_plan(&sp, C->gfxv, priv, C->wave_size, C->xcc,
+                          C->total_cu, C->slots_cu, C->engines, (uint64_t)(uintptr_t)va);
+    if (rc != KFD_RT_OK) { release(C, find_alloc(C, va)); return rc; }
+    wr32(C->ctrl, 140u, sp.tmpring_size);
+    wr32(C->ctrl, 144u, sp.srd[0]); wr32(C->ctrl, 148u, sp.srd[1]);
+    wr32(C->ctrl, 152u, sp.srd[2]); wr32(C->ctrl, 156u, sp.srd[3]);
+    wr64(C->ctrl, 160u, (uint64_t)(uintptr_t)va);
+    wr32(C->ctrl, 176u, sp.wave64_lane_bytes);
+    __sync_synchronize();
+    if (C->scratch != NULL) release(C, find_alloc(C, C->scratch));
+    C->scratch = va; C->scratch_per_item = sp.per_item; C->scratch_dirty = 1;
+    return KFD_RT_OK;
+}
+static int scratch_reload(ctx_t *C)
+{
+    int rc;
+    if (!C->scratch_dirty) return KFD_RT_OK;
+    rc = queue_pct(C, 0u); if (rc != KFD_RT_OK) return rc;
+    rc = queue_pct(C, 100u); if (rc != KFD_RT_OK) return rc;
+    C->scratch_dirty = 0;
+    return KFD_RT_OK;
+}
 static void ctx_close(ctx_t *C)
 {
     if (C == NULL) return;
@@ -315,15 +461,24 @@ static int kfd_rt_init(kfd_dev_t *dev)
     memset(&ver, 0, sizeof(ver)); if (ioctl(C->fd, KFD_GET_VERSION, &ver) != 0) { ctx_close(C); return KFD_RT_ERR_DRV; }
     memset(&av, 0, sizeof(av)); av.fd = (uint32_t)C->rfd; av.gpu = C->gpu_id;
     if (ioctl(C->fd, KFD_ACQUIRE_VM, &av) != 0) { ctx_close(C); return KFD_RT_ERR_DRV; }
-    C->ring_bytes = KFD_RING; C->ring = alloc_user(C, (size_t)C->ring_bytes); C->wptr = alloc_user(C, 4096u); C->rptr = alloc_user(C, 4096u);
-    if (C->ring == NULL || C->wptr == NULL || C->rptr == NULL) { ctx_close(C); return KFD_RT_ERR_MEM; }
-    memset(C->wptr, 0, 8u); memset(C->rptr, 0, 8u);
+    C->gfxv = T.gfxv; C->wave_size = T.wave_size; C->xcc = T.xcc ? T.xcc : 1u;
+    C->total_cu = T.spc ? T.simd / T.spc : 0u; C->slots_cu = T.slots_cu;
+    C->engines = (T.sae > 0u && T.arrays >= T.sae) ? T.arrays / T.sae : 1u;
+    C->max_cu_id = C->total_cu ? C->total_cu - 1u : 0u;
+    C->max_wave_id = (T.maxw && T.spc) ? T.maxw * T.spc - 1u : (C->slots_cu ? C->slots_cu - 1u : 0u);
+    (void)kfd_chip_name(T.gfxv, C->chip, sizeof(C->chip));
+    get_apertures(C, &C->lds_base, &C->scratch_aperture_base);
+    C->ring_bytes = KFD_RING; C->ring = alloc_user(C, (size_t)C->ring_bytes); C->ctrl = alloc_user(C, 4096u);
+    if (C->ring == NULL || C->ctrl == NULL) { ctx_close(C); return KFD_RT_ERR_MEM; }
+    memset(C->ctrl, 0, 4096u);
+    C->wptr = (uint8_t *)C->ctrl + 56u; C->rptr = (uint8_t *)C->ctrl + 128u;
     for (uint64_t o = 0; o < C->ring_bytes; o += 64u) { uint16_t inv = 1u; memcpy((uint8_t *)C->ring + (size_t)o, &inv, 2u); }
     if (T.eop != 0u) { C->eop = alloc_user(C, (size_t)T.eop); if (C->eop == NULL) { ctx_close(C); return KFD_RT_ERR_MEM; } }
     if (T.cwsr != 0u) {
         uint64_t per = (uint64_t)T.cwsr + T.dbg; C->cwsr = alloc_user(C, (size_t)aup(per * (T.xcc ? T.xcc : 1u), 4096u));
         if (C->cwsr == NULL) { ctx_close(C); return KFD_RT_ERR_MEM; }
     }
+    queue_desc_init(C);
     memset(&q, 0, sizeof(q)); q.ring = (uint64_t)(uintptr_t)C->ring; q.ring_size = (uint32_t)C->ring_bytes; q.gpu = C->gpu_id;
     q.type = 2u; q.pct = 100u; q.prio = 0u; q.wptr = (uint64_t)(uintptr_t)C->wptr; q.rptr = (uint64_t)(uintptr_t)C->rptr;
     q.eop = (uint64_t)(uintptr_t)C->eop; q.eop_size = T.eop; q.cwsr = (uint64_t)(uintptr_t)C->cwsr; q.cwsr_size = T.cwsr; q.ctl_stack = T.ctl;
@@ -377,6 +532,8 @@ static int kr_launch(kfd_dev_t *dev, const kfd_kern_t *kern, uint32_t grid_x, ui
     uint64_t idx, slot; kfd_sig_t *sig; int rc;
     if (C == NULL || kern == NULL || kern->kernel_object == 0u) return KFD_RT_ERR_ARG;
     if (kern->kernarg_size > KFD_KARG || args_size > KFD_KARG || (args_size > 0u && args == NULL)) return KFD_RT_ERR_ARG;
+    rc = scratch_ensure(C, kern->private_size); if (rc != KFD_RT_OK) return rc;
+    rc = scratch_reload(C); if (rc != KFD_RT_OK) return rc;
     if (C->karg == NULL) { C->karg = alloc_user(C, KFD_KARG * 2u); if (C->karg == NULL) return KFD_RT_ERR_MEM; }
     memset(C->karg, 0, KFD_KARG); if (args_size > 0u) memcpy(C->karg, args, args_size);
     sig = (kfd_sig_t *)((uint8_t *)C->karg + KFD_KARG); memset(sig, 0, sizeof(*sig)); sig->kind = 1; __atomic_store_n(&sig->value, 1, __ATOMIC_RELEASE);
@@ -387,6 +544,7 @@ static int kr_launch(kfd_dev_t *dev, const kfd_kern_t *kern, uint32_t grid_x, ui
     C->next_index = idx + 1u; return wait_sig(&sig->value) == 0 ? KFD_RT_OK : KFD_RT_ERR_TIMEOUT;
 }
 static int kr_sync(kfd_dev_t *dev) { return kctx(dev) != NULL ? KFD_RT_OK : KFD_RT_ERR_ARG; }
+static const char *amx_arch(void *d) { ctx_t *C = kctx((kfd_dev_t *)d); return (C != NULL && C->chip[0] != '\0') ? C->chip : NULL; }
 #else
 static int kfd_rt_init(kfd_dev_t *d) { if (d) memset(d, 0, sizeof(*d)); return KFD_RT_ERR_NODRV; }
 static void kfd_rt_shut(kfd_dev_t *d) { (void)d; }
@@ -398,6 +556,7 @@ static int kr_h2d(kfd_dev_t *d, void *a, const void *b, size_t n) { (void)d; (vo
 static int kr_d2h(kfd_dev_t *d, void *a, const void *b, size_t n) { (void)d; (void)a; (void)b; (void)n; return KFD_RT_ERR_NODRV; }
 static int kr_launch(kfd_dev_t *d, const kfd_kern_t *k, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz, const void *a, uint32_t as) { (void)d; (void)k; (void)gx; (void)gy; (void)gz; (void)bx; (void)by; (void)bz; (void)a; (void)as; return KFD_RT_ERR_NODRV; }
 static int kr_sync(kfd_dev_t *d) { (void)d; return KFD_RT_ERR_NODRV; }
+static const char *amx_arch(void *d) { (void)d; return NULL; }
 #endif
 static int amx_map(int rc)
 {
@@ -426,5 +585,6 @@ static int amx_run(void *d, const void *k, const rt_dim_t *dim, const rt_arg_t *
 const rt_desc_t amd_rt_desc = {
     .name = "amdgpu", .artefact = "hsaco", .dev_size = (uint32_t)sizeof(kfd_dev_t), .kern_size = (uint32_t)sizeof(kfd_kern_t),
     .open = amx_open, .shut = amx_shut, .load = amx_load, .unload = amx_unload, .alloc = amx_alloc, .dfre = amx_dfre,
-    .h2d = amx_h2d, .d2h = amx_d2h, .run = amx_run, .sync = amx_sync, .hmap = NULL, .hfre = NULL, .trak = NULL, .errs = NULL
+    .h2d = amx_h2d, .d2h = amx_d2h, .run = amx_run, .sync = amx_sync, .hmap = NULL, .hfre = NULL, .trak = NULL, .errs = NULL,
+    .arch = amx_arch
 };

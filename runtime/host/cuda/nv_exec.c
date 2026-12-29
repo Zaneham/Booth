@@ -80,5 +80,6 @@ const rt_desc_t nv_rt_desc = {
     .hmap   = NULL,
     .hfre   = NULL,
     .trak   = NULL,
-    .errs   = NULL
+    .errs   = NULL,
+    .arch   = NULL
 };

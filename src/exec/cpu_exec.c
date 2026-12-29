@@ -327,5 +327,6 @@ const rt_desc_t cpu_rt_desc = {
     .hmap   = NULL,
     .hfre   = NULL,
     .trak   = NULL,
-    .errs   = ce_errs
+    .errs   = ce_errs,
+    .arch   = NULL
 };

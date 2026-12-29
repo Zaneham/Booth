@@ -763,6 +763,25 @@ static void iss331(void)
     memcpy(&u16, pkt + 0, 2); CHEQ(u16, 0x1502u); memcpy(&u16, pkt + 2, 2); CHEQ(u16, 1u); memcpy(&u16, pkt + 4, 2); CHEQ(u16, 8u);
     memcpy(&u32, pkt + 12, 4); CHEQ(u32, 16u); memcpy(&u32, pkt + 24, 4); CHEQ(u32, 8u); memcpy(&u32, pkt + 28, 4); CHEQ(u32, 64u);
     memcpy(&u64, pkt + 32, 8); CHEQ(u64, 0x1122334455667788ull); memcpy(&u64, pkt + 40, 8); CHEQ(u64, 0x1000ull); memcpy(&u64, pkt + 56, 8); CHEQ(u64, 0x2000ull);
+    { char chip[16]; kfd_scratch_plan_t sp;
+      CHEQ(kfd_chip_name(90402u, chip, sizeof chip), KFD_RT_OK); CHSTR(chip, "gfx942");
+      CHEQ(kfd_chip_name(110000u, chip, sizeof chip), KFD_RT_OK); CHSTR(chip, "gfx1100");
+      CHEQ(kfd_chip_name(90010u, chip, sizeof chip), KFD_RT_OK); CHSTR(chip, "gfx90a");
+      CHEQ(kfd_chip_name(120001u, chip, sizeof chip), KFD_RT_OK); CHSTR(chip, "gfx1201");
+      CHEQ(kfd_scratch_plan(&sp, 90402u, 4u, 64u, 8u, 304u, 32u, 32u, 0x100000ull), KFD_RT_OK);
+      CHEQ(sp.total_bytes, 10485760ull); CHEQ(sp.per_item, 16u); CHEQ(sp.wave_bytes, 1024u);
+      CHEQ(sp.tmpring_size, 0x1500u); CHEQ(sp.wave64_lane_bytes, 16u);
+      CHEQ(sp.srd[0], 0x100000u); CHEQ(sp.srd[1], 0x80000000u); CHEQ(sp.srd[2], 1310720u); CHEQX(sp.srd[3], 0x01EA4FACu);
+      CHEQ(kfd_scratch_plan(&sp, 110000u, 17u, 32u, 1u, 64u, 32u, 2u, 0x200000000ull), KFD_RT_OK);
+      CHEQ(sp.per_item, 24u); CHEQ(sp.wave_bytes, 768u); CHEQ(sp.wave64_lane_bytes, 12u);
+      CHEQ(sp.tmpring_size, 0x3400u); CHEQ(sp.srd[1], 0x40000002u); CHEQX(sp.srd[3], 0x20814FACu);
+    }
+    { static const char ssrc[] = "__global__ void s(int *out, int n) { int a[4]; a[threadIdx.x & 3] = n; out[threadIdx.x] = a[(threadIdx.x + 1) & 3]; }\n";
+      f = fopen("build/iss331s.cu", "wb"); CHNE(f, NULL); fwrite(ssrc, 1, sizeof ssrc - 1, f); CHEQ(fclose(f), 0);
+      CHEQ(th_run(BC_BIN " --amdgpu-bin build/iss331s.cu -o build/iss331s.hsaco", obuf, TH_BUFSZ), 0);
+      f = fopen("build/iss331s.hsaco", "rb"); CHNE(f, NULL); n = fread(buf, 1, sizeof buf, f); fclose(f);
+      CHEQ(kfd_img_parse(buf, n, "s", &im), KFD_RT_OK); CHECK(im.private_size > 0u);
+    }
     PASS();
 }
 TH_REG("iss", 331, "#331 KFD reads a hsaco and fills an AQL packet", iss331)

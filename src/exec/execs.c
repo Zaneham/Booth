@@ -147,6 +147,12 @@ void rt_trak(rt_dev_t *dev, rt_ptr p, size_t n, const char *lbl, int fl)
     dev->d->trak(dev->raw, p, n, lbl, fl);
 }
 
+const char *rt_arch(rt_dev_t *dev)
+{
+    if (dev == NULL || dev->d == NULL || dev->d->arch == NULL) return NULL;
+    return dev->d->arch(dev->raw);
+}
+
 const char *rt_errs(const rt_dev_t *dev, int rc)
 {
     if (dev != NULL && dev->d != NULL && dev->d->errs != NULL) {

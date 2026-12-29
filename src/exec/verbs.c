@@ -103,6 +103,17 @@ static const char *t_flag(const char *target)
     if (streq(target, "amdgpu")) return "--amdgpu-bin";
     return NULL;
 }
+/* The part flag for a target whose ISA follows the card it opened. */
+static const char *t_arch(const char *target, char *buf, size_t n)
+{
+    if (!streq(target, "amdgpu")) return NULL;
+    rt_dev_t d;
+    if (rt_open(&d, target) != RT_OK) return NULL;
+    const char *a = rt_arch(&d);
+    int good = a != NULL && a[0] != '\0' && fits(snprintf(buf, n, "--%s", a), n);
+    rt_shut(&d);
+    return good ? buf : NULL;
+}
 static const char *t_ext(const char *target)
 {
     if (streq(target, "cpu"))   return "o";
@@ -231,10 +242,10 @@ static int cvt_ml(const char *file, char *out, size_t n)
 static const char *g_opt;
 static const char *g_rarg;
 
-static int compile3(const char *ffe, const char *bflag, const char *file,
-                    const char *out, kath_out_t *ko)
+static int compile3(const char *ffe, const char *bflag, const char *arch,
+                    const char *file, const char *out, kath_out_t *ko)
 {
-    char *av[10]; int n = 0;
+    char *av[12]; int n = 0;
     av[n++] = (char *)"kath";
     if (ffe)   av[n++] = (char *)ffe;
     if (ffe && g_rarg && streq(ffe, "--triton")) {
@@ -242,6 +253,7 @@ static int compile3(const char *ffe, const char *bflag, const char *file,
         av[n++] = (char *)g_rarg;
     }
     if (bflag) av[n++] = (char *)bflag;
+    if (arch)  av[n++] = (char *)arch;
     if (g_opt) av[n++] = (char *)g_opt;
     av[n++] = (char *)file;
     av[n++] = (char *)"-o";
@@ -250,23 +262,23 @@ static int compile3(const char *ffe, const char *bflag, const char *file,
     return kath_compile(n, av, ko);
 }
 
-static int build_source(const char *file, const char *bflag,
+static int build_source(const char *file, const char *bflag, const char *arch,
                         const char *out, kath_out_t *ko)
 {
     const char *e = ext_of(file);
     if (streq(e, "f90")) {
         char cu[PATHN]; if (cvt_f90(file, cu, sizeof cu) != 0) return 1;
-        int rc = compile3(NULL, bflag, cu, out, ko); remove(cu); return rc;
+        int rc = compile3(NULL, bflag, arch, cu, out, ko); remove(cu); return rc;
     }
     if (streq(e, "ml")) {
         char bir[PATHN]; if (cvt_ml(file, bir, sizeof bir) != 0) return 1;
-        int rc = compile3("--bir-in", bflag, bir, out, ko); remove(bir); return rc;
+        int rc = compile3("--bir-in", bflag, arch, bir, out, ko); remove(bir); return rc;
     }
     const char *ffe = NULL;
     if (streq(e, "py"))   ffe = "--triton";
     else if (streq(e, "bir"))  ffe = "--bir-in";
     else if (streq(e, "hip"))  ffe = "--hip";
-    return compile3(ffe, bflag, file, out, ko);
+    return compile3(ffe, bflag, arch, file, out, ko);
 }
 
 /* ---- run ---- */
@@ -312,6 +324,7 @@ static int verb_run(int argc, char **argv)
         if (target == NULL) target = pick_target();
         const char *bflag = t_flag(target);
         if (bflag == NULL) { fprintf(stderr, "kath run: no run target '%s'\n", target); return 2; }
+        char aflag[32]; const char *arch = t_arch(target, aflag, sizeof aflag);
         tmppath(tmp, sizeof tmp, "run", t_ext(target));
         kath_out_t ko; memset(&ko, 0, sizeof ko);
         char rarg[512]; size_t rl = 0; int rfit;
@@ -325,7 +338,7 @@ static int verb_run(int argc, char **argv)
             rl += (size_t)rfit;
         }
         g_rarg = rl > 0 ? rarg : NULL;
-        int brc = build_source(file, bflag, tmp, &ko);
+        int brc = build_source(file, bflag, arch, tmp, &ko);
         g_rarg = NULL;
         if (brc != 0) {
             fprintf(stderr, "kath run: build failed\n"); remove(tmp); return 1;
@@ -402,11 +415,12 @@ static int bench_build(bopt_t *o, char art[][PATHN], brun_arm_t *arms,
         fprintf(stderr, "kath bench: no run target '%s'\n", o->target);
         return -1;
     }
+    char aflag[32]; const char *arch = t_arch(o->target, aflag, sizeof aflag);
     int n = 0;
     for (; n < NLEVEL; n++) {
         tmppath(art[n], PATHN, "bench", t_ext(o->target));
         g_opt = LEVELS[n];
-        int rc = build_source(o->file, bflag, art[n], ko);
+        int rc = build_source(o->file, bflag, arch, art[n], ko);
         g_opt = NULL;
         if (rc != 0) {
             fprintf(stderr, "kath bench: build failed at %s\n", LEVELS[n]);
@@ -521,6 +535,14 @@ static int verb_build(int argc, char **argv)
         ext = t_ext(target);
         if (npass < MAXPASS) pass[npass++] = bflag;
     }
+    char aflag[32];
+    if (streq(bflag, "--amdgpu-bin") || streq(bflag, "--amdgpu")) {
+        int has_gfx = 0;
+        for (int i = 0; i < npass; i++)
+            if (strncmp(pass[i], "--gfx", 5) == 0) has_gfx = 1;
+        const char *arch = has_gfx ? NULL : t_arch("amdgpu", aflag, sizeof aflag);
+        if (arch != NULL && npass < MAXPASS) pass[npass++] = arch;
+    }
 
     char outbuf[PATHN];
     if (out == NULL) { repl_ext(outbuf, sizeof outbuf, file, ext); out = outbuf; }
@@ -590,8 +612,9 @@ static int selftest(const char *target, const char *bflag, const char *ext)
 
     int rc = 1;
     kath_out_t ko; memset(&ko, 0, sizeof ko);
+    char aflag[32]; const char *arch = t_arch(target, aflag, sizeof aflag);
     if (wr_i32(ap, a, N) && wr_i32(bp, b, N)
-        && build_source(csrc, bflag, art, &ko) == 0 && ko.have) {
+        && build_source(csrc, bflag, arch, art, &ko) == 0 && ko.have) {
         rt_dim_t dim; memset(&dim, 0, sizeof dim);
         dim.grid[0] = dim.grid[1] = dim.grid[2] = 1u;
         dim.block[0] = (uint32_t)N; dim.block[1] = dim.block[2] = 1u;
