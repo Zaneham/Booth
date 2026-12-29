@@ -1255,6 +1255,17 @@ static void ra_lin(amd_module_t *A, uint32_t mf_idx)
 
 /* ---- Graph Coloring Register Allocation ---- */
 
+static void ldwt(const amd_module_t *A, minst_t *w)
+{
+    memset(w, 0, sizeof *w);
+    if (A->target >= AMD_TARGET_GFX1200) {
+        w->op = AMD_S_WAIT_LOADCNT;
+        return;
+    }
+    w->op = AMD_S_WAITCNT;
+    w->flags = AMD_WAIT_VMCNT0;
+}
+
 #define RA_MAX_NODES 8192
 
 typedef struct {
@@ -1946,6 +1957,8 @@ static void ra_gc(amd_module_t *A, uint32_t mf_idx)
                                     ld->operands[2].kind = MOP_IMM;
                                     ld->operands[2].imm = (int32_t)spill_off[si];
                                 }
+                                if (out_count < out_cap)
+                                    ldwt(A, &ra_output[out_count++]);
                                 /* v_readfirstlane_b32 sNew, vTmp */
                                 if (out_count < out_cap) {
                                     minst_t *rfl = &ra_output[out_count++];
@@ -1980,6 +1993,8 @@ static void ra_gc(amd_module_t *A, uint32_t mf_idx)
                                     ld->operands[2].kind = MOP_IMM;
                                     ld->operands[2].imm = (int32_t)spill_off[si];
                                 }
+                                if (out_count < out_cap)
+                                    ldwt(A, &ra_output[out_count++]);
                             }
                         }
                     }

@@ -7208,3 +7208,49 @@ static void rpi374(void)
     PASS();
 }
 TH_REG("rpi", 374, "unsized shared arrays all share one base", rpi374)
+
+static void rpi375(void)
+{
+    const char *path = scratch("rpi375.cu",
+        "extern __shared__ float dy[];\n__shared__ float tw[2][32];\n__constant__ int ct[2][3][4];\n"
+        "__global__ void k(float *o){ int t = threadIdx.x; dy[t] = 1.0f; tw[t & 1][t & 31] = 2.0f;"
+        " o[t] = dy[t] + tw[1][t & 31] + (float)ct[1][2][3]; }\n");
+    char cmd[512];
+
+    CHNE(path, NULL);
+    snprintf(cmd, sizeof cmd, "%s --ir %s", BC_BIN, path);
+    CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+    CHNE(strstr(obuf, "@dy = global [0 x f32]"), NULL);
+    CHNE(strstr(obuf, "@tw = global [2 x [32 x f32]]"), NULL);
+    CHNE(strstr(obuf, "@ct = constant [2 x [3 x [4 x i32]]]"), NULL);
+    PASS();
+}
+TH_REG("rpi", 375, "a file scope array keeps every dimension", rpi375)
+
+static void rpi376(void)
+{
+    static char src[8192];
+    const char *p;
+    int n = 0, i;
+
+    n += snprintf(src + n, sizeof src - (size_t)n, "__global__ void k(unsigned long long *o");
+    for (i = 0; i < 34; i++)
+        n += snprintf(src + n, sizeof src - (size_t)n, ", unsigned long long p%d", i);
+    n += snprintf(src + n, sizeof src - (size_t)n, "){ o[threadIdx.x] = 0");
+    for (i = 0; i < 34; i++)
+        n += snprintf(src + n, sizeof src - (size_t)n, " + p%d*%dull", i, i + 1);
+    (void)snprintf(src + n, sizeof src - (size_t)n, "; }\n");
+
+    p = rpitg(src, "rpi376", "gfx942");
+    CHNE(p, NULL);
+    if (!p) return;
+    CHNE(strstr(p, "    scratch_load_dword "), NULL);
+    while ((p = strstr(p, "    scratch_load_dword ")) != NULL) {
+        p = strchr(p, '\n');
+        CHNE(p, NULL);
+        if (!p) return;
+        CHEQ(strncmp(p + 1, "    s_waitcnt vmcnt(0)", 22), 0);
+    }
+    PASS();
+}
+TH_REG("rpi", 376, "a spill reload waits before it is read", rpi376)
