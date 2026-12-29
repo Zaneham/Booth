@@ -153,7 +153,9 @@ static int amd_regalc(void *mmod)
 {
     amdgpu_regalloc(mmod);
     if (((const amd_module_t *)mmod)->enc_err) return BE_ERA;
-    return mc_link(mmod) ? BE_OK : BE_ERA;
+    if (!mc_link(mmod)) return BE_ERA;
+    amd_hzpad(mmod);
+    return ((const amd_module_t *)mmod)->enc_err ? BE_ERA : BE_OK;
 }
 
 static int amd_verify(const void *mmod, int phase)

@@ -110,7 +110,7 @@ int main(int argc, char *argv[])
     args.n = N;
     int rc = bc_dispatch(&dev, &kern,
                          1, 1, 1,
-                         BLOCK, 1, 1,
+                         BLOCK, 1, 1, 0,
                          &args, sizeof(args));
     if (rc != BC_RT_OK) {
         fprintf(stderr, "Dispatch failed (%d)\n", rc);
