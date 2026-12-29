@@ -7254,3 +7254,240 @@ static void rpi376(void)
     PASS();
 }
 TH_REG("rpi", 376, "a spill reload waits before it is read", rpi376)
+
+static void rpi353(void)
+{
+    const char *src =
+        "__host__ __device__ void u(long long x){ (void)x; }\n"
+        "__global__ void k(int *o, long long n){ u(n); o[threadIdx.x] = 1; }\n";
+    const char *p = rpitg(src, "rpi353", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) CHNE(strstr(p, "global_store_dword"), NULL);
+    PASS();
+}
+TH_REG("rpi", 353, "an unreached i64 parameter refuses nothing", rpi353)
+
+static void rpi354(void)
+{
+    const char *src =
+        "__global__ void k(int *o, const int *a, const long long *n, long long u){ int i = threadIdx.x;\n"
+        "  o[i] = (a[i] << n[i]) + (a[i] >> u); }\n";
+    const char *p = rpitg(src, "rpi354", "gfx942");
+    const char *r;
+
+    CHNE(p, NULL);
+    if (p) {
+        r = strstr(p, "v_or_b32");
+        CHNE(r, NULL);
+        if (r) CHNE(strstr(r, "v_lshlrev_b32"), NULL);
+        CHNE(strstr(p, "v_ashrrev_i32"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 354, "a 32-bit shift takes a 64-bit count", rpi354)
+
+static void rpi355(void)
+{
+    const char *src =
+        "__global__ void k(long long *o, unsigned long long *q, const float *a){ int i = threadIdx.x;\n"
+        "  o[i] = (long long)a[i]; q[i] = (unsigned long long)a[i]; }\n";
+    const char *p = rpitg(src, "rpi355", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) {
+        CHNE(strstr(p, "v_trunc_f32"), NULL);
+        CHNE(strstr(p, "0x2f800000"), NULL);
+        CHNE(strstr(p, "0xcf800000"), NULL);
+        CHNE(strstr(p, "v_fma_f32"), NULL);
+        CHNE(strstr(p, "v_cvt_u32_f32"), NULL);
+        CHEQ(strstr(p, "v_cvt_i32_f32"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 355, "a float converts to both words of an i64", rpi355)
+
+static void rpi356(void)
+{
+    const char *src =
+        "__global__ void k(float *o, float *q, const long long *a, long long u){ int i = threadIdx.x;\n"
+        "  o[i] = (float)a[i]; q[i] = (float)(unsigned long long)u; }\n";
+    const char *p = rpitg(src, "rpi356", "gfx942");
+
+    CHNE(p, NULL);
+    if (p) {
+        CHNE(strstr(p, "v_ffbh_u32"), NULL);
+        CHNE(strstr(p, "v_cvt_f32_u32"), NULL);
+        CHNE(strstr(p, "v_sub_u32"), NULL);
+        CHNE(strstr(p, "0x80000000"), NULL);
+        CHEQ(strstr(p, "v_cvt_f32_i32"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 356, "an i64 converts to float from both words", rpi356)
+
+static void rpi357(void)
+{
+    const char *src =
+        "__global__ void k(int *o, int *a){ __shared__ int s[64]; int i = threadIdx.x;\n"
+        "  long long d = (long long)(a + i) - (long long)a; unsigned long long q = (unsigned long long)(s + i);\n"
+        "  o[i] = (int)d + (int)(d >> 32) + (int)(q >> 32); }\n";
+    const char *p = rpitg(src, "rpi357", "gfx942");
+    const char *r;
+
+    CHNE(p, NULL);
+    if (p) {
+        r = strstr(p, "v_cmp_lt_u32");
+        CHNE(r, NULL);
+        if (r) CHNE(strstr(r, "v_cndmask_b32"), NULL);
+    }
+    PASS();
+}
+TH_REG("rpi", 357, "a pointer and its base carry into an i64", rpi357)
+
+static void rpi358(void)
+{
+    const char *p = rpitg(
+        "__global__ void k(long long *o, int **a){ int i = threadIdx.x; o[i] = (long long)a[i]; }\n",
+        "rpi358", "gfx942");
+
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "ptrtoint on a 64-bit integer"), NULL);
+    p = rpitg(
+        "__global__ void k(long long *o, int *a){ int i = threadIdx.x; o[i] = (long long)(a + (i - 5)); }\n",
+        "rpi358", "gfx942");
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "ptrtoint on a 64-bit integer"), NULL);
+    p = rpitg(
+        "__global__ void k(double *o, const long long *a){ int i = threadIdx.x; o[i] = (double)a[i]; }\n",
+        "rpi358", "gfx942");
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "sitofp on a 64-bit integer"), NULL);
+    p = rpitg(
+        "__global__ void k(long long *o, const double *a){ int i = threadIdx.x; o[i] = (long long)a[i]; }\n",
+        "rpi358", "gfx942");
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "fptosi on a 64-bit integer"), NULL);
+    PASS();
+}
+TH_REG("rpi", 358, "what is not known at 64 bits still refuses", rpi358)
+
+static char rpibg[1 << 22];
+
+static int rpikn(int n)
+{
+    char cmd[256];
+    FILE *f = fopen("build/rpi360.cu", "w");
+    if (!f) return -1;
+    for (int k = 0; k < n; k++)
+        fprintf(f, "__global__ void k%d(int *o){ o[threadIdx.x] = %d; }\n", k, k);
+    fclose(f);
+    snprintf(cmd, sizeof cmd, "%s --amdgpu-bin --gfx942 build/rpi360.cu -o build/rpi360.hsaco", BC_BIN);
+    return th_run(cmd, obuf, (int)sizeof obuf);
+}
+
+static void rpi360(void)
+{
+    CHEQ(rpikn(70), 0);
+    CHNE(strstr(obuf, "70 kernels"), NULL);
+    CHEQ(rpikn(1024), 0);
+    CHNE(strstr(obuf, "1024 kernels"), NULL);
+    CHNE(rpikn(1025), 0);
+    CHNE(strstr(obuf, "E545"), NULL);
+    CHNE(strstr(obuf, "exceeds the 1024"), NULL);
+    PASS();
+}
+TH_REG("rpi", 360, "a gfx942 object holds 1024 kernels", rpi360)
+
+static size_t rpibd(const char *nm, char *out, size_t cap)
+{
+    char tag[32];
+    const char *p, *e;
+    size_t n;
+
+    snprintf(tag, sizeof tag, "\n%s:", nm);
+    p = strstr(rpibg, tag);
+    if (p) p = strstr(p, ".LBB");
+    if (p) p = strchr(p, '\n');
+    e = p ? strstr(p, "s_endpgm") : NULL;
+    if (!e) return 0;
+    n = (size_t)(e - p);
+    if (n >= cap) return 0;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return n;
+}
+
+static int rpilg(const char *stem)
+{
+    char cmd[256], path[64];
+    FILE *f;
+    size_t n;
+
+    snprintf(path, sizeof path, "build/%s.s", stem);
+    snprintf(cmd, sizeof cmd, "%s --amdgpu --gfx942 --no-graphcolor build/%s.cu -o %s", BC_BIN, stem, path);
+    if (th_run(cmd, obuf, (int)sizeof obuf) != 0) return 0;
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(rpibg, 1, sizeof rpibg - 1, f);
+    rpibg[n] = '\0';
+    fclose(f);
+    return n > 0;
+}
+
+static int rpivs(int from, int to)
+{
+    FILE *f = fopen("build/rpi361.cu", "w");
+    if (!f) return 0;
+    fputs("__device__ int f(int s, int i, int b){\n", f);
+    for (int k = 0; k < 250; k++) fputs("  s = s * b + (s ^ i);\n", f);
+    fputs("  return s; }\n", f);
+    for (int k = from; k < to; k++)
+        fprintf(f, "__global__ void k%d(int *o, int a, int b){ int i = threadIdx.x; o[i] = f(a, i, b); }\n", k);
+    fclose(f);
+    return rpilg("rpi361");
+}
+
+static void rpi361(void)
+{
+    static char one[1 << 16], big[1 << 16];
+
+    CHECK(rpivs(139, 140));
+    CHECK(rpibd("k139", one, sizeof one) > 0);
+    CHECK(rpivs(0, 140));
+    CHECK(rpibd("k0", big, sizeof big) > 0);
+    CHSTR(big, one);
+    CHECK(rpibd("k139", big, sizeof big) > 0);
+    CHSTR(big, one);
+    PASS();
+}
+TH_REG("rpi", 361, "a kernel past vreg 65536 is the same kernel", rpi361)
+
+static void rpi362(void)
+{
+    static const char kb[] =
+        "__global__ void kb(int *a, int *o){ int i = threadIdx.x; o[i] = a[i] * 3 + a[i + 5]; }\n";
+    static char one[1 << 12], two[1 << 12];
+    FILE *f = fopen("build/rpi362.cu", "w");
+
+    CHNE(f, NULL);
+    if (f) { fputs(kb, f); fclose(f); }
+    CHECK(rpilg("rpi362"));
+    CHECK(rpibd("kb", one, sizeof one) > 0);
+
+    f = fopen("build/rpi362.cu", "w");
+    CHNE(f, NULL);
+    if (f) {
+        fputs("__global__ void ka(int *a, int *o){ int i = threadIdx.x;\n", f);
+        for (int j = 0; j < 300; j++) fprintf(f, "int v%d = a[i + %d];\n", j, j * 7);
+        for (int j = 0; j < 300; j++) fprintf(f, "o[i + %d] = v%d ^ v%d;\n", j * 7, 299 - j, j);
+        fprintf(f, "}\n%s", kb);
+        fclose(f);
+    }
+    CHECK(rpilg("rpi362"));
+    CHNE(strstr(obuf, "spills"), NULL);
+    CHECK(rpibd("kb", two, sizeof two) > 0);
+    CHSTR(two, one);
+    PASS();
+}
+TH_REG("rpi", 362, "a spill in one kernel leaves the next alone", rpi362)

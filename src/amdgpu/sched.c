@@ -28,15 +28,17 @@
 #define WAIT_SMEM  1
 #define WAIT_DS    2
 
-/* Special register tracking: stored at top of last_def/last_use arrays.
- * We reserve 4 slots for VCC, EXEC, SCC, M0. */
-#define SPEC_KEY(sid) ((uint32_t)(AMD_MAX_VREGS - 4 + (uint32_t)(sid)))
+/* Special register tracking: stored below the vregs in last_def/last_use.
+ * We reserve 8 slots for VCC, EXEC, SCC, M0 and the private base. */
+#define SPEC_KEY(sid) ((uint32_t)(512 + (uint32_t)(sid)))
 
 /* Physical register tracking: offset into last_def/last_use arrays.
  * Physical SGPRs/VGPRs in the pre-regalloc IR (kernel params, saddr
  * pairs, etc.) need dependency tracking just like virtual registers. */
-#define PHYS_SGPR_KEY(r) ((uint32_t)(AMD_MAX_VREGS - 4 - 512 + (uint32_t)(r)))
-#define PHYS_VGPR_KEY(r) ((uint32_t)(AMD_MAX_VREGS - 4 - 256 + (uint32_t)(r)))
+#define PHYS_SGPR_KEY(r) ((uint32_t)(r))
+#define PHYS_VGPR_KEY(r) ((uint32_t)(256 + (uint32_t)(r)))
+#define SCHED_PHYS       520u
+#define SCHED_MAX_KEYS   (SCHED_PHYS + AMD_MAX_VREGS)
 
 /* ---- DAG node ---- */
 
@@ -61,9 +63,10 @@ typedef struct {
 static sched_node_t  s_nodes[SCHED_MAX_BLOCK];
 static minst_t       s_scheduled[SCHED_MAX_BLOCK];
 static uint16_t      s_order[SCHED_MAX_BLOCK];
-static uint16_t      s_last_def[AMD_MAX_VREGS];
-static uint16_t      s_last_use[AMD_MAX_VREGS];
-static uint16_t      s_vreg_load[AMD_MAX_VREGS];
+static uint16_t      s_last_def[SCHED_MAX_KEYS];
+static uint16_t      s_last_use[SCHED_MAX_KEYS];
+static uint16_t      s_vreg_load[SCHED_MAX_KEYS];
+static uint32_t      s_nkey;
 static minst_t       s_stripped[SCHED_MAX_BLOCK];
 static minst_t       s_final[SCHED_MAX_BLOCK * 2];
 static uint16_t      s_ready[SCHED_MAX_BLOCK];
@@ -77,7 +80,7 @@ static minst_t       s_output[AMD_MAX_MINSTS];
  * a load" is the wrong question when 200 of them are in the
  * post simultaneously.  The right question is "has this
  * particular register arrived yet."  Wisdom is retrospective. */
-static uint8_t       s_vmem_pending[AMD_MAX_VREGS];
+static uint8_t       s_vmem_pending[SCHED_MAX_KEYS];
 static uint8_t       s_has_vmem_store;  /* VMEM store in flight */
 
 /* ---- Instruction classification ---- */
@@ -226,7 +229,7 @@ static int is_trackable(const moperand_t *op)
 static uint32_t op_key(const moperand_t *op)
 {
     switch (op->kind) {
-    case MOP_VREG_S: case MOP_VREG_V: return (uint32_t)op->reg_num;
+    case MOP_VREG_S: case MOP_VREG_V: return SCHED_PHYS + op->reg_num;
     case MOP_SGPR:   return PHYS_SGPR_KEY(op->reg_num);
     case MOP_VGPR:   return PHYS_VGPR_KEY(op->reg_num);
     case MOP_SPECIAL: return SPEC_KEY(op->imm);
@@ -274,8 +277,8 @@ static void track_use(uint32_t key, uint16_t i)
 
 static int build_dag(uint16_t n)
 {
-    memset(s_last_def, 0xFF, sizeof(s_last_def));
-    memset(s_last_use, 0xFF, sizeof(s_last_use));
+    memset(s_last_def, 0xFF, s_nkey * sizeof(s_last_def[0]));
+    memset(s_last_use, 0xFF, s_nkey * sizeof(s_last_use[0]));
     uint16_t last_store = 0xFFFF;
     uint16_t cur_epoch = 0;
     int tail = 0;
@@ -336,8 +339,8 @@ static int build_dag(uint16_t n)
             s_barrier_pos[s_num_barriers++] = i;
             cur_epoch++;
             last_store = 0xFFFF;
-            memset(s_last_def, 0xFF, sizeof(s_last_def));
-            memset(s_last_use, 0xFF, sizeof(s_last_use));
+            memset(s_last_def, 0xFF, s_nkey * sizeof(s_last_def[0]));
+            memset(s_last_use, 0xFF, s_nkey * sizeof(s_last_use[0]));
             continue;
         }
 
@@ -614,14 +617,14 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     }
 
     /* Step 4: Re-insert waits */
-    memset(s_vreg_load, 0xFF, sizeof(s_vreg_load));
+    memset(s_vreg_load, 0xFF, s_nkey * sizeof(s_vreg_load[0]));
     for (uint16_t i = 0; i < sn; i++) {
         if (s_nodes[i].is_load) {
             const minst_t *mi = &s_stripped[i];
             for (uint8_t d = 0; d < mi->num_defs; d++) {
                 if (is_trackable(&mi->operands[d])) {
                     uint32_t k = op_key(&mi->operands[d]);
-                    if (k < AMD_MAX_VREGS)
+                    if (k < s_nkey)
                         s_vreg_load[k] = i;
                 }
             }
@@ -641,7 +644,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
 
     memset(s_load_waited, 0, (size_t)sn);
     memset(s_load_out, 0, (size_t)sn);
-    memset(s_vmem_pending, 0, sizeof(s_vmem_pending));
+    memset(s_vmem_pending, 0, s_nkey);
     s_has_vmem_store = 0;
     uint16_t fn = 0;
     uint16_t smem_fly = 0;
@@ -671,7 +674,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             const moperand_t *mop = &mi->operands[u];
             if (!is_trackable(mop)) continue;
             uint32_t k = op_key(mop);
-            if (k < AMD_MAX_VREGS) {
+            if (k < s_nkey) {
                 /* Has this register's post arrived yet? */
                 if (s_vmem_pending[k])
                     needs_wait[WAIT_VMEM] = 1;
@@ -685,7 +688,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             /* SGPR pair: also check the second register */
             if (mop->kind == MOP_SGPR) {
                 uint32_t k2 = PHYS_SGPR_KEY(mop->reg_num + 1);
-                if (k2 < AMD_MAX_VREGS) {
+                if (k2 < s_nkey) {
                     if (s_vmem_pending[k2])
                         needs_wait[WAIT_VMEM] = 1;
                     uint16_t li2 = s_vreg_load[k2];
@@ -717,7 +720,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
                 /* vmcnt(0): everything in the VMEM pipe retires.
                  * Clean slate.  Almost therapeutic. */
                 if (k == WAIT_VMEM) {
-                    memset(s_vmem_pending, 0, sizeof(s_vmem_pending));
+                    memset(s_vmem_pending, 0, s_nkey);
                     s_has_vmem_store = 0;
                 }
                 /* Mark loads already emitted as waited */
@@ -740,7 +743,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             for (uint8_t d = 0; d < mi->num_defs; d++) {
                 if (is_trackable(&mi->operands[d])) {
                     uint32_t k = op_key(&mi->operands[d]);
-                    if (k < AMD_MAX_VREGS)
+                    if (k < s_nkey)
                         s_vmem_pending[k] = 1;
                 }
             }
@@ -804,6 +807,7 @@ void amdgpu_sched(amd_module_t *A)
 {
     uint32_t out_pos = 0;
 
+    s_nkey = SCHED_PHYS + (A->vreg_count < AMD_MAX_VREGS ? A->vreg_count : AMD_MAX_VREGS);
     for (uint32_t bi = 0; bi < A->num_mblocks; bi++) {
         mblock_t *blk = &A->mblocks[bi];
         uint32_t orig_base = blk->first_inst;

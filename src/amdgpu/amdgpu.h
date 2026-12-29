@@ -352,9 +352,9 @@ typedef enum {
 typedef struct {
     uint8_t  kind;       /* mop_kind_t */
     uint8_t  nreg;       /* registers covered; 0 and 1 both mean one */
-    uint16_t reg_num;    /* physical or virtual reg number */
+    uint32_t reg_num;    /* physical or virtual reg number */
     int32_t  imm;        /* immediate value or special reg ID */
-} moperand_t;            /* 8 bytes */
+} moperand_t;            /* 12 bytes */
 
 #define MFMA_NONE 0xFFu
 
@@ -389,7 +389,7 @@ typedef struct {
     uint8_t     num_uses;                /* inputs (0-4) */
     moperand_t  operands[MINST_MAX_OPS]; /* [0..num_defs-1]=defs, rest=uses */
     uint16_t    flags;                   /* waitcnt encoding, glc, etc. */
-} minst_t;   /* 56 bytes */
+} minst_t;   /* 80 bytes */
 
 /* Instruction flags */
 #define AMD_FLAG_GLC     0x0001
@@ -468,12 +468,12 @@ typedef struct {
 
 /* ---- Module ---- */
 
-#define AMD_MAX_MINSTS    (1 << 18)   /* 256K machine instructions */
+#define AMD_MAX_MINSTS    (3 << 19)   /* 1.5M machine instructions */
 #define AMD_MAX_MBLOCKS   (1 << 16)
 #define AMD_MAX_MFUNCS    (1 << 12)
-#define AMD_MAX_ELFK      64
-#define AMD_MAX_VREGS     (1 << 16)
-#define AMD_CODE_SIZE     (4*1024*1024)
+#define AMD_MAX_ELFK      1024
+#define AMD_MAX_VREGS     (1 << 20)
+#define AMD_CODE_SIZE     (16*1024*1024)
 #define AMD_ASM_SIZE      (4*1024*1024)
 #define AMD_MAX_GLIT      1024
 #define AMD_MAX_GFIX      (1 << 14)
@@ -516,7 +516,7 @@ typedef struct {
     uint32_t    num_mfuncs;
 
     /* Divergence: 1 bit per BIR instruction */
-    uint32_t    divergent[AMD_MAX_MINSTS / 32];
+    uint32_t    divergent[BIR_MAX_INSTS / 32];
 
     /* Virtual register tracking */
     uint32_t    vreg_count;
@@ -599,15 +599,15 @@ extern int amd_max_vgpr;
 
 /* ---- Divergence Helpers ---- */
 
-static inline int vr_div(const amd_module_t *A, uint16_t vr)
+static inline int vr_div(const amd_module_t *A, uint32_t vr)
 { return (int)((A->vr_divg[vr / 32] >> (vr % 32)) & 1u); }
 
-static inline void vr_sdiv(amd_module_t *A, uint16_t vr)
+static inline void vr_sdiv(amd_module_t *A, uint32_t vr)
 { A->vr_divg[vr / 32] |= 1u << (vr % 32); }
 
 /* ---- Shared Helpers (emit.c, un-static for ra_ssa.c) ---- */
 
-uint16_t op_vreg(const moperand_t *op);
+uint32_t op_vreg(const moperand_t *op);
 void     rw_ops(amd_module_t *A, const mfunc_t *F);
 void     dce_copy(amd_module_t *A, const mfunc_t *F);
 void     fin_regs(const amd_module_t *A, mfunc_t *F);

@@ -115,7 +115,7 @@ amd_enc_entry_t amd_ient(const amd_module_t *A, const minst_t *mi)
     if (mi->op == AMD_RAW) return e;
     if (mi->op == AMD_INSN) {
         e.fmt = x->nreg;
-        e.hw_opcode = x->reg_num;
+        e.hw_opcode = (uint16_t)x->reg_num;
         return e;
     }
     e = *amd_enc_ent(A, mi->op);
@@ -588,7 +588,7 @@ static void encode_gaddr(amd_module_t *A, const minst_t *mi)
         A->enc_err = 1;
         return;
     }
-    base = mi->operands[0].reg_num;
+    base = (uint16_t)mi->operands[0].reg_num;
     if (base + 1 >= AMD_MAX_SGPRS) { A->enc_err = 1; return; }
 
     emit_dword(A, 0xBE800000u | ((uint32_t)base << 16) |
