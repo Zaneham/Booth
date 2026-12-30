@@ -3540,24 +3540,11 @@ static int sagbuild(const nv_module_t *nv)
     for (uint32_t gi = 0; gi < n; gi++) {
         uint32_t sz  = bir_bsz(M, M->globals[gi].type, 8);
         uint32_t no  = M->globals[gi].name;
-        uint32_t ini = M->globals[gi].initializer;
 
         if (sz == 0u) sz = 1u;
         off = (off + 7u) & ~7u;
         if (off > LT_MAX_NVGBY - sz) return 1;
-        memset(sast.gby + off, 0, sz);
-        if (ini != BIR_VAL_NONE && BIR_VAL_IS_CONST(ini)) {
-            uint32_t ci = BIR_VAL_INDEX(ini);
-
-            if (ci < M->num_consts && M->consts[ci].kind == BIR_CONST_BYTES) {
-                uint32_t bo = M->consts[ci].d.bytes.off;
-                uint32_t bl = M->consts[ci].d.bytes.len;
-
-                if (bo < M->string_len && bl <= M->string_len - bo)
-                    memcpy(sast.gby + off, &M->strings[bo],
-                           (bl < sz) ? bl : sz);
-            }
-        }
+        if (bir_ginit(M, gi, sast.gby + off, sz) != 0) return 1;
         sast.gtab[gi].name = (no < M->string_len) ? &M->strings[no] : "g";
         sast.gtab[gi].off  = off;
         sast.gtab[gi].size = sz;

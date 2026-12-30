@@ -4970,6 +4970,7 @@ static uint32_t mkstr(lower_t *L, uint32_t node, const char *bytes,
         G->cuda_flags = CUDA_CONSTANT;
         G->addrspace = BIR_AS_CONSTANT;
         G->is_const = 1;
+        G->fixed = 1;
         G->tu = BIR_TU_EXT;
     }
 
@@ -13119,6 +13120,130 @@ static void ucoll(lower_t *L, uint32_t root)
     }
 }
 
+#define GI_DEEP 16
+#define GI_MAXB 65536u
+
+static uint8_t GIB[GI_MAXB];
+
+typedef struct {
+    uint32_t ty, off, cur, ix;
+    int      own;
+} gifr_t;
+
+static int ginum(const lower_t *L, uint32_t list)
+{
+    int n = 0;
+
+    for (uint32_t c = ND(L, list)->first_child; c; c = ND(L, c)->next_sibling)
+        n++;
+    return n;
+}
+
+static int gielt(const lower_t *L, const gifr_t *f, uint32_t *et,
+                 uint32_t *off)
+{
+    const bir_type_t *T = &L->M->types[f->ty];
+    uint32_t o = f->off;
+
+    if (T->kind == BIR_TYPE_ARRAY || T->kind == BIR_TYPE_VECTOR) {
+        uint32_t n = T->kind == BIR_TYPE_ARRAY ? T->count : T->width;
+
+        if (f->ix >= n) return 0;
+        *et  = T->inner;
+        *off = o + f->ix * bir_bsz(L->M, T->inner, 8u);
+        return 1;
+    }
+    if (T->uni ? f->ix > 0u : f->ix >= T->num_fields) return 0;
+    for (uint32_t k = 0; k <= f->ix; k++) {
+        uint32_t ft = L->M->type_fields[T->count + k];
+        uint32_t a  = bir_balg(L->M, ft, 8u);
+
+        if (a == 0u) return 0;
+        o = f->off + ((o - f->off + a - 1u) & ~(a - 1u));
+        *et  = ft;
+        *off = o;
+        o += bir_bsz(L->M, ft, 8u);
+    }
+    return 1;
+}
+
+static int giput(lower_t *L, uint32_t ty, uint32_t off, uint32_t n)
+{
+    const bir_type_t *T = &L->M->types[ty];
+    uint32_t w = bir_bsz(L->M, ty, 8u);
+    cval_t   v;
+    int64_t  b;
+
+    if (!cfsc(L, n, &v) || v.fnd) return 0;
+    if (w == 0u || w > 8u || off > GI_MAXB - w) return 0;
+    if (T->kind == BIR_TYPE_INT) {
+        b = v.isf ? (int64_t)v.fval : v.ival;
+        if (T->width == 1u) b = v.isf ? v.fval != 0.0 : v.ival != 0;
+    } else if (T->kind == BIR_TYPE_FLOAT && T->width >= 32u) {
+        double d = v.isf ? v.fval : (double)v.ival;
+        float  f = (float)d;
+
+        b = 0;
+        if (w == 4u) memcpy(&b, &f, 4u);
+        else memcpy(&b, &d, 8u);
+    } else return 0;
+    memcpy(GIB + off, &b, w);
+    return 1;
+}
+
+static uint32_t gipk(lower_t *L, uint32_t ty, uint32_t in)
+{
+    gifr_t   st[GI_DEEP];
+    uint32_t sz = bir_bsz(L->M, ty, 8u);
+    int      sp = 1;
+
+    if (sz == 0u || sz > GI_MAXB) return BIR_VAL_NONE;
+    memset(GIB, 0, sz);
+    if (ND(L, in)->type != AST_INIT_LIST) {
+        cval_t v;
+
+        if (!cfsc(L, in, &v) || v.fnd || !scalr(L, ty)) return BIR_VAL_NONE;
+        if (L->M->types[ty].kind == BIR_TYPE_INT) {
+            if (L->M->types[ty].width == 1u)
+                v.ival = v.isf ? v.fval != 0.0 : v.ival != 0;
+            else if (v.isf) v.ival = (int64_t)v.fval;
+            return BIR_MAKE_CONST(bir_const_int(L->M, ty, v.ival));
+        }
+        return BIR_MAKE_CONST(bir_const_float(L->M, ty,
+                   v.isf ? v.fval : (double)v.ival));
+    }
+    st[0] = (gifr_t){ ty, 0u, ND(L, in)->first_child, 0u, 1 };
+    KA_GUARD(g, 1 << 20);
+    while (sp > 0 && g--) {
+        gifr_t  *f = &st[sp - 1];
+        uint32_t et = 0u, off = 0u, c = f->cur;
+        int      agg, list;
+
+        if (c == 0u || !(scalr(L, f->ty) ? f->ix == 0u
+                                         : gielt(L, f, &et, &off))) {
+            if (c != 0u && f->own) return BIR_VAL_NONE;
+            if (--sp > 0 && !f->own) st[sp - 1].cur = c;
+            continue;
+        }
+        if (scalr(L, f->ty)) { et = f->ty; off = f->off; }
+        agg  = !scalr(L, et);
+        list = ND(L, c)->type == AST_INIT_LIST;
+        f->ix++;
+        if (agg || list) {
+            if (sp >= GI_DEEP) return BIR_VAL_NONE;
+            if (list) f->cur = ND(L, c)->next_sibling;
+            st[sp++] = (gifr_t){ et, off,
+                                 list ? ND(L, c)->first_child : c, 0u, list };
+            continue;
+        }
+        if (!giput(L, et, off, c)) return BIR_VAL_NONE;
+        f->cur = ND(L, c)->next_sibling;
+    }
+    if (sp != 0) return BIR_VAL_NONE;
+    return BIR_MAKE_CONST(bir_const_bytes(L->M, ty,
+               bir_add_string(L->M, (const char *)GIB, sz), sz));
+}
+
 static void collect_global_var(lower_t *L, uint32_t node)
 {
     uint16_t cuda = ND(L, node)->cuda_flags;
@@ -13158,6 +13283,8 @@ static void collect_global_var(lower_t *L, uint32_t node)
         elem_t = bir_type_array(L->M, elem_t, dims[d]);
     if (ndcl < 0 && (cuda & CUDA_SHARED))
         elem_t = bir_type_array(L->M, elem_t, 0);
+    else if (ndcl < 0 && next && ND(L, next)->type == AST_INIT_LIST)
+        elem_t = bir_type_array(L->M, elem_t, (uint32_t)ginum(L, next));
 
     uint16_t glnk = BIR_TU_EXT;
     if (L->tu != BIR_TU_EXT && (ND(L, node)->qualifiers & QUAL_STATIC)) {
@@ -13188,24 +13315,15 @@ static void collect_global_var(lower_t *L, uint32_t node)
     G->type = elem_t;
     G->tu = glnk;
     G->initializer = BIR_VAL_NONE;
-    {
-        uint32_t ic = next;
-        if (ic && ND(L, ic)->type == AST_INT_LIT) {
-            int64_t v = parse_int_text(L->src + ND(L, ic)->d.text.offset,
-                                       (int)ND(L, ic)->d.text.len);
-            G->initializer = BIR_MAKE_CONST(
-                bir_const_int(L->M, bir_type_int(L->M, 32), v));
-        } else if (ic && ND(L, ic)->type == AST_FLOAT_LIT) {
-            int is_f32;
-            double v = parse_float_text(L->src + ND(L, ic)->d.text.offset,
-                                        (int)ND(L, ic)->d.text.len, &is_f32);
-            uint32_t ft = is_f32 ? bir_type_float(L->M, 32)
-                                 : bir_type_float(L->M, 64);
-            G->initializer = BIR_MAKE_CONST(bir_const_float(L->M, ft, v));
-        }
+    if (next && !(cuda & CUDA_SHARED)) {
+        G->initializer = gipk(L, elem_t, next);
+        if (G->initializer == BIR_VAL_NONE)
+            lower_error(L, node, BC_E030, "a global initialiser Booth cannot fold");
     }
     G->cuda_flags = cuda;
-    G->is_const = (cuda & CUDA_CONSTANT) ? 1 : 0;
+    G->fixed = !(cuda & CUDA_SHARED)
+            && (ND(L, node)->qualifiers & (QUAL_CONST | QUAL_CONSTEXPR)) != 0;
+    G->is_const = (cuda & CUDA_CONSTANT) || G->fixed;
 
     if (cuda & CUDA_SHARED)        G->addrspace = BIR_AS_SHARED;
     else if (cuda & CUDA_CONSTANT) G->addrspace = BIR_AS_CONSTANT;

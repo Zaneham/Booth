@@ -315,7 +315,7 @@ typedef struct {
     uint8_t     addrspace;      /* bir_addrspace_t */
     uint8_t     is_const;
     uint16_t    tu;             /* owning TU for internal linkage, BIR_TU_EXT for external */
-    uint16_t    pad;
+    uint16_t    fixed;          /* const in the source, so its bytes never change */
 } bir_global_t;  /* 20 bytes */
 
 
@@ -446,6 +446,8 @@ uint32_t    bir_const_bytes(bir_module_t *M, uint32_t type,
  * Phase-2 support gate on this and refuse rather than producing
  * silent wrong output. */
 int         bir_global_is_bytes(const bir_module_t *M, uint32_t gi);
+int         bir_ginit(const bir_module_t *M, uint32_t gi, uint8_t *out,
+                      uint32_t sz);
 
 int         bir_mang(const char *name, uint16_t tu, char *out, int size);
 

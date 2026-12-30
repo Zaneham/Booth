@@ -3231,7 +3231,8 @@ static void isel_global_ref(uint32_t idx, const bir_inst_t *I)
 {
     uint32_t gi = I->operands[0];
 
-    if (gi < S.bir->num_globals && bir_global_is_bytes(S.bir, gi)) {
+    if (gi < S.bir->num_globals && S.bir->globals[gi].fixed
+        && bir_global_is_bytes(S.bir, gi)) {
         isel_gaddr(idx, gi);
         return;
     }
@@ -5054,7 +5055,7 @@ static int prtgl(uint32_t v, uint32_t *gi)
     I = &S.bir->insts[v];
     if (I->op != BIR_GLOBAL_REF || I->operands[0] >= S.bir->num_globals) return 0;
     *gi = I->operands[0];
-    return bir_global_is_bytes(S.bir, *gi);
+    return S.bir->globals[*gi].fixed && bir_global_is_bytes(S.bir, *gi);
 }
 
 static int prtfx(uint32_t v)

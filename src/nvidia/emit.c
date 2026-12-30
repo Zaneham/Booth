@@ -1596,26 +1596,16 @@ static void em_func(nv_module_t *nv, uint32_t fi)
     nv_apnd(nv, "}\n\n");
 }
 
+static uint8_t GDB[65536];
+
 static int em_gdata(nv_module_t *nv, uint32_t gi, uint32_t nb)
 {
-    const bir_module_t *M = nv->bir;
-    uint32_t init = M->globals[gi].initializer;
-    if (init == BIR_VAL_NONE || !BIR_VAL_IS_CONST(init)) return 0;
-    uint32_t ci = BIR_VAL_INDEX(init);
-    if (ci >= M->num_consts) return 1;
-    if (M->consts[ci].kind != BIR_CONST_BYTES) return 0;
-
-    uint32_t off = M->consts[ci].d.bytes.off;
-    uint32_t len = M->consts[ci].d.bytes.len;
-    if (off >= M->string_len) return 1;
-    if (len > M->string_len - off) return 1;
-    if (len > nb) return 1;
+    if (nv->bir->globals[gi].initializer == BIR_VAL_NONE) return 0;
+    if (nb > sizeof GDB || bir_ginit(nv->bir, gi, GDB, nb) != 0) return 1;
 
     nv_apnd(nv, " = {");
-    for (uint32_t i = 0; i < nb; i++) {
-        unsigned char b = (i < len) ? (unsigned char)M->strings[off + i] : 0u;
-        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)b);
-    }
+    for (uint32_t i = 0; i < nb; i++)
+        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)GDB[i]);
     nv_apnd(nv, "}");
     return 0;
 }

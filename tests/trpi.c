@@ -7798,7 +7798,7 @@ TH_REG("rpi", 380, "a struct is copied whole", rpi380)
 static void rpi381(void)
 {
     char want[64];
-    const char *q, *p = rpitg("static const __device__ int t[4] = {1, 2, 3, 4};\n"
+    const char *q, *p = rpitg("__device__ int t[4] = {1, 2, 3, 4};\n"
         "__global__ void k(int *a, int *o){ int i = threadIdx.x; if (a[i] > 3) o[i] = t[i & 3]; }\n", "rpi381", "gfx942");
     int lo = -1, hi = -1;
 
@@ -8132,6 +8132,41 @@ static void rpi405(void)
     PASS();
 }
 TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)
+
+static void rpi409(void)
+{
+    const char *p = rpi_ptx(
+        "namespace n { __device__ const float a = -0.75f; __device__ float g(){ return a; } }\n"
+        "__device__ int five = 5;\n"
+        "static const __device__ unsigned long long t[2] = { 0x0102030405060708, 9 };\n"
+        "__constant__ short m[2][2] = { { 1, 2 }, { 3 } };\n"
+        "struct s { char c; int k[2]; }; __device__ const s z[1] = { { 'x', { 7, 8 } } };\n"
+        "__global__ void k(float *o){ o[0] = n::g() + five + t[1] + m[1][0] + z[0].k[1]; }\n", "rpi409");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "a[4] = {0, 0, 64, 191};"), 1);
+    CHEQ(rpict(p, "five[4] = {5, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "t[16] = {8, 7, 6, 5, 4, 3, 2, 1, 9, 0, 0, 0, 0, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "m[8] = {1, 0, 2, 0, 3, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "z[12] = {120, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};"), 1);
+    p = rpi_ptx("__device__ int f(); __device__ int q = f();\n__global__ void k(int *o){ o[0] = q; }\n", "rpi409");
+    CHEQ(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 409, "a global starts with the value it was given", rpi409)
+
+static void rpi410(void)
+{
+    const char *p = rpi_ptx(
+        "__device__ unsigned g[4]; __device__ unsigned h[2][2];\n"
+        "__global__ void k(unsigned *o){ o[0] = g[1] >> 3; o[1] = h[1][0] >> 3; }\n", "rpi410");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "shr.u32"), 2);
+    CHEQ(rpict(p, "shr.s32"), 0);
+    PASS();
+}
+TH_REG("rpi", 410, "an unsigned global array stays unsigned", rpi410)
 
 static void rpi412(void)
 {
