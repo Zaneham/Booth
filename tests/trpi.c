@@ -7238,10 +7238,10 @@ static void rpi376(void)
     int n = 0, i;
 
     n += snprintf(src + n, sizeof src - (size_t)n, "__global__ void k(unsigned long long *o");
-    for (i = 0; i < 34; i++)
+    for (i = 0; i < 40; i++)
         n += snprintf(src + n, sizeof src - (size_t)n, ", unsigned long long p%d", i);
     n += snprintf(src + n, sizeof src - (size_t)n, "){ o[threadIdx.x] = 0");
-    for (i = 0; i < 34; i++)
+    for (i = 0; i < 40; i++)
         n += snprintf(src + n, sizeof src - (size_t)n, " + p%d*%dull", i, i + 1);
     (void)snprintf(src + n, sizeof src - (size_t)n, "; }\n");
 
