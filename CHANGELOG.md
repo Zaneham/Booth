@@ -348,6 +348,8 @@ Booth — Changelog
   file, not from parameter names (Zane Hambly, 2026-12-26)
 - #381: `assert` works in device code, trapping when it fails and vanishing
   under `NDEBUG` (Zane Hambly, 2026-12-27)
+- #351: A Triton `for` can reuse a name that is already bound, and reading
+  its counter after the loop is refused (Kaan, 2026-12-25)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
 
