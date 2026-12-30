@@ -150,6 +150,12 @@ Booth — Changelog
 - #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
   on doubles refuses for now (Zane Hambly, 2026-12-30)
 
+- #278: on AMD, two kernel parameters next to each other load with one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the 135 files of
+  `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
+  loads become 350
+  (trxphxle, 2026-12-26)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
