@@ -470,6 +470,32 @@ static void asm28(void)
 }
 TH_REG("asm", 28, "wmma in SASS gathers a warp, not the block", asm28)
 
+static void acapk(char *s, size_t z, const char *lb)
+{
+    size_t n = 0;
+
+    n += (size_t)snprintf(s + n, z - n, "__global__ void %s k(const float *a, float *o){ float s = 0;\n", lb);
+    for (int i = 0; i < 90; i++)
+        n += (size_t)snprintf(s + n, z - n, "float v%d = a[%d];\n", i, i);
+    for (int i = 0; i < 90; i++)
+        n += (size_t)snprintf(s + n, z - n, "s = s * v%d + v%d;\n", 89 - i, i);
+    (void)snprintf(s + n, z - n, "o[0] = s; }\n");
+}
+
+static void asm29(void)
+{
+    static char src[8192];
+
+    acapk(src, sizeof src, "");
+    CHEQ(asas(src), 0);
+    CHNE(strstr(code, "// 64 registers"), NULL);
+    acapk(src, sizeof src, "__launch_bounds__(256)");
+    CHEQ(asas(src), 0);
+    CHEQ(strstr(code, "// 64 registers"), NULL);
+    PASS();
+}
+TH_REG("asm", 29, "a full block of threads gets 64 registers each", asm29)
+
 static void asm30(void)
 {
     CHEQ(asas("__global__ void k(int *o){ o[0] = __shfl_xor_sync(0xFFFFFFFF, o[1], 1);\n"

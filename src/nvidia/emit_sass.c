@@ -56,6 +56,8 @@ typedef struct {
     uint32_t rlo;
     uint32_t fbas;
     uint32_t ktop;
+    uint32_t rcap;
+    uint32_t kcap;
     uint32_t ltop;
     uint32_t nmop;
     uint32_t vbad;
@@ -659,7 +661,7 @@ static int sarsv(uint32_t r, uint32_t w)
 
 static uint32_t sapick(uint32_t w, uint32_t v)
 {
-    for (uint32_t r = sast.rlo; r + w <= LT_MAX_NVREG; r += w) {
+    for (uint32_t r = sast.rlo; r + w <= sast.rcap; r += w) {
         if (sarsv(r, w)) continue;
         if (saocc(sast.rocc[r], v, 0) != 0) continue;
         if (w == 2u && saocc(sast.rocc[r + 1u], v, 0) != 0) continue;
@@ -702,7 +704,7 @@ static int saall(void)
             }
             w = sast.vwd[v];
             r = sapick(w, v);
-            if (r >= LT_MAX_NVREG) return 1;
+            if (r >= sast.rcap) return 1;
             sast.rmap[v] = (uint16_t)r;
             (void)saocc(sast.rocc[r], v, 1);
             if (w == 2u) (void)saocc(sast.rocc[r + 1u], v, 1);
@@ -791,6 +793,16 @@ static int salow(void)
     return 1;
 }
 
+static uint32_t sacap(void)
+{
+    uint32_t t = sast.F->launch_max, c;
+
+    if (sast.isfn != 0u) return sast.kcap;
+    if (t == 0u || t > 1024u) t = 1024u;
+    c = ((65536u / t) & ~7u) - 2u;
+    return c < LT_MAX_NVREG ? c : LT_MAX_NVREG;
+}
+
 static int saspil(void)
 {
     uint32_t nw = (sast.fn >> 6) + 1u;
@@ -821,7 +833,7 @@ static int saspil(void)
             sast.mbas = (sast.rlo + 7u) & ~7u;
             sast.rlo = sast.mbas + SA_MREG;
         }
-        if (sast.rlo > LT_MAX_NVREG) return 1;
+        if (sast.rlo > sast.rcap) return 1;
     }
     return 1;
 }
@@ -3500,12 +3512,14 @@ static int sarega(void)
         (void)be_fail(BC_E606, "nvptx", sast.name, (unsigned)SA_NV);
         return 1;
     }
+    sast.rcap = sacap();
+    if (sast.isfn == 0u && sast.rcap < sast.kcap) sast.kcap = sast.rcap;
     if (saspil() != 0) {
         if (sast.npr != 0u)
             (void)be_fail(BC_E604, "nvptx", sast.name, (unsigned)(SA_NPR - SA_PLO));
         else
             (void)be_fail(BC_E603, "nvptx", sast.name,
-                          (unsigned)(LT_MAX_NVREG - SA_RBAS));
+                          (unsigned)(sast.rcap - SA_RBAS));
         return 1;
     }
     return 0;
@@ -3698,6 +3712,7 @@ static int sacomp(nv_module_t *nv, int text)
     sast.ilen  = 0u;
     sast.rltot = 0u;
     sast.ktop  = 0u;
+    sast.kcap  = LT_MAX_NVREG;
     sast.ltop  = 0u;
     if (sakern(nv) != 0) return 1;
     if (sagbuild(nv) != 0) {
