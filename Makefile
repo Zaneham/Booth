@@ -59,7 +59,7 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/build/booth_build.c src/build/bir_parse.c \
           src/amdgpu/amd_rplan.c src/amdgpu/isel.c src/amdgpu/emit.c src/amdgpu/ra_ssa.c src/amdgpu/encode.c src/amdgpu/gdis.c src/amdgpu/gasm.c src/amdgpu/gcntab.c src/amdgpu/enc_tab.c src/amdgpu/sched.c src/amdgpu/verify.c src/amdgpu/amd_be.c \
           src/tensix/isel.c src/tensix/emit.c src/tensix/coarsen.c src/tensix/datamov.c src/tensix/noc.c \
-          src/tensix/rv_enc.c src/tensix/rv_buf.c src/tensix/rv_elf.c src/tensix/rv_isel.c src/tensix/tensix_be.c src/cpu/cpu_emit.c src/cpu/cpu_ra.c src/cpu/cpu_elf.c src/cpu/rv64_emit.c src/cpu/rv64_elf.c src/cpu/cpu_be.c \
+          src/tensix/rv_enc.c src/tensix/rv_buf.c src/tensix/rv_elf.c src/tensix/rv_isel.c src/tensix/tensix_be.c src/cpu/cpu_emit.c src/cpu/cpu_ra.c src/cpu/cpu_elf.c src/cpu/rv64_emit.c src/cpu/rv64_elf.c src/cpu/cpu_be.c src/cpu/cx_feat.c src/cpu/cx_dot.c src/cpu/cx_loop.c \
           src/nvidia/isel.c src/nvidia/emit.c src/nvidia/nv_be.c src/nvidia/emit_sass.c src/nvidia/verify.c \
           src/nvidia/lt_nvi.c src/nvidia/lt_nv.c src/nvidia/lt_nvcf.c src/nvidia/nv_note.c src/nvidia/sastab.c \
           src/metal/emit.c src/metal/metal_be.c \
@@ -69,7 +69,7 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/host/hgen.c \
           runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c
 
-ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S
+ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S src/cpu/cx_id.S src/cpu/cx_dotv.S
 OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o) $(ASMSRC:%.S=$(OBJDIR)/%.o)
 TARGET  = kath
 
@@ -135,7 +135,7 @@ TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
           tests/ttpl.c \
           tests/tvec.c \
           tests/tref.c tests/ttyc.c tests/tcpp.c \
-          tests/tmof.c tests/tasm.c tests/thost.c
+          tests/tmof.c tests/tasm.c tests/thost.c tests/tcpu.c
 
 TOBJS   = $(TSRC:%.c=$(OBJDIR)/%.o)
 COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o $(OBJDIR)/src/ir/bir_prim.o \
@@ -154,6 +154,7 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
           $(OBJDIR)/src/nvidia/lt_nvi.o $(OBJDIR)/src/nvidia/lt_nv.o $(OBJDIR)/src/nvidia/lt_nvcf.o $(OBJDIR)/src/nvidia/nv_note.o $(OBJDIR)/src/nvidia/sastab.o \
           $(OBJDIR)/src/cpu/cpu_emit.o $(OBJDIR)/src/cpu/cpu_ra.o $(OBJDIR)/src/cpu/cpu_elf.o \
           $(OBJDIR)/src/cpu/rv64_emit.o $(OBJDIR)/src/cpu/rv64_elf.o \
+          $(OBJDIR)/src/cpu/cx_feat.o $(OBJDIR)/src/cpu/cx_dot.o $(OBJDIR)/src/cpu/cx_loop.o $(OBJDIR)/src/cpu/cx_id.o $(OBJDIR)/src/cpu/cx_dotv.o \
           $(OBJDIR)/src/tensix/isel.o $(OBJDIR)/src/tensix/coarsen.o $(OBJDIR)/src/tensix/datamov.o \
           $(OBJDIR)/src/metal/emit.o $(OBJDIR)/src/intel/emit.o
 

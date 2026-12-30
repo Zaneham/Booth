@@ -140,7 +140,7 @@ TH_REG("bkd", 8, "flags parse", bkd08)
  * Backends own their flags now, so --help can fall behind without
  * anything in the driver noticing. */
 
-static char be_hbuf[TH_BUFSZ * 2];
+static char be_hbuf[4 * TH_BUFSZ]; /* lift this if more flags get added */
 
 static void bkd09(void)
 {

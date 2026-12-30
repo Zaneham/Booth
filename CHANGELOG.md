@@ -159,6 +159,8 @@ Booth — Changelog
   `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
   loads become 350
   (trxphxle, 2026-12-26)
+- #290: AVX2 dot products on the CPU with `-ffast-math`, `--cpu-base` to
+  turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
 
 ### Tenstorrent
 
