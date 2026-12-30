@@ -324,8 +324,8 @@ static void cpp18(void)
     CHEQ(cpptx("__global__ void k(int *o, int n){ int a = n;\n"
                "  auto f = [&](int x) { a = a + x; };\n"
                "  f(5); o[0] = a; }\n"), 0);
-    CHNE(strstr(code, "st.local.u32"), NULL);
-    CHNE(strstr(code, "ld.local.u32"), NULL);
+    CHNE(strstr(code, "add.u32 %r2, %r1, 5;"), NULL);
+    CHNE(strstr(code, "st.global.u32 [%rd2], %r2;"), NULL);
     PASS();
 }
 TH_REG("cpp", 18, "a by-reference capture, and the caller sees it", cpp18)
@@ -494,7 +494,7 @@ static void cpp31(void)
     CHNE(strstr(code, "and.b32"), NULL);
     CHNE(strstr(code, "4194303"), NULL);
     CHNE(strstr(code, "shr.u32"), NULL);
-    CHNE(strstr(code, ".local"), NULL);
+    CHEQ(strstr(code, ".local"), NULL);
     PASS();
 }
 TH_REG("cpp", 31, "a member call reaches the method it named", cpp31)

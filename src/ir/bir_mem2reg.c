@@ -799,6 +799,55 @@ static int mroom(m2r_t *S, uint32_t need)
     return 1;
 }
 
+static uint8_t  PHLV[BIR_MAX_INSTS];
+static uint32_t PHWL[BIR_MAX_INSTS];
+
+static uint32_t phuse(const m2r_t *S, uint32_t ii, uint32_t top)
+{
+    const bir_module_t *M = S->M;
+    const bir_inst_t *I = &M->insts[ii];
+    int ov = I->num_operands == BIR_OPERANDS_OVERFLOW;
+    uint32_t n = ov ? I->operands[1] : I->num_operands;
+
+    for (uint32_t j = 0; j < n; j++) {
+        uint32_t v, vi;
+
+        if (isblk(I->op, I->num_operands, j)) continue;
+        if (ov && I->operands[0] + j >= M->num_extra_ops) break;
+        v = ov ? M->extra_operands[I->operands[0] + j] : I->operands[j];
+        if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+        v = resolve_val(S, v, M->num_insts);
+        if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+        vi = BIR_VAL_INDEX(v);
+        if (vi >= M->num_insts || M->insts[vi].op != BIR_PHI || PHLV[vi])
+            continue;
+        PHLV[vi] = 1;
+        PHWL[top++] = vi;
+    }
+    return top;
+}
+
+static void phprn(m2r_t *S)
+{
+    const bir_module_t *M = S->M;
+    uint32_t end = S->base_inst + S->orig_num_insts, top = 0;
+    int n = 0;
+
+    memset(PHLV, 0, M->num_insts);
+    for (uint32_t i = S->base_inst; i < end; i++)
+        if (!S->dead[i] && M->insts[i].op != BIR_PHI) top = phuse(S, i, top);
+    while (top > 0u) {
+        uint32_t i = PHWL[--top];
+
+        top = phuse(S, i, top);
+    }
+    for (uint32_t i = S->base_inst; i < end; i++)
+        if (M->insts[i].op == BIR_PHI && !PHLV[i]) S->dead[i] = 1;
+    for (int k = 0; k < S->num_phis; k++)
+        if (PHLV[S->phis[k].inst]) S->phis[n++] = S->phis[k];
+    S->num_phis = n;
+}
+
 static int step7_compact(m2r_t *S)
 {
     bir_module_t *M = S->M;
@@ -1008,6 +1057,7 @@ static int m2r_run_func(m2r_t *S, uint32_t fi)
     step4_compute_df(S);
     step5_insert_phis(S);
     step6_rename(S);
+    phprn(S);
     if (!step7_compact(S)) {
         S->more = 0;
         return 0;

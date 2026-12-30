@@ -47,7 +47,7 @@ static uint16_t movof(uint8_t rf);
  * copies and insert them in a post-pass. Like filing an amendment
  * to a tax return — the government always gets its due, just late. */
 
-#define NV_MAX_PCOPY 8192
+#define NV_MAX_PCOPY 65536
 
 typedef struct {
     uint32_t  pred_mblk;     /* predecessor MIR block to insert into */
@@ -3434,7 +3434,7 @@ static void phi_fix(void)
      * Like building seven bypass roads and only signposting one. */
 
     /* Mark which copies need bridges */
-    uint8_t need_brg[NV_MAX_PCOPY];
+    static uint8_t need_brg[NV_MAX_PCOPY];
     memset(need_brg, 0, S_npc);
 
     for (uint32_t pi = 0; pi < S_npc; pi++) {

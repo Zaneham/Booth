@@ -139,8 +139,9 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     }
 
     /* Optimisation passes: same shape regardless of frontend. */
-    if (!cfg->no_sroa)    bir_sroa(bir);
-    if (!cfg->no_mem2reg) bir_mem2reg(bir);
+    if (!cfg->no_sroa) bir_sroa(bir);
+    for (int k = 0; k < 8 && !cfg->no_mem2reg && bir_mem2reg(bir) > 0; k++)
+        if (!cfg->no_sroa) bir_sroa(bir);
     (void)bir_asfix(bir, be_active() != NULL
                          && (be_active()->feats & BE_F_GENAS) != 0);
     if (!cfg->no_cfold)   bir_cfold(bir);

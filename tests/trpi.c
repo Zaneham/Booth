@@ -4976,7 +4976,7 @@ static void rpi215(void)
         "  o[0] = s; }\n", "rpi215");
 
     CHEQ(rc, 0);
-    CHNE(strstr(obuf, "add i32 %7, 100"), NULL);
+    CHNE(strstr(obuf, ", 100"), NULL);
     PASS();
 }
 TH_REG("rpi", 215, "a for init declares a pointer and an int", rpi215)
@@ -8083,6 +8083,24 @@ static void rpi402(void)
     PASS();
 }
 TH_REG("rpi", 402, "a kernel that grows spares the next one", rpi402)
+
+static void rpi403(void)
+{
+    const char *p = rpi_ptx(
+        "template<int N> static __device__ void ld(const int *g, int *s, int n) {\n"
+        "  auto f = [&] __device__ (const int m) { s[threadIdx.x + m] = g[threadIdx.x * n + m]; };\n"
+        "  f(0); f(1); }\n"
+        "__global__ void k(const int *a, int *o, int n){ __shared__ int s[256];\n"
+        "  for (int i = 0; i < n; i++) { if (i & 1) ld<3>(a + i, s, n); __syncthreads(); }\n"
+        "  o[threadIdx.x] = s[threadIdx.x ^ 1]; }\n", "rpi403");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.shared."), 2);
+    CHEQ(rpict(p, "ld.global."), 2);
+    CHEQ(strstr(p, ".local"), NULL);
+    PASS();
+}
+TH_REG("rpi", 403, "a lambda in a loop keeps shared pointers", rpi403)
 
 static const char *const RPI404 =
     "__global__ void k(const int *a, int *o, int n){ __shared__ int s[64];\n"
