@@ -7917,3 +7917,17 @@ static void rpi393(void)
     PASS();
 }
 TH_REG("rpi", 393, "a float rounds to the nearest bf16", rpi393)
+
+static void rpi394(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const float2 *y, float *o, int n){ int t = threadIdx.x;\n"
+        "  const float2 v = t < n ? y[t] : make_float2(3.0f, 4.0f);\n"
+        "  o[t] = v.x * 10.0f + v.y; }\n", "rpi394");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ld.global.f32"), 2);
+    CHEQ(rpict(p, "ld.local.f32"), 2);
+    PASS();
+}
+TH_REG("rpi", 394, "a ternary picks a global or a fresh struct", rpi394)

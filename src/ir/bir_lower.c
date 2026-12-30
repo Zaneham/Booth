@@ -7791,6 +7791,38 @@ static uint32_t brto(lower_t *L, uint32_t b)
     return j;
 }
 
+static uint32_t tslot(lower_t *L, uint32_t thn_n, uint32_t els_n,
+                      uint32_t tv, uint32_t ev)
+{
+    uint32_t tt = ref_type(L, tv), et = ref_type(L, ev), st;
+
+    if (tt == et) return 0;
+    st = is_ptr_type(L, tt) ? ptr_inner(L, tt) : tt;
+    if (!aggt(L, st)) return 0;
+    if (st != (is_ptr_type(L, et) ? ptr_inner(L, et) : et)) return 0;
+    if (arg_type(L, thn_n) != st && arg_type(L, els_n) != st) return 0;
+    return st;
+}
+
+static uint32_t tcopy(lower_t *L, uint32_t v, uint32_t st, uint32_t n)
+{
+    uint32_t sl, sv;
+
+    sl = BIR_MAKE_VAL(emalc(L, BIR_ALLOCA,
+                            bir_type_ptr(L->M, st, BIR_AS_PRIVATE), 0));
+    if (is_ptr_type(L, ref_type(L, v)))
+        return acpy(L, n, sl, v, st) ? sl : BIR_VAL_NONE;
+    sv = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
+    set_op(L, sv, 0, v);
+    set_op(L, sv, 1, sl);
+    return sl;
+}
+
+static uint32_t tfit(lower_t *L, uint32_t v, uint32_t t, uint32_t n)
+{
+    return t && aggt(L, t) ? tcopy(L, v, t, n) : tarm(L, v, t, n);
+}
+
 /* The first arm's block is already terminated when the second arm's type is
  * known, so its conversion gets a new block and br is pointed at that. */
 static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
@@ -7800,7 +7832,7 @@ static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
 
     set_op(L, br, 0, b);
     set_block(L, b);
-    v = tarm(L, v, t, n);
+    v = tfit(L, v, t, n);
     brto(L, jb);
     return v;
 }
@@ -7834,8 +7866,9 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     ev = lower_expr(L, els_n);
     if (!block_terminated(L)) {
         if (tr && tv != BIR_VAL_NONE && ev != BIR_VAL_NONE) {
-            ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
-            ev = tarm(L, ev, ct, els_n);
+            ct = tslot(L, thn_n, els_n, tv, ev);
+            if (!ct) ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
+            ev = tfit(L, ev, ct, els_n);
         }
         brto(L, jb);
         ep = L->cur_block;
@@ -7851,8 +7884,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
         emit(L, BIR_UNREACHABLE, vd, 0, 0);
         return BIR_VAL_NONE;
     }
-    if (!tr) return ev;
-    if (!er) return tv;
+    if (!tr || !er) return tr ? tv : ev;
     if (tv == BIR_VAL_NONE || ev == BIR_VAL_NONE) return BIR_VAL_NONE;
 
     rt = ref_type(L, tv);
@@ -8533,6 +8565,11 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
         tv = tarm(L, tv, rt, then_n);
         ev = tarm(L, ev, rt, else_n);
+        rt = tslot(L, then_n, else_n, tv, ev);
+        if (rt) {
+            tv = tcopy(L, tv, rt, then_n);
+            ev = tcopy(L, ev, rt, else_n);
+        }
         rt = ref_type(L, tv);
 
         uint32_t inst = emit(L, BIR_SELECT, rt, 3, 0);
