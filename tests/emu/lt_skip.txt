@@ -30,6 +30,13 @@ device_calls blackhole kath refuses blackhole
 device_calls wormhole kath refuses wormhole
 fdiv blackhole kath refuses blackhole
 fdiv wormhole kath refuses wormhole
+fmodf ampere sm80 on emu disagrees with ptx
+fmodf blackhole kath refuses blackhole
+fmodf cdna gfx90a on cpu: the front end refused k
+fmodf nvidia cubin on emu disagrees with ptx
+fmodf rdna gfx1010 on cpu: the front end refused k
+fmodf turing sm75 on emu disagrees with ptx
+fmodf wormhole kath refuses wormhole
 grid_xb blackhole kath refuses blackhole
 grid_xb cdna ptx on cpu does not finish
 grid_xb rdna ptx on cpu does not finish
