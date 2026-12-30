@@ -2207,6 +2207,21 @@ static void iss365(void)
     CHEQ(a, b);
     CHEQ(c, d);
     CHEQ(t, u);
+
+    /* 4128 phis, and a copy on both edges of each */
+    f = fopen("build/iss365.cu", "w");
+    CHECK(f != NULL);
+    fprintf(f, "__global__ void many(int *o, int n)\n{\n");
+    for (int i = 0; i < 32; i++) fprintf(f, "int v%d = %d;\n", i, i);
+    for (int i = 0; i < 129; i++) {
+        fprintf(f, "if (n > %d) {", i);
+        for (int j = 0; j < 32; j++) fprintf(f, " v%d++;", j);
+        fprintf(f, " }\n");
+    }
+    for (int i = 0; i < 32; i++) fprintf(f, "o[%d] = v%d;\n", i, i);
+    fprintf(f, "}\n");
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --metal build/iss365.cu -o build/iss365.metal", obuf, TH_BUFSZ), 0);
     PASS();
 }
 TH_REG("iss", 365, "Metal copies phis on both arms of a branch", iss365)

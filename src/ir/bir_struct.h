@@ -56,7 +56,7 @@
 #define BST_MAX_PREDS   64          /* a merge or loop-follow can gather a crowd */
 #define BST_MAX_NODES   (1 << 14)   /* the structure-tree node pool */
 #define BST_MAX_KIDS    (1 << 14)   /* SEQ child-list pool */
-#define BST_MAX_COPIES  (1 << 13)   /* phi-destruction copy pool */
+#define BST_MAX_COPIES  (1 << 14)   /* phi-destruction copy pool, one per phi and edge */
 #define BST_MAX_LOOPS   256         /* how deep the loop-nesting is allowed to burrow */
 #define BST_MAX_RDEPTH  1024        /* recursion cap on if-nesting, so the C stack stays on the table */
 
