@@ -925,8 +925,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_PARAM_U64: tsuf = ".u64"; break;
         case NV_LD_PARAM_F32: tsuf = ".f32"; break;
         case NV_LD_PARAM_F64: tsuf = ".f64"; break;
-        case NV_LD_PARAM_B16: tsuf = ".b16"; break;
-        default:              tsuf = ".u32"; break;
+        case NV_LD_PARAM_B16: tsuf = I->flags ? ".u8" : ".b16"; break;
+        default:              tsuf = I->flags ? ".u8" : ".u32"; break;
         }
         int32_t po = (I->num_uses >= 2 && I->ops[2].kind == NV_MOP_IMM)
                      ? I->ops[2].imm : 0;
@@ -1482,7 +1482,8 @@ static void em_fhdr(nv_module_t *nv, const nv_mfunc_t *MF)
             continue;
         }
         nv_apnd(nv, "\t.param %s param%u",
-                MF->is_kern ? rf_param(P->rfile) : rf_bits(P->rfile), pi);
+                !MF->is_kern ? rf_bits(P->rfile)
+                : NV_PBYT(P) ? ".u8" : rf_param(P->rfile), pi);
     }
     if (nv->bkhit && MF->is_kern)
         nv_apnd(nv, ",\n\t.param .u64 __bkhit");

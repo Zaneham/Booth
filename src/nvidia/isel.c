@@ -147,6 +147,15 @@ static uint8_t bir_rfile(uint32_t type_idx)
     }
 }
 
+static int ptbyt(uint32_t ty)
+{
+    const bir_type_t *T;
+
+    if (ty >= S.bir->num_types) return 0;
+    T = &S.bir->types[ty];
+    return T->kind == BIR_TYPE_INT && T->width <= 8u;
+}
+
 static int psinf(nv_param_t *P, uint32_t ty)
 {
     uint32_t z, a;
@@ -154,7 +163,10 @@ static int psinf(nv_param_t *P, uint32_t ty)
     P->rfile = bir_rfile(ty);
     P->size = 0u;
     P->algn = 0u;
-    if (!pagg(ty)) return 1;
+    if (!pagg(ty)) {
+        if (ptbyt(ty)) P->algn = 1u;
+        return 1;
+    }
 
     z = bir_bsz(S.bir, ty, 8);
     a = bir_balg(S.bir, ty, 8);
@@ -1478,6 +1490,11 @@ static void is_gep(uint32_t idx, const bir_inst_t *I)
 
 /* ---- Parameters ---- */
 
+static int inkern(void)
+{
+    return S.cur_func < S.nv->num_mfunc && S.nv->mfuncs[S.cur_func].is_kern;
+}
+
 static void is_param(uint32_t idx, const bir_inst_t *I)
 {
     uint8_t rf = bir_rfile(I->type);
@@ -1526,6 +1543,8 @@ static void is_param(uint32_t idx, const bir_inst_t *I)
     }
 
     em1u(op, d, mop_imm((int32_t)pi));
+    if (ptbyt(I->type) && inkern())
+        S.nv->minsts[S.nv->num_minst - 1u].flags = 1u;
 }
 
 /* ---- Thread Model ---- */

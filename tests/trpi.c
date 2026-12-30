@@ -8133,6 +8133,20 @@ static void rpi405(void)
 }
 TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)
 
+static void rpi407(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(int *o, bool a, unsigned char b, __half h, bool c){ o[0] = a; o[1] = b; o[2] = c;\n"
+        "  o[3] = (int)__half2float(h); }\n", "rpi407");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "\t.param .u8 param"), 3);
+    CHEQ(rpict(p, "\tld.param.u8 "), 3);
+    CHEQ(rpict(p, "\t.param .b16 param"), 1);
+    PASS();
+}
+TH_REG("rpi", 407, "a bool argument is one byte wide", rpi407)
+
 static void rpi409(void)
 {
     const char *p = rpi_ptx(

@@ -2622,10 +2622,14 @@ static void sapld(const nv_minst_t *I)
         return;
     }
     o = LT_NV_PBASE + sast.pofs[I->ops[1].imm] + po;
-    lt_nvmovc(w, d, 0u, o);
+    lt_nvmovc(w, d, 0u, o & ~3u);
     safire(w, &x, 0u);
-    if (I->op == (uint16_t)NV_LD_PARAM_B16) {
-        lt_nvlpi(w, d, d, 0xFFFFu, 0xC0u);
+    if ((o & 3u) != 0u) {
+        lt_nvshi(w, d, LT_NV_RZ, (o & 3u) * 8u, d, 3u, 1u, 1u);
+        safire(w, &x, 0u);
+    }
+    if (I->op == (uint16_t)NV_LD_PARAM_B16 || I->flags != 0u) {
+        lt_nvlpi(w, d, d, I->flags != 0u ? 0xFFu : 0xFFFFu, 0xC0u);
         safire(w, &x, 0u);
     }
     if (n != 2u) return;
@@ -3333,6 +3337,7 @@ static void sapst(const nv_minst_t *I)
 static uint32_t sapsz(const nv_param_t *P)
 {
     if (P->size != 0u) return P->size;
+    if (NV_PBYT(P)) return 1u;
     return NV_RFSZ(P->rfile);
 }
 

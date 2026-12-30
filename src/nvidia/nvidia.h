@@ -338,6 +338,7 @@ typedef struct {
 #define NV_RFSZ(rf) (((rf) == NV_RF_U64 || (rf) == NV_RF_F64) ? 8u : \
                      ((rf) == NV_RF_U16 || (rf) == NV_RF_F16) ? 2u : 4u)
 #define NV_PAGG(P)  ((P)->size != 0u)
+#define NV_PBYT(P)  ((P)->size == 0u && (P)->algn == 1u)
 
 typedef struct {
     uint32_t    name;        /* string table offset */
