@@ -209,6 +209,22 @@ fork the repo, make a branch off `master`, send a PR. Multiple small PRs are eas
 
 Commits before PR merge can have any history shape you like: squash, rebase, merge commits, all fine. The squash at merge time flattens it all down. Write the commit message you want to see in `master`'s log.
 
+There are two ways to name a pull request or a commit. The first is the area and then the message, and it can be as technical as you like, that's totally fine:
+
+- `amdgpu: 64-bit integers, split into pairs of 32-bit`
+- `triton: ptr - n steps back whole elements`
+
+The second gets you a very special prize:
+
+- `525,600 registeeeers! how do you measure? measure this compileeeer`
+- `Phi fi fo fum`
+- `256 locals walk into a frame`
+- `AMD's -1 was 64, which is a bold reading of -1`
+- `Nop, who's there?`
+- `dear diary, today we got primitive`
+
+This is on purpose, because I am here for fun. This is a hobby, and I love compilers. It's not corporate at all, so we can have some fun if you like. Humour is also an amazing way to learn, because if you can joke about something, you know that something.
+
 I'm just one guy and I will review everything in due time. Booth isn't the only thing I work on. I'm a regular contributor to LLVM and OCaml, I've been contributing to Mesa and a few other places, I maintain another open source project, I do some contracting, and I have my own historical programming on the side. So I may just be off on a different project for a bit. If you have a pull request open and haven't heard back in one to two weeks, ping me and I'll reply as soon as I can.
 
 Once you have two pull requests open, please send anything else you find as issues until one of them is merged. It helps me keep up with the reviews.
