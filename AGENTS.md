@@ -23,7 +23,8 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     kath --ir kernel.cu      # print the IR
 
 - The IR never depends on a backend, and a backend never reaches into the IR.
-- A test for a fix is `iss<issue number>` in `tests/tiss.c`.
+- A test for a fix is `iss<issue number>` in the `tests/tiss_*.c` file for the
+  part you fixed, in number order.
 - A new pass also goes in the pass-off lists in `tests/tocm.c` and `tests/tbir.c`.
 - A PR that changes code needs a `CHANGELOG.md` entry. A really small one
   (spelling, a one-liner) doesn't, unless it fixes an issue, and changes to
