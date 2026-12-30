@@ -24,7 +24,7 @@ typedef enum {
 #define LT_MAX_NVNAME 96u
 #define LT_NV_PBASE   0x160u
 #define LT_MAX_NVPRM  64u
-#define LT_MAX_NVCODE (256u * 1024u)
+#define LT_MAX_NVCODE (1024u * 1024u)
 #define LT_MAX_NVREG  253u
 #define LT_MAX_NVFIX  4096u
 #define LT_MAX_NVLP   256u
@@ -71,8 +71,8 @@ typedef enum {
 #define LT_NV_RZ      255u
 #define LT_NV_NBAR    6u
 
-#define LT_MAX_NVBB   1024u
-#define LT_NV_NBW     16u
+#define LT_MAX_NVBB   4096u
+#define LT_NV_NBW     (LT_MAX_NVBB / 64u)
 #define LT_NV_NJB     15u
 #define LT_NV_KJLO    6u
 #define LT_NV_KJHI    12u

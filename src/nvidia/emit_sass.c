@@ -3386,18 +3386,15 @@ static int saone(nv_module_t *nv, uint32_t fi, int text)
     }
     sast.k.lmem = (safrm() + 8u * sast.nspl + 15u) & ~15u;
     sarun();
-    if (sast.nbad != 0u) return 1;
+    if (sast.clen == 0u || (sast.nbad != 0u && sast.clen + 16u > LT_MAX_NVCODE))
+        (void)be_fail(BC_E607, "nvptx", sast.name, (unsigned)LT_MAX_NVCODE);
+    if (sast.clen == 0u || sast.nbad != 0u) return 1;
     sast.k.nreg = sast.nreg + 2u;
     sast.k.isfn = sast.isfn;
     if (sast.isfn == 0u && sast.k.nreg > sast.ktop) sast.ktop = sast.k.nreg;
     if (sast.isfn == 0u && sast.k.lmem > sast.ltop) sast.ltop = sast.k.lmem;
     sast.k.smem = (sast.M->dyn_alg != 0u)
                 ? ((sast.F->lds_bytes + 15u) & ~15u) : sast.F->lds_bytes;
-    if (sast.clen == 0u || sast.clen > LT_MAX_NVCODE) {
-        (void)be_fail(BC_E607, "nvptx", sast.name,
-                      (unsigned)LT_MAX_NVCODE);
-        return 1;
-    }
     if (sast.nk >= LT_MAX_NVKRN || sast.clen > LT_MAX_NVIMG - sast.plen) {
         (void)be_fail(BC_E608, "nvptx", sast.name);
         return 1;
