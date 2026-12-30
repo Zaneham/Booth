@@ -47,6 +47,14 @@ static int nvx_d2h(void *dev, void *dst, rt_ptr src, size_t n)
 }
 static int nvx_sync(void *dev) { return nv_map(nv_rt_sync((nv_dev_t *)dev)); }
 
+static uint32_t nvx_arch(const void *dev)
+{
+    const nv_dev_t *D = (const nv_dev_t *)dev;
+    int a = D->sm_major * 10 + D->sm_minor;
+
+    return a > 0 ? (uint32_t)a : 0u;
+}
+
 static int nvx_run(void *dev, const void *kern, const rt_dim_t *dim,
                    const rt_arg_t *args, uint32_t nargs)
 {
@@ -80,5 +88,6 @@ const rt_desc_t nv_rt_desc = {
     .hmap   = NULL,
     .hfre   = NULL,
     .trak   = NULL,
-    .errs   = NULL
+    .errs   = NULL,
+    .arch   = nvx_arch
 };

@@ -43,7 +43,7 @@ static void inl03(void)
 
     rc = th_run(BC_BIN " --tensix --ir tests/device_calls.cu",
                 obuf, TH_BUFSZ);
-    CHECK(rc == 0);
+    CHECK(rc != 0 && strstr(obuf, "func @") != NULL);
     CHECK(strstr(obuf, "= call") == NULL);
     PASS();
 }

@@ -3,6 +3,8 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "cpu.h"
 #include "rv64.h"
 #include "barracuda.h"
@@ -62,7 +64,8 @@ static int x86_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
 const be_desc_t be_x86 = {
     .name    = "cpu-x86-64",
     .triple  = "x86_64-unknown-none",
-    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64 | BE_F_ANYCFG,
+    .feats   = BE_F_SCALAR | BE_F_F64 | BE_F_BYTES | BE_F_ANYCFG,
+    .prims   = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(cpu_opts_t),
     .flags   = x86_flags,
     .parse   = x86_parse,
@@ -120,7 +123,8 @@ static int rv_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
 const be_desc_t be_rv64 = {
     .name    = "cpu-rv64",
     .triple  = "riscv64-unknown-none",
-    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64,
+    .feats   = BE_F_SCALAR | BE_F_F64,
+    .prims   = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(cpu_opts_t),
     .flags   = rv_flags,
     .parse   = rv_parse,

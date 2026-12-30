@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <dlfcn.h>
+#include <elf.h>
 
 /* ---- HSA Type Definitions ---- */
 
@@ -455,6 +456,402 @@ void bc_device_shutdown(bc_device_t *dev)
     memset(dev, 0, sizeof(*dev));
 }
 
+/* ---- Device printf ---- */
+
+#define PRT_SIZE (1024u * 1024)
+#define PRT_HEAD 8u
+#define PRT_ARGS 32u
+#define PRT_WMAX 65535u
+#define PRT_NONE 0xFFFFFFFFu
+
+typedef struct {
+    uint64_t base;
+    uint32_t off;
+    uint32_t size;
+    uint8_t *obj;
+    uint8_t *host;
+} prt_t;
+
+typedef struct {
+    const uint8_t *p, *end;
+    uint64_t       val;
+    const char    *str;
+    char           kind;
+} mpk_t;
+
+static int rgok(uint64_t off, uint64_t len, uint64_t size)
+{
+    return off <= size && len <= size - off;
+}
+
+static uint64_t mpbe(const uint8_t *p, uint32_t n)
+{
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < n; i++) v = (v << 8) | p[i];
+    return v;
+}
+
+static int mptok(mpk_t *m)
+{
+    uint8_t b;
+    uint32_t n = 0;
+    uint64_t skip = 0;
+
+    if (m->p >= m->end) return 0;
+    b = *m->p++;
+    m->val = 0;
+    m->str = NULL;
+    m->kind = 'x';
+    if (b < 0x80)      { m->kind = 'u'; m->val = b; return 1; }
+    if (b < 0x90)      { m->kind = 'm'; m->val = b & 15u; return 1; }
+    if (b < 0xA0)      { m->kind = 'a'; m->val = b & 15u; return 1; }
+    if (b < 0xC0)      { m->kind = 's'; m->val = b & 31u; }
+    else if (b >= 0xE0 || b == 0xC0 || b == 0xC2 || b == 0xC3) return 1;
+    else if (b >= 0xC4 && b <= 0xC6) { n = 1u << (b - 0xC4); m->kind = 'b'; }
+    else if (b >= 0xC7 && b <= 0xC9) { n = 1u << (b - 0xC7); m->kind = 'e'; }
+    else if (b == 0xCA) skip = 4;
+    else if (b == 0xCB) skip = 8;
+    else if (b >= 0xCC && b <= 0xCF) { n = 1u << (b - 0xCC); m->kind = 'u'; }
+    else if (b >= 0xD0 && b <= 0xD3) skip = 1ull << (b - 0xD0);
+    else if (b >= 0xD4 && b <= 0xD8) skip = 1ull + (1ull << (b - 0xD4));
+    else if (b >= 0xD9 && b <= 0xDB) { n = 1u << (b - 0xD9); m->kind = 's'; }
+    else if (b == 0xDC || b == 0xDD) { n = b == 0xDC ? 2 : 4; m->kind = 'a'; }
+    else if (b == 0xDE || b == 0xDF) { n = b == 0xDE ? 2 : 4; m->kind = 'm'; }
+    else return 0;
+
+    if (n > (size_t)(m->end - m->p)) return 0;
+    if (n) { m->val = mpbe(m->p, n); m->p += n; }
+    if (m->kind == 's' || m->kind == 'b') skip = m->val;
+    if (m->kind == 'e') skip = m->val + 1;
+    if (skip > (size_t)(m->end - m->p)) return 0;
+    if (m->kind == 's') m->str = (const char *)m->p;
+    m->p += skip;
+    return 1;
+}
+
+static int mpis(const mpk_t *m, const char *s)
+{
+    return m->kind == 's' && m->val == strlen(s) && memcmp(m->str, s, (size_t)m->val) == 0;
+}
+
+static int mpskp(mpk_t *m)
+{
+    uint64_t need = 1;
+
+    while (need > 0) {
+        if (!mptok(m)) return 0;
+        need--;
+        if (m->kind == 'a') need += m->val;
+        if (m->kind == 'm') need += 2 * m->val;
+    }
+    return 1;
+}
+
+static int prtag(mpk_t *m, uint32_t *off)
+{
+    uint64_t na, nk, at;
+    int hit;
+
+    if (!mptok(m) || m->kind != 'a') return 0;
+    for (na = m->val; na > 0; na--) {
+        if (!mptok(m) || m->kind != 'm') return 0;
+        hit = 0;
+        at = PRT_NONE;
+        for (nk = m->val; nk > 0; nk--) {
+            int isk, iso;
+            if (!mptok(m)) return 0;
+            isk = mpis(m, ".value_kind");
+            iso = mpis(m, ".offset");
+            if (!isk && !iso) { if (!mpskp(m)) return 0; continue; }
+            if (!mptok(m)) return 0;
+            if (isk) hit = mpis(m, "hidden_printf_buffer");
+            else if (m->kind == 'u') at = m->val;
+        }
+        if (hit && at < PRT_NONE) *off = (uint32_t)at;
+    }
+    return 1;
+}
+
+static uint32_t prtkn(const uint8_t *d, size_t n, const char *sym)
+{
+    mpk_t m;
+    uint64_t nr, nk, nf;
+
+    memset(&m, 0, sizeof m);
+    m.p = d;
+    m.end = d + n;
+    if (!mptok(&m) || m.kind != 'm') return PRT_NONE;
+    for (nr = m.val; nr > 0; nr--) {
+        if (!mptok(&m)) return PRT_NONE;
+        if (!mpis(&m, "amdhsa.kernels")) { if (!mpskp(&m)) return PRT_NONE; continue; }
+        if (!mptok(&m) || m.kind != 'a') return PRT_NONE;
+        for (nk = m.val; nk > 0; nk--) {
+            uint32_t off = PRT_NONE;
+            int mine = 0;
+            if (!mptok(&m) || m.kind != 'm') return PRT_NONE;
+            for (nf = m.val; nf > 0; nf--) {
+                int isa, iss;
+                if (!mptok(&m)) return PRT_NONE;
+                isa = mpis(&m, ".args");
+                iss = mpis(&m, ".symbol");
+                if (isa) { if (!prtag(&m, &off)) return PRT_NONE; }
+                else if (iss) { if (!mptok(&m)) return PRT_NONE; mine = mpis(&m, sym); }
+                else if (!mpskp(&m)) return PRT_NONE;
+            }
+            if (mine) return off;
+        }
+    }
+    return PRT_NONE;
+}
+
+static int prthd(const uint8_t *b, size_t n, Elf64_Ehdr *eh)
+{
+    if (n < sizeof *eh) return 0;
+    memcpy(eh, b, sizeof *eh);
+    return memcmp(eh->e_ident, ELFMAG, SELFMAG) == 0 && eh->e_ident[EI_CLASS] == ELFCLASS64
+        && eh->e_phentsize == sizeof(Elf64_Phdr)
+        && rgok(eh->e_phoff, (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr), n);
+}
+
+static uint32_t prtnt(const uint8_t *b, size_t n, const char *sym)
+{
+    Elf64_Ehdr eh;
+
+    if (!prthd(b, n, &eh)) return PRT_NONE;
+    for (uint32_t i = 0; i < eh.e_phnum; i++) {
+        Elf64_Phdr ph;
+        uint64_t at = 0;
+        memcpy(&ph, b + eh.e_phoff + i * sizeof ph, sizeof ph);
+        if (ph.p_type != PT_NOTE || !rgok(ph.p_offset, ph.p_filesz, n)) continue;
+        while (rgok(at, sizeof(Elf64_Nhdr), ph.p_filesz)) {
+            const uint8_t *q = b + ph.p_offset + at;
+            Elf64_Nhdr nh;
+            uint64_t ds;
+            memcpy(&nh, q, sizeof nh);
+            ds = sizeof nh + (((uint64_t)nh.n_namesz + 3u) & ~3ull);
+            if (!rgok(at, ds + nh.n_descsz, ph.p_filesz)) break;
+            if (nh.n_type == 32 && nh.n_namesz == 7 && memcmp(q + sizeof nh, "AMDGPU", 7) == 0)
+                return prtkn(q + ds, nh.n_descsz, sym);
+            at += ds + (((uint64_t)nh.n_descsz + 3u) & ~3ull);
+        }
+    }
+    return PRT_NONE;
+}
+
+static int prtkd(const uint8_t *b, size_t n, const char *sym, uint64_t *va)
+{
+    Elf64_Ehdr eh;
+    size_t sl = strlen(sym) + 1;
+
+    if (!prthd(b, n, &eh) || eh.e_shentsize != sizeof(Elf64_Shdr)
+        || !rgok(eh.e_shoff, (uint64_t)eh.e_shnum * sizeof(Elf64_Shdr), n)) return 0;
+    for (uint32_t i = 0; i < eh.e_shnum; i++) {
+        Elf64_Shdr sh, st;
+        memcpy(&sh, b + eh.e_shoff + i * sizeof sh, sizeof sh);
+        if (sh.sh_type != SHT_DYNSYM || sh.sh_link >= eh.e_shnum || !rgok(sh.sh_offset, sh.sh_size, n)) continue;
+        memcpy(&st, b + eh.e_shoff + sh.sh_link * sizeof st, sizeof st);
+        if (!rgok(st.sh_offset, st.sh_size, n)) continue;
+        for (uint64_t k = 0; k < sh.sh_size / sizeof(Elf64_Sym); k++) {
+            Elf64_Sym s;
+            memcpy(&s, b + sh.sh_offset + k * sizeof s, sizeof s);
+            if (!rgok(s.st_name, sl, st.sh_size)) continue;
+            if (memcmp(b + st.sh_offset + s.st_name, sym, sl) != 0) continue;
+            *va = s.st_value;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void prtfr(prt_t *P)
+{
+    if (!P) return;
+    free(P->obj);
+    free(P->host);
+    free(P);
+}
+
+static int prtld(bc_kernel_t *k, const uint8_t *b, size_t n, const char *sym)
+{
+    uint32_t off = prtnt(b, n, sym);
+    uint64_t va = 0;
+    prt_t *P;
+
+    if (off == PRT_NONE) return BC_RT_OK;
+    if (!rgok(off, 8, k->kernarg_size) || !prtkd(b, n, sym, &va)) {
+        fprintf(stderr, "bc_runtime: '%s' prints, but its printf argument is malformed\n", sym);
+        return BC_RT_ERR_IO;
+    }
+    P = (prt_t *)calloc(1, sizeof *P);
+    if (P) {
+        P->obj = (uint8_t *)malloc(n);
+        P->host = (uint8_t *)malloc(PRT_SIZE);
+    }
+    if (!P || !P->obj || !P->host) {
+        prtfr(P);
+        fprintf(stderr, "bc_runtime: no memory for the printf buffer\n");
+        return BC_RT_ERR_NO_MEM;
+    }
+    memcpy(P->obj, b, n);
+    P->size = (uint32_t)n;
+    P->off = off;
+    P->base = k->kernel_object - va;
+    k->_prt = P;
+    return BC_RT_OK;
+}
+
+static const char *prtva(const prt_t *P, uint64_t a, uint64_t *left)
+{
+    Elf64_Ehdr eh;
+    uint64_t va = a - P->base;
+
+    if (a < P->base || !prthd(P->obj, P->size, &eh)) return NULL;
+    for (uint32_t i = 0; i < eh.e_phnum; i++) {
+        Elf64_Phdr ph;
+        memcpy(&ph, P->obj + eh.e_phoff + i * sizeof ph, sizeof ph);
+        if (ph.p_type != PT_LOAD || va < ph.p_vaddr || va - ph.p_vaddr >= ph.p_filesz) continue;
+        if (!rgok(ph.p_offset, ph.p_filesz, P->size)) return NULL;
+        *left = ph.p_filesz - (va - ph.p_vaddr);
+        return (const char *)P->obj + ph.p_offset + (va - ph.p_vaddr);
+    }
+    return NULL;
+}
+
+static int prtgt(const uint8_t *a, uint32_t n, uint32_t *at, uint32_t w, uint64_t *v)
+{
+    uint32_t o = (*at + w - 1u) & ~(w - 1u);
+
+    *v = 0;
+    if (!rgok(o, w, n)) return 0;
+    memcpy(v, a + o, w);
+    *at = o + w;
+    return 1;
+}
+
+static void prtst(const prt_t *P, uint64_t a, const char *fl, uint32_t w, uint32_t pr)
+{
+    char sp[48];
+    uint64_t left = 0;
+    const char *s, *e;
+
+    if (a == 0) { s = "(null)"; left = 7; }
+    else s = prtva(P, a, &left);
+    if (!s) { printf("<string at 0x%llx is not in the module>", (unsigned long long)a); return; }
+    if (left > INT32_MAX) left = INT32_MAX;
+    e = (const char *)memchr(s, 0, (size_t)left);
+    if (e) left = (uint64_t)(e - s);
+    else if (pr == PRT_NONE || pr > left) { printf("<string with no end>"); return; }
+    if (pr < left) left = pr;
+    snprintf(sp, sizeof sp, "%%%s*.*s", fl);
+    printf(sp, (int)w, (int)left, s);
+}
+
+#define PRT1(x) do { if (lim[1] == PRT_NONE) printf(sp, (int)lim[0], x); \
+                     else printf(sp, (int)lim[0], (int)lim[1], x); } while (0)
+
+static void prtvl(const char *fl, char c, int wide, const uint32_t *lim, uint64_t v)
+{
+    char sp[48];
+    double d;
+
+    if (wide == -1) v = c == 'd' || c == 'i' ? (uint64_t)(int64_t)(int16_t)(uint16_t)v : (uint16_t)v;
+    if (wide == -2) v = c == 'd' || c == 'i' ? (uint64_t)(int64_t)(int8_t)(uint8_t)v : (uint8_t)v;
+    snprintf(sp, sizeof sp, lim[1] == PRT_NONE ? "%%%s*%s%c" : "%%%s*.*%s%c", fl,
+             strchr("diuxXo", c) ? "ll" : "", c);
+    if (c == 'p') PRT1((void *)(uintptr_t)v);
+    else if (c == 'c') PRT1((int)(uint32_t)v);
+    else if (c == 'd' || c == 'i') PRT1(wide > 0 ? (long long)v : (long long)(int32_t)(uint32_t)v);
+    else if (strchr("uxXo", c)) PRT1((unsigned long long)v);
+    else { memcpy(&d, &v, 8); PRT1(d); }
+}
+
+#undef PRT1
+
+static void prtrc(const prt_t *P, uint64_t fa, const uint8_t *a, uint32_t n)
+{
+    static const char fset[] = "-+ #0";
+    uint64_t left = 0, v;
+    uint32_t at = 0;
+    const char *f = prtva(P, fa, &left);
+
+    if (!f || !memchr(f, 0, (size_t)left)) {
+        printf("<printf format at 0x%llx is not in the module>\n", (unsigned long long)fa);
+        return;
+    }
+    while (*f) {
+        char fl[8], c;
+        uint32_t nf = 0, seen = 0, lim[2] = { 0, PRT_NONE };
+        int wide = 0;
+        const char *q;
+
+        if (*f != '%') { putchar(*f++); continue; }
+        if (f[1] == '%') { putchar('%'); f += 2; continue; }
+        for (f++; *f && (q = strchr(fset, *f)) != NULL; f++) seen |= 1u << (q - fset);
+        for (uint32_t k = 0; k < 2; k++) {
+            if (k) {
+                if (*f != '.') break;
+                f++;
+                lim[1] = 0;
+            }
+            if (*f == '*') {
+                f++;
+                if (!prtgt(a, n, &at, 4, &v)) { printf("<no argument>"); return; }
+                if ((int32_t)(uint32_t)v >= 0) lim[k] = (uint32_t)v;
+                else if (k) lim[k] = PRT_NONE;
+                else { seen |= 1u; lim[k] = 0u - (uint32_t)v; }
+            } else while (*f >= '0' && *f <= '9') {
+                if (lim[k] <= PRT_WMAX) lim[k] = lim[k] * 10 + (uint32_t)(*f - '0');
+                f++;
+            }
+        }
+        if (lim[0] > PRT_WMAX || (lim[1] > PRT_WMAX && lim[1] != PRT_NONE)) {
+            printf("<printf width too large>\n");
+            return;
+        }
+        for (uint32_t k = 0; k < 5; k++) if (seen >> k & 1) fl[nf++] = fset[k];
+        fl[nf] = 0;
+        if (*f == 'h') { wide = f[1] == 'h' ? -2 : -1; f -= wide; }
+        else if (*f == 'l') { f += f[1] == 'l' ? 2 : 1; wide = 1; }
+        else if (*f == 'j' || *f == 'z' || *f == 't') { f++; wide = 1; }
+        c = *f;
+        if (!c || !strchr("diuxXocfFeEgGaAsp", c)) {
+            printf("<printf conversion not supported>\n");
+            return;
+        }
+        f++;
+        if (!prtgt(a, n, &at, wide > 0 || strchr("fFeEgGaAsp", c) ? 8 : 4, &v)) {
+            printf("<no argument>\n");
+            return;
+        }
+        if (c == 's') { prtst(P, v, fl, lim[0], lim[1]); continue; }
+        prtvl(fl, c, wide, lim, v);
+    }
+}
+
+static void prtrd(bc_device_t *dev, const prt_t *P, const void *buf)
+{
+    uint32_t cur, drop, used, n, at = 0;
+
+    if (bc_copy_d2h(dev, P->host, buf, PRT_HEAD) != BC_RT_OK) return;
+    memcpy(&cur, P->host, 4);
+    memcpy(&drop, P->host + 4, 4);
+    used = cur < PRT_SIZE - PRT_HEAD ? cur : PRT_SIZE - PRT_HEAD;
+    if (used && bc_copy_d2h(dev, P->host, buf, PRT_HEAD + used) != BC_RT_OK) return;
+
+    while (rgok(at, 16, used)) {
+        const uint8_t *r = P->host + PRT_HEAD + at;
+        uint64_t fa;
+        memcpy(&fa, r, 8);
+        memcpy(&n, r + 8, 4);
+        if (fa == 0 || n > PRT_ARGS || !rgok(at + 16u, 8u * n, used)) break;
+        prtrc(P, fa, r + 16, 8u * n);
+        at += 16u + 8u * n;
+    }
+    fflush(stdout);
+    if (drop)
+        fprintf(stderr, "bc_runtime: the printf buffer filled up, %u records were lost\n", drop);
+}
+
 /* ---- Code Object Loading ---- */
 
 #define BC_MAX_HSACO (1u * 1024 * 1024)
@@ -541,6 +938,12 @@ int bc_load_kernel(bc_device_t *dev, const char *hsaco_path,
     out->_exec = exec.handle;
     out->_reader = reader.handle;
 
+    int prc = prtld(out, hsaco_buf, n, sym_name);
+    if (prc != BC_RT_OK) {
+        bc_unload_kernel(dev, out);
+        return prc;
+    }
+
     /* Load source map and stash kernel name for ABEND dumps */
     if (D->abend) {
         ab_slod(D->abend, hsaco_buf, (uint32_t)n);
@@ -567,6 +970,7 @@ void bc_unload_kernel(bc_device_t *dev, bc_kernel_t *kern)
         hsa_code_object_reader_t reader = { kern->_reader };
         D->reader_destroy(reader);
     }
+    prtfr((prt_t *)kern->_prt);
     memset(kern, 0, sizeof(*kern));
 }
 
@@ -625,9 +1029,12 @@ int bc_copy_d2h(bc_device_t *dev, void *dst, const void *src, size_t size)
 
 /* ---- Kernel Dispatch ---- */
 
+#define BC_LDS_MAX 65536u
+
 int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
                 uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
                 uint32_t block_x, uint32_t block_y, uint32_t block_z,
+                uint32_t shmem,
                 const void *args, uint32_t args_size)
 {
     bc_device_impl_t *D = D_of(dev);
@@ -639,6 +1046,12 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
     if (block_x == 0) block_x = 1;
     if (block_y == 0) block_y = 1;
     if (block_z == 0) block_z = 1;
+
+    if (shmem > BC_LDS_MAX || kern->group_size > BC_LDS_MAX - shmem) {
+        fprintf(stderr, "bc_runtime: %u + %u bytes of shared memory, "
+                "a workgroup has %u\n", kern->group_size, shmem, BC_LDS_MAX);
+        return BC_RT_ERR_NO_MEM;
+    }
 
     void *kernarg_buf = NULL;
     uint32_t alloc_sz = kern->kernarg_size;
@@ -656,6 +1069,19 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
 
     memset(kernarg_buf, 0, alloc_sz);
     memcpy(kernarg_buf, args, args_size);
+
+    prt_t *prt = (prt_t *)kern->_prt;
+    void *prb = NULL;
+    if (prt) {
+        prb = bc_alloc(dev, PRT_SIZE);
+        memset(prt->host, 0, PRT_SIZE);
+        if (!prb || bc_copy_h2d(dev, prb, prt->host, PRT_SIZE) != BC_RT_OK) {
+            bc_free(dev, prb);
+            D->amd_pfree(kernarg_buf);
+            return BC_RT_ERR_NO_MEM;
+        }
+        memcpy((uint8_t *)kernarg_buf + prt->off, &prb, 8);
+    }
 
     /* Update dispatch dims + kernarg snapshot for ABEND dump */
     if (D->abend) {
@@ -678,6 +1104,7 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
     st = D->signal_create(1, 0, NULL, &signal);
     if (st != HSA_STATUS_SUCCESS) {
         fprintf(stderr, "bc_runtime: signal_create failed (0x%x)\n", st);
+        bc_free(dev, prb);
         D->amd_pfree(kernarg_buf);
         return BC_RT_ERR_HSA;
     }
@@ -701,7 +1128,7 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
     pkt->grid_size_y       = grid_y * block_y;
     pkt->grid_size_z       = grid_z * block_z;
     pkt->private_segment_size = kern->private_size;
-    pkt->group_segment_size   = kern->group_size;
+    pkt->group_segment_size   = kern->group_size + shmem;
     pkt->kernel_object     = kern->kernel_object;
     pkt->kernarg_address   = kernarg_buf;
     pkt->reserved2         = 0;
@@ -731,6 +1158,10 @@ int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
 
     D->signal_destroy(signal);
     D->amd_pfree(kernarg_buf);
+    if (prt) {
+        prtrd(dev, prt, prb);
+        bc_free(dev, prb);
+    }
 
     return BC_RT_OK;
 }
@@ -781,10 +1212,11 @@ int bc_copy_d2h(bc_device_t *dev, void *dst, const void *src, size_t size)
 int bc_dispatch(bc_device_t *dev, const bc_kernel_t *kern,
                 uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
                 uint32_t block_x, uint32_t block_y, uint32_t block_z,
+                uint32_t shmem,
                 const void *args, uint32_t args_size)
 {
     (void)dev; (void)kern; (void)grid_x; (void)grid_y; (void)grid_z;
-    (void)block_x; (void)block_y; (void)block_z;
+    (void)block_x; (void)block_y; (void)block_z; (void)shmem;
     (void)args; (void)args_size;
     return BC_RT_ERR_DLOPEN;
 }

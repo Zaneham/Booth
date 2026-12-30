@@ -48,6 +48,9 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 # Compile to AMD GPU binary (RDNA 3, default)
 ./kath --amdgpu-bin kernel.cu -o kernel.hsaco
 
+# Compile for RDNA 1
+./kath --amdgpu-bin --gfx1010 kernel.cu -o kernel.hsaco
+
 # Compile for RDNA 2
 ./kath --amdgpu-bin --gfx1030 kernel.cu -o kernel.hsaco
 
@@ -56,6 +59,9 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 
 # Compile to NVIDIA PTX
 ./kath --nvidia-ptx kernel.cu -o kernel.ptx
+
+# Compile to a cubin for an older card (--sm75, --sm80, --sm86, default --sm89)
+./kath --nvidia-cubin --sm86 kernel.cu -o kernel.cubin
 
 # Compile to Tenstorrent Metalium C++
 ./kath --tensix kernel.cu -o kernel_compute.cpp

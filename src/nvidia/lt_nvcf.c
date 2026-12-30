@@ -671,6 +671,16 @@ static void bsor(lt_nbs_t *d, const lt_nbs_t *s)
     for (uint32_t i = 0; i < LT_NV_NBW; i++) d->w[i] |= s->w[i];
 }
 
+static int calls(const lt_ncf_t *c, uint32_t r)
+{
+    assert(c != NULL);
+    assert(r < c->nrg);
+
+    for (uint32_t k = 0; k < c->nbb; k++)
+        if (c->cv[k] != 0u && bshas(&c->ext[r], k)) return 1;
+    return 0;
+}
+
 static lt_res_t slots(lt_ncf_t *c)
 {
     assert(c != NULL);
@@ -687,11 +697,14 @@ static lt_res_t slots(lt_ncf_t *c)
     for (uint32_t i = 0; i < c->nrg; i++) {
         uint32_t  r = c->rord[i];
         lt_nrg_t *g = &c->rg[r];
+        uint32_t  hc = (c->leaf == 0u && calls(c, r) != 0) ? 1u : 0u;
+        uint32_t  hi = (hc != 0u) ? LT_NV_KJHI : LT_NV_NJB;
         uint32_t  s;
 
-        for (s = 0; s < LT_NV_NJB; s++)
-            if (!bsmeet(&c->sl[s], &c->ext[r])) break;
-        if (s >= LT_NV_NJB)
+        for (s = (hc != 0u) ? LT_NV_KJLO : 0u; s < hi; s++)
+            if ((c->leaf == 0u || s < LT_NV_KJLO || s >= LT_NV_KJHI)
+                && !bsmeet(&c->sl[s], &c->ext[r])) break;
+        if (s >= hi)
             return LT_WHY(LT_W_TOOJOIN, LT_EHOLE, NULL, c->bs[g->at],
                           LT_NV_NJB + 1u, LT_NV_NJB);
         g->slot = (uint8_t)s;

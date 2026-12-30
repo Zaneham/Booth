@@ -19,8 +19,9 @@ has two pull requests open, stop here and send what you found as issues.
 
 ## 2. Write the test first
 
-The test for issue 123 is `iss123` in `tests/tiss.c`, with its kernel in
-`tests/iss123.cu`. Look at the tests already in that file and follow them.
+The test for issue 123 is `iss123` in the `tests/tiss_*.c` file for the part you
+fixed, in number order, with its kernel in `tests/iss123.cu`. Look at the tests
+in `tests/tiss.c` and follow them.
 The description on the `TH_REG` line has 46 characters to work with.
 
     make

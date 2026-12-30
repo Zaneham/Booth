@@ -1,4 +1,5 @@
 #include "bir.h"
+#include "bir_prim.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -545,6 +546,19 @@ static void print_inst(const bir_module_t *M, const bir_inst_t *I,
         }
         break;
     }
+
+    case BIR_PRIM:
+        fprintf(out, " %s", bir_pnam(I->subop));
+        if (I->subop == BIR_PN_MLD || I->subop == BIR_PN_MST) {
+            bir_type_str(M, I->subop == BIR_PN_MLD ? I->type
+                            : val_type(M, I->operands[1]), tbuf, sizeof(tbuf));
+            fprintf(out, " %s", tbuf);
+        }
+        for (uint8_t i = 0; i < I->num_operands && i < BIR_OPERANDS_INLINE; i++) {
+            fprintf(out, " ");
+            print_val(M, I->operands[i], base_inst, out);
+        }
+        break;
 
     default:
         for (uint8_t i = 0; i < I->num_operands && i < BIR_OPERANDS_INLINE; i++) {
