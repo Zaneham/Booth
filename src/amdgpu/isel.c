@@ -49,6 +49,15 @@ static struct {
     uint16_t        next_param_sgpr;
     uint8_t         hop;
 
+    /* The last kernel parameter load, kept so the next parameter can
+     * share it. The SGPR pairs are fixed when a parameter is selected,
+     * so the load is widened in place and no later pass looks for it. */
+    uint32_t        pl_mi;          /* its instruction, the one to widen */
+    uint32_t        pl_blk;         /* its block: another block may not run it */
+    uint32_t        pl_off;         /* its kernarg offset: a wide load reads 16 bytes */
+    uint16_t        pl_sgpr;        /* its SGPR pair: a wide load fills 4 in a row */
+    uint8_t         pl_ok;          /* 0 in a new kernel, or once it holds two */
+
     /* CDNA exec-save pairs, reused by nesting depth */
     uint16_t        esave[MAX_DIV_REGIONS];
     uint16_t        max_ddep;
@@ -3922,6 +3931,26 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
     }
 }
 
+/* Load the 8 bytes of a kernel parameter at off into the SGPR pair sb.
+ * A parameter 8 bytes above the last one, in the pair above it, makes
+ * that load an s_load_dwordx4 that reads both, as ROCm does (#278). */
+static void kp_load(uint16_t sb, uint32_t off)
+{
+    if (S.pl_ok && S.pl_blk == S.amd->num_mblocks &&
+        S.pl_sgpr + 2 == sb && S.pl_off + 8 == off) {
+        S.amd->minsts[S.pl_mi].op = AMD_S_LOAD_DWORDX4;
+        S.pl_ok = 0;
+        return;
+    }
+    S.pl_mi = emit2(AMD_S_LOAD_DWORDX2, mop_sgpr(sb),
+                    mop_sgpr(S.sgpr_kernarg), mop_imm((int32_t)off));
+    emit_wait_smem();
+    S.pl_blk = S.amd->num_mblocks;
+    S.pl_off = off;
+    S.pl_sgpr = sb;
+    S.pl_ok = 1;
+}
+
 static void isel_param(uint32_t idx, const bir_inst_t *I)
 {
     uint32_t param_idx = I->subop;
@@ -3947,9 +3976,7 @@ static void isel_param(uint32_t idx, const bir_inst_t *I)
             if (S.amd->snap_mode && S.snap_nparam < 64)
                 S.snap_sgprs[S.snap_nparam++] = base_sgpr;
 
-            emit2(AMD_S_LOAD_DWORDX2, mop_sgpr(base_sgpr),
-                  mop_sgpr(S.sgpr_kernarg), mop_imm((int32_t)offset));
-            emit_wait_smem();
+            kp_load(base_sgpr, offset);
             S.amd->val_sbase[idx] = base_sgpr;
 
             /* VGPR offset starts at 0 (base + 0 = base address) */
@@ -3973,9 +4000,7 @@ static void isel_param(uint32_t idx, const bir_inst_t *I)
             if (S.amd->snap_mode && S.snap_nparam < 64)
                 S.snap_sgprs[S.snap_nparam++] = base_sgpr;
 
-            emit2(AMD_S_LOAD_DWORDX2, mop_sgpr(base_sgpr),
-                  mop_sgpr(S.sgpr_kernarg), mop_imm((int32_t)offset));
-            emit_wait_smem();
+            kp_load(base_sgpr, offset);
 
             uint32_t vr = map_bir_val(idx, 0);
             if (width == 64) S.amd->val_sbase[idx] = base_sgpr;
@@ -5452,6 +5477,7 @@ static void isel_function(uint32_t fi)
     /* Pointer params get physical SGPR pairs starting after reserved regs */
     S.next_param_sgpr = S.kern_reserved;
     if (S.next_param_sgpr & 1) S.next_param_sgpr++; /* align to even */
+    S.pl_ok = 0;
     S.sgpr_scrfp = 0; /* set in prologue if scratch used */
     S.max_ddep = 0;
 
