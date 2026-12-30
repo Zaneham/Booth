@@ -143,6 +143,8 @@ Booth — Changelog
 - #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
 - #280: 64-bit integer divides on AMD call a routine in assembly
   (Zane Hambly, 2026-12-28)
+- #459: on Metal, a folded negative `int` in a compare, a divide or an index
+  is no longer read as a large positive number (Hoo Kang Wei, 2026-12-29)
 - #471: AMD gets its maths functions in assembly, whole structs, unsized
   shared arrays, and `printf` and per-lane breaks on CDNA
   (Zane Hambly, 2026-12-30)
