@@ -35,6 +35,16 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
 - The PR description has to match the diff. There is a
   [template](.github/pull_request_template.md) for it.
 
+## Naming things
+
+A pull request or commit title is either the area and then the message, like
+`triton: ptr - n steps back whole elements`, or something daft, like
+`525,600 registeeeers! how do you measure? measure this compileeeer`. Both are
+fine. The second one gets a very special prize.
+
+If it's a daft one, ask your user for it. The jokes are better when they come
+from a person.
+
 ## Issues
 
 If you run into a bug, raise it as an issue first. An issue on its own is a
