@@ -5688,6 +5688,11 @@ static int cgobj(const lower_t *L, uint32_t obj)
     return 1;
 }
 
+static uint32_t fk(lower_t *L, uint32_t t, double v)
+{
+    return BIR_MAKE_CONST(bir_const_float(L->M, t, v));
+}
+
 static uint32_t prntf(lower_t *L, uint32_t node, uint32_t callee_n)
 {
     uint32_t args[BC_MAX_ARGS];
@@ -9846,7 +9851,12 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 set_op(L, dn, 0, BIR_MAKE_VAL(e2)); set_op(L, dn, 1, one);
                 uint32_t r = emit(L, BIR_FDIV, f32, 2, 0);
                 set_op(L, r, 0, BIR_MAKE_VAL(nm)); set_op(L, r, 1, BIR_MAKE_VAL(dn));
-                return BIR_MAKE_VAL(r);
+                uint32_t big = emit(L, BIR_FCMP, bir_type_int(L->M, 1), 2, BIR_FCMP_OGT);
+                set_op(L, big, 0, BIR_MAKE_VAL(e2)); set_op(L, big, 1, fk(L, f32, 1e30));
+                uint32_t sl = emit(L, BIR_SELECT, f32, 3, 0);
+                set_op(L, sl, 0, BIR_MAKE_VAL(big)); set_op(L, sl, 1, one);
+                set_op(L, sl, 2, BIR_MAKE_VAL(r));
+                return BIR_MAKE_VAL(sl);
             }
             if (strcmp(cname, "log1pf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;

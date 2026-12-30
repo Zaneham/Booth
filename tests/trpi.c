@@ -8201,6 +8201,17 @@ static void rpi410(void)
 }
 TH_REG("rpi", 410, "an unsigned global array stays unsigned", rpi410)
 
+static void rpi411(void)
+{
+    const char *p = rpi_ptx("__global__ void k(const float *a, float *o){ o[0] = tanhf(a[0]); }\n", "rpi411");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "setp.gt.f32"), 1);
+    CHEQ(rpict(p, "selp.f32"), 1);
+    PASS();
+}
+TH_REG("rpi", 411, "tanh of a big number is one, not NaN", rpi411)
+
 static void rpi412(void)
 {
     const char *p = rpi_ptx(

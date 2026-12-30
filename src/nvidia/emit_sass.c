@@ -1548,6 +1548,20 @@ static uint32_t samfu(uint16_t op)
     }
 }
 
+static uint32_t saturn(uint32_t a, lt_nrw_t *x)
+{
+    lt_nrw_t y = *x;
+    uint64_t w[2];
+
+    samat(SA_IMM1, 0x3E22F983u, 1u);
+    samsr(&y.rd, SA_IMM1, 1u);
+    samsr(&y.wr, SA_IMM1, 1u);
+    lt_nvfmu(w, SA_IMM1, a, SA_IMM1);
+    safire(w, &y, 0u);
+    samsr(&x->rd, SA_IMM1, 1u);
+    return SA_IMM1;
+}
+
 static void samuf(const nv_minst_t *I)
 {
     lt_nrw_t x;
@@ -1558,6 +1572,7 @@ static void samuf(const nv_minst_t *I)
     if (f >= 64u || sawchk(I, 1u) != 0) { sabad(I->op, BC_E611); return; }
     d = sadef(I, &x);
     a = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
+    if (f < 2u) a = saturn(a, &x);
     lt_nvmuf(w, d, a, f);
     safire(w, &x, 1u);
 }

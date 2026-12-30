@@ -454,6 +454,15 @@ static int asas(const char *src)
     return 0;
 }
 
+static void asm27(void)
+{
+    CHEQ(asas("__global__ void k(const float *a, float *o){ o[0] = sinf(a[0]); }\n"), 0);
+    CHNE(strstr(code, "3e22f983"), NULL);
+    CHEQ(asas("__global__ void k(const float *a, float *o){ o[0] = sqrtf(a[0]); }\n"), 0);
+    CHEQ(strstr(code, "3e22f983"), NULL);
+    PASS();
+}
+TH_REG("asm", 27, "sine in SASS takes its angle in turns", asm27)
 
 static void asm28(void)
 {

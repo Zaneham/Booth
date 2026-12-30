@@ -1456,6 +1456,14 @@ static int tanhx(const bir_inst_t *I, uint32_t *x)
     return 1;
 }
 
+static int tanhs(const bir_inst_t *I)
+{
+    const bir_inst_t *c = finst(I->operands[0], BIR_FCMP), *q = finst(I->operands[2], BIR_FDIV);
+    uint32_t x;
+
+    return c != NULL && q != NULL && fcis(I->operands[1], 1.0) && fcis(c->operands[1], 1e30) && tanhx(q, &x);
+}
+
 /* erff arrives as x < 0 ? -r : r with r = 1 - poly * exp2(-x^2 / ln 2), which is zero for a small x */
 static int erfx(const bir_inst_t *I, uint32_t *x)
 {
@@ -4386,6 +4394,12 @@ static void isel_select(uint32_t idx, const bir_inst_t *I, int div)
         fun1(mop_vreg_v(vr), resolve_val(ex, 1), MC_ERF32);
         return;
     }
+    if (tanhs(I)) {
+        S.amd->val_file[idx] = 1;
+        S.amd->reg_file[vr] = 1;
+        emit1(AMD_V_MOV_B32, mop_vreg_v(vr), vfalse);
+        return;
+    }
     if (div) {
         /* v_cmp_ne_u32 vcc, 0, cond; v_cndmask_b32 dst, false, true, vcc */
         moperand_t vcond = ensure_vgpr(cond);
@@ -5017,6 +5031,8 @@ static void fgone(const bir_func_t *F)
                 gkeep(x); gdrop(I->operands[0]); gdrop(I->operands[1]);
             } else if (m1x(I, &x) >= 0) {
                 gkeep(x); gdrop(I->operands[0]);
+            } else if (I->op == BIR_SELECT && tanhs(I)) {
+                gdrop(I->operands[0]);
             } else if (I->op == BIR_SELECT && erfx(I, &x)) {
                 gkeep(x); gdrop(I->operands[0]); gdrop(I->operands[1]); gdrop(I->operands[2]);
             } else if (I->op == BIR_EXP2 || I->op == BIR_SIN || I->op == BIR_COS) {
