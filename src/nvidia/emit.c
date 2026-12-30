@@ -266,8 +266,9 @@ static void em_wld(nv_module_t *nv, const nv_minst_t *I)
                    : (role == NV_WM_ROLE_C) ? "c" : "a";
     const char *ty = (role == NV_WM_ROLE_C) ? W->act : W->abt;
 
-    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s.%s ", rn,
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, ty);
+    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s%s.%s ", rn,
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", ty);
     em_wtup(nv, &I->ops[0], bir_wmn(r, role));
     nv_apnd(nv, ", [");
     em_opnd(nv, &I->ops[1]);
@@ -280,8 +281,9 @@ static void em_wst(nv_module_t *nv, const nv_minst_t *I)
     uint32_t r = NV_WM_ROW(I->flags);
     const bir_wmma_t *W = &bir_wmma[r % BIR_WM_NROW];
 
-    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s.%s [",
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, W->act);
+    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s%s.%s [",
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", W->act);
     em_opnd(nv, &I->ops[0]);
     nv_apnd(nv, "], ");
     em_wtup(nv, &I->ops[1], W->nc);

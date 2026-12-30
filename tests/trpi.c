@@ -8132,3 +8132,22 @@ static void rpi405(void)
     PASS();
 }
 TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)
+
+static void rpi412(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(float *d, int l){\n"
+        "  __shared__ half s[8][16]; __shared__ float q[8][32];\n"
+        "  wmma::fragment<wmma::matrix_a, 8, 32, 16, half, wmma::row_major> af;\n"
+        "  wmma::fragment<wmma::accumulator, 8, 32, 16, float> cf;\n"
+        "  wmma::load_matrix_sync(af, (half*)&s[0][0], 16);\n"
+        "  wmma::fill_fragment(cf, 0.0f);\n"
+        "  wmma::store_matrix_sync((float*)&q[0][0], cf, 32, wmma::mem_row_major);\n"
+        "  d[0] = q[0][0]; }\n", "rpi412");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "wmma.load.a.sync.aligned.row.m8n32k16.shared.f16"), 1);
+    CHEQ(rpict(p, "wmma.store.d.sync.aligned.row.m8n32k16.shared.f32"), 1);
+    PASS();
+}
+TH_REG("rpi", 412, "wmma says when its pointer is shared memory", rpi412)

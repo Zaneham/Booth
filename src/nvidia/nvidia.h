@@ -268,6 +268,7 @@ extern const nv_mmash_t nv_mmash[NV_MMA_NSHAPE];
 #define NV_WM_BLAY(f) (((unsigned)(f) >> 6) & 1u)
 #define NV_WM_ROLE(f) (((unsigned)(f) >> 7) & 3u)
 #define NV_WM_BOP(f)  (((unsigned)(f) >> 9) & 1u)
+#define NV_WM_SHR     0x400u
 
 uint8_t nv_wmrf(uint32_t row);
 

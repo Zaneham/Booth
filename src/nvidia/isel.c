@@ -3026,6 +3026,22 @@ static void wsmm(const bir_inst_t *I)
     wm_out(I->operands[0], dbas, rf, nc);
 }
 
+static nv_opnd_t wsgen(uint32_t v)
+{
+    nv_opnd_t g, a = mat_const(v, NV_RF_U64);
+    int as = pas(v);
+
+    if (as != BIR_AS_PRIVATE) return a;
+    g = mop_reg(NV_RF_U64, new_vreg(NV_RF_U64));
+    em1u(NV_CVTA_LOC, g, a);
+    return g;
+}
+
+static uint16_t wsspc(uint32_t v)
+{
+    return (uint16_t)(pas(v) == BIR_AS_SHARED ? NV_WM_SHR : 0u);
+}
+
 static void is_wld(const bir_inst_t *I)
 {
     if (S.nv->sass != 0u) { wsld(I); return; }
@@ -3036,10 +3052,11 @@ static void is_wld(const bir_inst_t *I)
     uint8_t n = bir_wmn(row, role);
     uint16_t tb = mma_frag(rf, n);
     nv_opnd_t ops[3] = { mop_reg(rf, tb),
-                         mat_const(I->operands[1], NV_RF_U64),
+                         wsgen(I->operands[1]),
                          mat_const(I->operands[2], NV_RF_U32) };
 
-    emit(NV_WLD, 1, 2, ops, NV_WM_MKF(row, lay, 0u, role, 0u));
+    emit(NV_WLD, 1, 2, ops, (uint16_t)(NV_WM_MKF(row, lay, 0u, role, 0u)
+                                      | wsspc(I->operands[1])));
     wm_out(I->operands[0], tb, rf, n);
 }
 
@@ -3053,10 +3070,12 @@ static void is_wst(const bir_inst_t *I)
     uint16_t tb = mma_frag(rf, n);
 
     wm_in(I->operands[1], tb, rf, n);
-    nv_opnd_t ops[3] = { mat_const(I->operands[0], NV_RF_U64),
+    nv_opnd_t ops[3] = { wsgen(I->operands[0]),
                          mop_reg(rf, tb),
                          mat_const(I->operands[2], NV_RF_U32) };
-    emit(NV_WST, 0, 3, ops, NV_WM_MKF(row, lay, 0u, NV_WM_ROLE_D, 0u));
+    emit(NV_WST, 0, 3, ops,
+         (uint16_t)(NV_WM_MKF(row, lay, 0u, NV_WM_ROLE_D, 0u)
+                  | wsspc(I->operands[0])));
 }
 
 static void is_wmma(const bir_inst_t *I)
