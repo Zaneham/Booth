@@ -2660,6 +2660,17 @@ static void sabar(void)
     safire(w, &x, 0u);
 }
 
+static void sawsy(void)
+{
+    lt_nrw_t x;
+    uint64_t w[2];
+
+    memset(&x, 0, sizeof x);
+    lt_nvwsy(w);
+    sadrn();
+    safire(w, &x, 0u);
+}
+
 static void sabrd(const nv_minst_t *I)
 {
     int      cnt = I->op == (uint16_t)NV_BARRED_POPC;
@@ -2954,6 +2965,7 @@ static void samemc(const nv_minst_t *I)
     case NV_VOTE_ANY: case NV_VOTE_ALL: savote(I); return;
     case NV_BRA: case NV_BRA_PRED:      sactl(I); return;
     case NV_BAR_SYNC:                   sabar(); return;
+    case NV_BARWARP:                    sawsy(); return;
     case NV_BARRED_OR: case NV_BARRED_AND:
     case NV_BARRED_POPC:                sabrd(I); return;
     case NV_MEMBAR:                     samb(I); return;

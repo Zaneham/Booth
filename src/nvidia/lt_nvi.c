@@ -703,6 +703,16 @@ lt_nvsyn(uint64_t *w)
 }
 
 void
+lt_nvwsy(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x148u, 4u);
+    lt_nvput(w, 63u, 32u, 0xFFFFFFFFu);
+    lt_nvput(w, 89u, 87u, 7u);
+}
+
+void
 lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p)
 {
     assert(w != NULL);

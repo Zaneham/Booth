@@ -8046,6 +8046,18 @@ static void rpi400(void)
 }
 TH_REG("rpi", 400, "a call saves registers when there's no room", rpi400)
 
+static void rpi401(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(const int *a, int *o){ int t = threadIdx.x; __shared__ int s[256];\n"
+        "  s[t] = a[t]; __syncwarp(); o[t] = s[t ^ 1]; }\n", "rpi401");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ffffffff00007948"), 1);
+    PASS();
+}
+TH_REG("rpi", 401, "a warp sync in SASS waits for its warp", rpi401)
+
 static void rpi402(void)
 {
     static char src[1 << 13];
