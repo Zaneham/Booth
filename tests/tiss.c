@@ -2128,6 +2128,47 @@ static void iss280(void)
 }
 TH_REG("iss", 280, "amd divides 64-bit integers", iss280)
 
+static void iss308(void)
+{
+    int32_t a[8], b[8], tiny, near;
+    float f[8], t = 50.0f * 2e-12f, n = 50.0f * 2e-8f;
+
+    CHECK(is_obj("tests/iss308.cu", "dvmix", "", "i32:308", a));
+    CHECK(is_obj("tests/iss308.cu", "dvmix", "--plain div", "i32:308", b));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], b[i]);
+    CHNE(a[0], 0);
+    CHECK(is_obj("tests/iss308.cu", "dvzero", "--plain div", "i32:0", b));
+    for (int i = 0; i < 4; i++) CHEQ(b[i], 0);
+    CHEQ(b[4], (int32_t)0x80000000);
+    CHEQ(b[5], 0);
+    CHEQ(b[6], 7);
+    CHEQ(th_run(BC_BIN " --ir --plain div tests/iss308.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(strstr(obuf, "div"), NULL);
+    CHEQ(strstr(obuf, "rem"), NULL);
+    CHNE(th_run(BC_BIN " --ir --plain sausage tests/iss308.cu", obuf, TH_BUFSZ), 0);
+
+    CHECK(is_obj("tests/iss308m.cu", "dvmath", "", "f32:50 f32:-2", b));
+    memcpy(f, b, sizeof f);
+    memcpy(&tiny, &t, sizeof tiny);
+    memcpy(&near, &n, sizeof near);
+    CHECK(f[0] == 1.0f);
+    CHECK(f[1] == -1.0f);
+    CHECK(f[2] == 4.0f);
+    CHECK(f[3] == -8.0f);
+    CHECK(f[4] == 1.0f);
+    CHEQ(b[5], tiny);
+    CHEQ(b[6], tiny);
+    CHECK(b[7] - near <= 4 && near - b[7] <= 4);
+    CHEQ(th_run(BC_BIN " --ir tests/iss308m.cu > build/iss308.bir", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --bir-in --ir build/iss308.bir", obuf, TH_BUFSZ), 0);
+    CHNE(strstr(obuf, "prim tanh"), NULL);
+    CHNE(strstr(obuf, "prim pow"), NULL);
+    CHNE(strstr(obuf, "prim expm1"), NULL);
+    CHNE(strstr(obuf, "prim log1p"), NULL);
+    PASS();
+}
+TH_REG("iss", 308, "#308 plain bodies give the right answers", iss308)
+
 static void iss365(void)
 {
     FILE *f;

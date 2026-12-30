@@ -115,7 +115,7 @@ amd_enc_entry_t amd_ient(const amd_module_t *A, const minst_t *mi)
     if (mi->op == AMD_RAW) return e;
     if (mi->op == AMD_INSN) {
         e.fmt = x->nreg;
-        e.hw_opcode = x->reg_num;
+        e.hw_opcode = (uint16_t)x->reg_num;
         return e;
     }
     e = *amd_enc_ent(A, mi->op);
@@ -315,6 +315,14 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
                     encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 1], &literal, &need_lit) : 0;
     uint16_t src2 = (mi->num_uses > 2) ?
                     encode_vsrc(A, mi->op, &mi->operands[mi->num_defs + 2], &literal, &need_lit) : 0;
+    uint32_t neg = amd_fmod(mi->op) ? (mi->flags / AMD_FLAG_NEG0) & 7u : 0;
+    uint32_t mid = amd_fmod(mi->op) ? (mi->flags / AMD_FLAG_ABS0) & 7u : 0;
+
+    /* VOP3B keeps a scalar destination in [14:8], where VOP3A keeps ABS and CLAMP */
+    if (mi->op == AMD_V_DIV_SCALE_F32) {
+        if (mi->num_defs != 2 || mid != 0) A->enc_err = 1;
+        mid = encode_sdst(A, &mi->operands[1]);
+    }
 
     uint32_t dw0, dw1;
     if (A->target <= AMD_TARGET_GFX942) {
@@ -326,7 +334,8 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
         dw0 = (0x35u << 26) | ((uint32_t)(hw_op & 0x3FF) << 16) |
               (uint32_t)vdst;
     }
-    dw1 = ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) | (src0 & 0x1FF);
+    dw0 |= mid << 8;
+    dw1 = (neg << 29) | ((uint32_t)(src2 & 0x1FF) << 18) | ((uint32_t)(src1 & 0x1FF) << 9) | (src0 & 0x1FF);
     if (need_lit && A->target <= AMD_TARGET_GFX942) A->enc_err = 1;
     emit_dword(A, dw0);
     emit_dword(A, dw1);
@@ -579,7 +588,7 @@ static void encode_gaddr(amd_module_t *A, const minst_t *mi)
         A->enc_err = 1;
         return;
     }
-    base = mi->operands[0].reg_num;
+    base = (uint16_t)mi->operands[0].reg_num;
     if (base + 1 >= AMD_MAX_SGPRS) { A->enc_err = 1; return; }
 
     emit_dword(A, 0xBE800000u | ((uint32_t)base << 16) |
