@@ -7965,6 +7965,30 @@ static void rpi396(void)
 }
 TH_REG("rpi", 396, "a loop with two breaks meets again after both", rpi396)
 
+static void rpi399(void)
+{
+    static char src[1 << 15];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "__global__ void k(int *o){ extern __shared__ int s[]; int t = threadIdx.x;\n");
+    for (int i = 0; i < 300; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  int v%d = o[t + %d];\n", i, i);
+    n += (size_t)snprintf(src + n, sizeof src - n, "  int *q = s + 4; q[t] = v0");
+    for (int i = 1; i < 300; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, " + v%d", i);
+    snprintf(src + n, sizeof src - n, ";\n  __syncthreads(); o[t] = q[t ^ 1]; }\n");
+
+    p = rpi_ptx(src, "rpi399");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.shared."), 1);
+    CHEQ(rpict(p, "ld.shared."), 1);
+    CHEQ(strstr(p, ".local"), NULL);
+    PASS();
+}
+TH_REG("rpi", 399, "300 locals still leave the frame", rpi399)
+
 static void rpi400(void)
 {
     static char src[1 << 15];
@@ -7988,3 +8012,29 @@ static void rpi400(void)
     PASS();
 }
 TH_REG("rpi", 400, "a call saves registers when there's no room", rpi400)
+
+static void rpi402(void)
+{
+    static char src[1 << 13];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "__global__ void a(int *o, int t){ int x = 0, y = 1, z = 2;\n");
+    for (int i = 0; i < 60; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, " if (t > %d) {", i);
+    n += (size_t)snprintf(src + n, sizeof src - n, " x = 5; y = 6; z = 7; ");
+    for (int i = 0; i < 60; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "}");
+    snprintf(src + n, sizeof src - n, "\n  o[0] = x + y * z; }\n"
+        "__global__ void b(float *o, float f){ o[7] = f * 1.5f + 2.5f; }\n");
+
+    p = rpi_ptx(src, "rpi402");
+    CHNE(p, NULL);
+    p = strstr(p, ".entry b");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.global.f32"), 1);
+    CHEQ(rpict(p, "bra"), 0);
+    PASS();
+}
+TH_REG("rpi", 402, "a kernel that grows spares the next one", rpi402)
