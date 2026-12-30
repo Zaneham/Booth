@@ -357,6 +357,8 @@ void lt_nvbar(uint64_t *w, uint32_t idx);
 void lt_nvrb(uint64_t *w, uint32_t idx);
 void lt_nvwait(uint64_t *w, uint32_t mask);
 void lt_nvsyn(uint64_t *w);
+void lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p);
+void lt_nvbrr(uint64_t *w, uint32_t d, uint32_t pd);
 void lt_nvnsl(uint64_t *w, uint32_t s);
 void lt_nvexit(uint64_t *w);
 void lt_nvcall(uint64_t *w);

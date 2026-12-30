@@ -2633,6 +2633,29 @@ static void sabar(void)
     safire(w, &x, 0u);
 }
 
+static void sabrd(const nv_minst_t *I)
+{
+    int      cnt = I->op == (uint16_t)NV_BARRED_POPC;
+    uint32_t op = cnt ? 0u : (I->op == (uint16_t)NV_BARRED_AND) ? 1u : 2u;
+    lt_nrw_t x;
+    uint64_t w[2];
+
+    if (I->ops[0].kind != (uint8_t)NV_MOP_REG
+        || I->ops[1].kind != (uint8_t)NV_MOP_REG
+        || I->ops[1].rfile != (uint8_t)NV_RF_PRED
+        || (I->ops[0].rfile == (uint8_t)NV_RF_PRED) == cnt) {
+        sabad(I->op, BC_E611);
+        return;
+    }
+    memset(&x, 0, sizeof x);
+    lt_nvbrd(w, op, saprd(&I->ops[1]));
+    sadrn();
+    safire(w, &x, 0u);
+    lt_nvbrr(w, cnt ? sadef(I, &x) : LT_NV_RZ, cnt ? LT_NV_PT : sapd(I));
+    safire(w, &x, 1u);
+    sadrn();
+}
+
 static void saquit(void)
 {
     lt_nrw_t x;
@@ -2901,6 +2924,8 @@ static void samemc(const nv_minst_t *I)
     case NV_VOTE_ANY: case NV_VOTE_ALL: savote(I); return;
     case NV_BRA: case NV_BRA_PRED:      sactl(I); return;
     case NV_BAR_SYNC:                   sabar(); return;
+    case NV_BARRED_OR: case NV_BARRED_AND:
+    case NV_BARRED_POPC:                sabrd(I); return;
     case NV_MEMBAR:                     samb(I); return;
     case NV_NANOSLP:                    sansl(I); return;
     case NV_RET: case NV_EXIT:          saquit(); return;

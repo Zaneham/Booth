@@ -7931,3 +7931,20 @@ static void rpi394(void)
     PASS();
 }
 TH_REG("rpi", 394, "a ternary picks a global or a fresh struct", rpi394)
+
+static void rpi395(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(int *o, int n){ int t = threadIdx.x;\n"
+        "  int a = __syncthreads_or(t == n), b = __syncthreads_and(t < n);\n"
+        "  o[t] = a + 2 * b + 4 * __syncthreads_count(t < n); }\n",
+        "rpi395");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014800"), 1);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014400"), 1);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014000"), 1);
+    CHEQ(rpict(p, "731c "), 3);
+    PASS();
+}
+TH_REG("rpi", 395, "bar.red in SASS waits for the whole block", rpi395)
