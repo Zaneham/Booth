@@ -1,3 +1,4 @@
+#include "bir_prim.h"
 #include "encode.h"
 #include "backend.h"
 #include "barracuda.h"
@@ -1510,6 +1511,23 @@ static void fun1(moperand_t dst, moperand_t a, uint32_t rt)
     o[5] = mop_imm(0);
     emit_minst(AMD_MCALL, 2, 4, o, (uint16_t)rt);
     S.mf->mcall |= (uint16_t)(1u << rt);
+}
+
+static void isel_prim(uint32_t idx, const bir_inst_t *I)
+{
+    static const uint8_t rt[BIR_PN_COUNT] = {
+        [BIR_PN_TANH] = MC_TANH32, [BIR_PN_POW] = MC_POW32,
+        [BIR_PN_EXPM1] = MC_EXM32, [BIR_PN_LOG1P] = MC_LGP32,
+    };
+    uint32_t vr = map_bir_val(idx, 1);
+    moperand_t a;
+
+    if (I->subop > BIR_PN_LOG1P) { isel_refuse("prim"); return; }
+    S.amd->val_file[idx] = 1;
+    S.amd->reg_file[vr] = 1;
+    a = resolve_val(I->operands[0], 1);
+    if (bir_parg(I->subop) == 2) fun2(mop_vreg_v(vr), a, resolve_val(I->operands[1], 1), rt[I->subop]);
+    else                         fun1(mop_vreg_v(vr), a, rt[I->subop]);
 }
 
 static void isel_arith(uint32_t idx, const bir_inst_t *I, int div)
@@ -5641,6 +5659,8 @@ static void isel_function(uint32_t fi)
             case BIR_FCMP:
                 isel_fcmp(idx, I);
                 break;
+
+            case BIR_PRIM: isel_prim(idx, I); break;
 
             /* Conversion */
             case BIR_TRUNC: case BIR_ZEXT: case BIR_SEXT:

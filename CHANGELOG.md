@@ -42,6 +42,12 @@ Booth — Changelog
 
 ### Backends
 
+- #308: IR primitives. A backend claims the ones it has its own answer
+  for, and every other backend gets a plain body, so they can all build
+  the same code. Divide, `tanh`, `pow`, `expm1`, `log1p` and masked load
+  and store are the first, and `--plain <p>` asks for the plain body.
+  (Zane Hambly, 2026-12-30)
+
 - #67: HIP's `__lane_id()` returns a thread's index within its warp, and GFX10+
   kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so kernels launch in
   wave32 as compiled (Amrendra Singh, 2026-12-23)
