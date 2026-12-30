@@ -544,6 +544,7 @@ static uint32_t fnptr(parser_t *P, int *depth);
 static uint32_t fnpta(parser_t *P, int *depth, uint32_t owner);
 static int is_fnptr(parser_t *P);
 static uint32_t tnargs(parser_t *P);
+static int tidend(const parser_t *P, uint32_t i);
 static uint32_t parse_param_list(parser_t *P);
 static uint32_t parse_block(parser_t *P);
 static void skpar(parser_t *P);
@@ -1186,6 +1187,16 @@ static uint32_t parse_primary(parser_t *P)
     return 0;
 }
 
+static int mtlt(const parser_t *P, uint32_t off, uint16_t len)
+{
+    int e;
+
+    if (cur_type(P) != TOK_LT || !is_tmpl(P, off, len)) return 0;
+    e = tidend(P, P->pos);
+    return e > 0 && e < (int)P->num_tokens
+        && P->tokens[e].type == TOK_LPAREN;
+}
+
 static uint32_t parse_expr(parser_t *P, int min_prec)
 {
     uint32_t lhs = parse_primary(P);
@@ -1243,10 +1254,14 @@ static uint32_t parse_expr(parser_t *P, int min_prec)
                 P->nodes[mem].d.member.is_arrow = (t == TOK_ARROW);
                 add_child(P, mem, lhs);
                 advance(P);
+                match(P, TOK_TEMPLATE);
                 uint32_t field = alloc_node(P, AST_IDENT);
                 P->nodes[field].d.text.offset = cur(P)->offset;
                 P->nodes[field].d.text.len = cur(P)->len;
                 advance(P);
+                if (mtlt(P, P->nodes[field].d.text.offset,
+                         (uint16_t)P->nodes[field].d.text.len))
+                    add_child(P, field, tnargs(P));
                 add_child(P, mem, field);
                 lhs = mem;
                 continue;

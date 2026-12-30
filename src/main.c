@@ -10,6 +10,7 @@
 #include "bir_cfold.h"
 #include "bir_dce.h"
 #include "bir_wide.h"
+#include "bir_prim.h"
 #include "bir_cse.h"
 #include "bir_licm.h"
 #include "amdgpu.h"
@@ -138,6 +139,15 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         }
     }
 
+    {
+        const be_desc_t *pb = be_active();
+        if (bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                          & ~(uint32_t)cfg->plain, 1) < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+    }
+
     /* Optimisation passes: same shape regardless of frontend. */
     if (!cfg->no_sroa)    bir_sroa(bir);
     if (!cfg->no_mem2reg) bir_mem2reg(bir);
@@ -151,6 +161,19 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
         if (!cfg->no_dce)   bir_dce(bir);
+    }
+    {
+        const be_desc_t *pb = be_active();
+        int pn = bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                               & ~(uint32_t)cfg->plain, 0);
+        if (pn < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+        if (pn > 0) {
+            if (!cfg->no_cfold) bir_cfold(bir);
+            if (!cfg->no_dce)   bir_dce(bir);
+        }
     }
     if (!cfg->no_licm) {
         bir_licm(bir);
@@ -478,6 +501,9 @@ static void usage(const char *prog)
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
         "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
+        "  --plain <p>   Use the plain body for a primitive the target has\n"
+        "                its own answer for: div, tanh, pow, expm1, log1p,\n"
+        "                mld, mst.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -496,6 +522,7 @@ static void usage(const char *prog)
         "  AMD targets (default --gfx1100):\n"
         "    CDNA 2   --gfx90a (MI250)\n"
         "    CDNA 3   --gfx942 (MI300X)\n"
+        "    RDNA 1   --gfx1010 --gfx1011 --gfx1012\n"
         "    RDNA 2   --gfx1030 --gfx1031 --gfx1032 --gfx1033 --gfx1034\n"
         "             --gfx1035 --gfx1036\n"
         "    RDNA 3   --gfx1100 --gfx1101 --gfx1102 --gfx1103\n"
@@ -505,9 +532,13 @@ static void usage(const char *prog)
         "  --ssa-ra         Divergence-aware SSA register allocation\n"
         "  --max-vgprs N    Cap VGPR count for regalloc (forces spills)\n"
         "  --tensix      Compile to TT-Metalium C++ (Tensix SFPU)\n"
-        "  --nvidia-ptx  Compile to NVIDIA PTX (sm_89), for the driver to JIT\n"
-        "  --nvidia-sass Compile to a SASS listing (sm_89), no NVIDIA tool involved\n"
-        "  --nvidia-cubin Compile to a loadable cubin (sm_89), no NVIDIA tool involved\n"
+        "  --nvidia-ptx  Compile to NVIDIA PTX, for the driver to JIT\n"
+        "  --nvidia-sass Compile to a SASS listing, no NVIDIA tool involved\n"
+        "  --nvidia-cubin Compile to a loadable cubin, no NVIDIA tool involved\n"
+        "  NVIDIA targets (default --sm89):\n"
+        "    Turing   --sm75 (RTX 20, GTX 16)\n"
+        "    Ampere   --sm80 (A100) --sm86 (RTX 30)\n"
+        "    Ada      --sm89 (RTX 40)\n"
         "  --ptx-fallback  kath cuda: when the cubin backend refuses a unit, let\n"
         "                its fatbin carry PTX alone and say so. On by default\n"
         "  --no-ptx-fallback  kath cuda: turn that off, so a refused unit is a\n"
@@ -566,6 +597,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int wide = -1;
     int no_cse = 0;
     int no_licm = 0;
+    uint32_t plain = 0;
     int olvl = 2;
     int orc = 0;
     int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
@@ -603,6 +635,14 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             mode_pp = 1;
         else if (strcmp(argv[i], "--no-pp") == 0)
             no_pp = 1;
+        else if (strcmp(argv[i], "--plain") == 0 && i + 1 < argc) {
+            uint32_t pc = bir_pclm(argv[++i]);
+            if (pc == 0u) {
+                fprintf(stderr, "--plain takes div, tanh, pow, expm1, log1p, mld or mst, not %s\n", argv[i]);
+                return 1;
+            }
+            plain |= pc;
+        }
         else if (strcmp(argv[i], "--cuda-host") == 0)
             mode_chost = 1;
         else if (strcmp(argv[i], "--fatbin") == 0 && i + 1 < argc)
@@ -765,6 +805,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -877,6 +918,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
                         cfg.wide       = wide;
+                        cfg.plain      = plain;
                         cfg.mode_ir    = mode_ir;
                         cfg.mode_tdf   = mode_tdf;
                         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -954,6 +996,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;

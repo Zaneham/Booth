@@ -26,6 +26,7 @@
  * that says anything is f32* if its name ends in _ptr and i32 otherwise. */
 
 #include "triton.h"
+#include "bir_prim.h"
 #include "backend.h"
 
 #include <string.h>
@@ -888,20 +889,8 @@ static uint32_t l_tanh(tn_lower_t *L, uint32_t call_idx)
     if (an == 0) return BIR_VAL_NONE;
     uint32_t v = l_expr(L, an);
     if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
-    /* 2*log2(e): scale for tanh(x) = (exp(2x) - 1) / (exp(2x) + 1). */
-    uint32_t x = l_fmul_k(L, v, 2.8853900817779268);
-    uint32_t e2 = l_emit(L, BIR_EXP2, L->t_f32, 0);
-    l_op(L, e2, x);
-    uint32_t one = BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, 1.0));
-    uint32_t nm = l_emit(L, BIR_FSUB, L->t_f32, 0);
-    l_op(L, nm, e2);
-    l_op(L, nm, one);
-    uint32_t dn = l_emit(L, BIR_FADD, L->t_f32, 0);
-    l_op(L, dn, e2);
-    l_op(L, dn, one);
-    uint32_t r = l_emit(L, BIR_FDIV, L->t_f32, 0);
-    l_op(L, r, nm);
-    l_op(L, r, dn);
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_f32, BIR_PN_TANH);
+    l_op(L, r, v);
     return r;
 }
 
@@ -930,9 +919,9 @@ static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
     return z;
 }
 
-/* tl.zeros and tl.full take the shape as a tuple and the dtype as dtype=;
- * sema reads nothing else, so any other spelling would lower as an int32
- * without a word. Refuse it instead. */
+/* tl.zeros and tl.full take the shape as a tuple or a list and the dtype as
+ * dtype=; sema reads nothing else, so any other spelling would lower as an
+ * int32 without a word. Refuse it instead. */
 static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[call]);
@@ -941,9 +930,10 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     for (uint32_t i = 1; i < nk; i++) {
         uint32_t k = l_kid(L, call, i);
         if (L->parser->nodes[k].kind == TN_NK_KEYWORD) continue;
-        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE) {
+        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE &&
+            L->parser->nodes[k].kind != TN_NK_LIST) {
             l_err(L, 95, l_tok(L, call),
-                  "tl.zeros/tl.full shape must be a tuple");
+                  "tl.zeros/tl.full shape must be a tuple or list");
             return -1;
         }
         npos++;
@@ -1000,43 +990,20 @@ static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
 static uint32_t l_mld(tn_lower_t *L, uint32_t cond, uint32_t ptr,
                       uint32_t ety, uint32_t alt)
 {
-    uint32_t pre = L->cur_block;
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t ldb = l_new_block(L, "mask.load");
-    l_op(L, brc, ldb);
-    L->cur_block = ldb;
-    uint32_t ld = l_emit(L, BIR_LOAD, ety, 0);
-    l_op(L, ld, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    uint32_t phi = l_emit(L, BIR_PHI, ety, 0);
-    l_op(L, phi, ldb); l_op(L, phi, ld);
-    l_op(L, phi, pre); l_op(L, phi, alt);
-    return phi;
+    uint32_t r = l_emit(L, BIR_PRIM, ety, BIR_PN_MLD);
+    l_op(L, r, cond);
+    l_op(L, r, ptr);
+    l_op(L, r, alt);
+    return r;
 }
 
 static uint32_t l_mst(tn_lower_t *L, uint32_t cond, uint32_t val, uint32_t ptr)
 {
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t stb = l_new_block(L, "mask.store");
-    l_op(L, brc, stb);
-    L->cur_block = stb;
-    uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
-    l_op(L, st, val);
-    l_op(L, st, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    return st;
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_void, BIR_PN_MST);
+    l_op(L, r, cond);
+    l_op(L, r, val);
+    l_op(L, r, ptr);
+    return r;
 }
 
 static uint32_t l_zero(tn_lower_t *L, uint32_t ty)
@@ -1975,6 +1942,27 @@ static int l_for_bounds(tn_lower_t *L, uint32_t iter,
            *step != BIR_VAL_NONE;
 }
 
+/* The loop keeps going while k has not reached stop in the direction of
+ * the step: k < stop when step > 0, k > stop when step < 0. A step of 0
+ * has no direction, so the loop runs zero times rather than spinning. */
+static uint32_t l_for_test(tn_lower_t *L, uint32_t k, uint32_t stop, uint32_t step)
+{
+    uint32_t zero = l_const_i32(L, 0);
+    uint32_t up = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, up, step); l_op(L, up, zero);
+    uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT);
+    l_op(L, lt, k); l_op(L, lt, stop);
+    uint32_t gt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SGT);
+    l_op(L, gt, k); l_op(L, gt, stop);
+    uint32_t dir = l_emit(L, BIR_SELECT, L->t_i32, 0);
+    l_op(L, dir, up); l_op(L, dir, lt); l_op(L, dir, gt);
+    uint32_t nz = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_NE);
+    l_op(L, nz, step); l_op(L, nz, zero);
+    uint32_t r = l_emit(L, BIR_AND, L->t_i32, 0);
+    l_op(L, r, dir); l_op(L, r, nz);
+    return r;
+}
+
 /* Lower `for k in range(start, stop, step)` or the `tl.range(...)` /
  * `tl.static_range(...)` spellings as a counted loop.
  *
@@ -2017,7 +2005,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
     L->cur_block = head;
     uint32_t kphi = l_emit(L, BIR_PHI, L->t_i32, 0);
     l_op(L, kphi, pre); l_op(L, kphi, start);                       /* [preheader: start] */
-    uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); l_op(L,cond,kphi); l_op(L,cond,stop);
+    uint32_t cond = l_for_test(L, kphi, stop, step);
     uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0); l_op(L,brc,cond);  /* [0]=cond */
 
     uint32_t bodyb = l_new_block(L, "for.body"); l_op(L, brc, bodyb);                   /* [1]=true */

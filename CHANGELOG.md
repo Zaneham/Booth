@@ -42,6 +42,16 @@ Booth — Changelog
 
 ### Backends
 
+- #308: IR primitives. A backend claims the ones it has its own answer
+  for, and every other backend gets a plain body, so they can all build
+  the same code. Divide, `tanh`, `pow`, `expm1`, `log1p` and masked load
+  and store are the first, and `--plain <p>` asks for the plain body.
+  (Zane Hambly, 2026-12-30)
+
+- #67: HIP's `__lane_id()` returns a thread's index within its warp, and GFX10+
+  kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so kernels launch in
+  wave32 as compiled (Amrendra Singh, 2026-12-23)
+
 - #201: a register allocator for the x86-64 CPU backend
   (Zane Hambly, 2026-12-21)
 
@@ -49,12 +59,20 @@ Booth — Changelog
   instruction after it
   (mozzarellabio, 2026-12-21)
 
+- #323: on NVIDIA, a `switch` with no `default` compiles when a variable set in
+  it is read afterwards. It was refused with E541
+  (Raahil Russell, 2026-12-24)
+
 - #246: on x86-64, constants wider than 32 bits and `__umulhi` on 32-bit
   values come out right
   (Zane Hambly, 2026-12-22)
 
 - #249: on x86-64, 32-bit add, subtract and multiply wrap
   (Zane Hambly, 2026-12-22)
+
+- #338: on x86-64, a kernel with a stack frame of many pages no longer crashes
+  on Windows, where the pages have to be touched in order
+  (Raahil Russell, 2026-12-24)
 
 - #252: 64-bit integers on AMD are split into pairs of 32-bit ones
   instead of being computed in 32 bits; divide, remainder and 64-bit
@@ -69,6 +87,11 @@ Booth — Changelog
   no longer add v0 to the offset
   (Zane Hambly, 2026-12-23)
 
+- #322: on AMD, a value that comes together from more than two places keeps
+  all of them. Only the first two were copied, so the later cases of a
+  `switch` gave whatever the register held before
+  (Raahil Russell, 2026-12-24)
+
 - #230: the saxpy example's launcher laid out its kernel arguments wrongly.
   It read `n` at byte 20, where the emitter puts it at 24, and left out the
   hidden dispatch fields. Its kernarg buffer now matches the emitter's
@@ -78,6 +101,9 @@ Booth — Changelog
 - #303: RV64 kernels with a frame over 2 KB no longer move the stack pointer
   the wrong way
   (Zane Hambly, 2026-12-24)
+
+- #332: AMDGPU backend targets RDNA 1 (`gfx1010`, `gfx1011`, `gfx1012`)
+  (Torch4084, 2026-12-24)
 
 - #344: an AMD kernel's symbol is the size of its own code instead of running
   to the end of `.text`, which Latimer refused in files with more than one
@@ -90,14 +116,61 @@ Booth — Changelog
   as a subscript, a `printf` argument or an operand of `__popc`, `__clz`,
   `__ffs` or `__brev` is promoted to `int` first
   (Dan, 2026-12-24)
+- #392: the CPU backend emits string literals, half and double floats and
+  structs, and 51 of 67 ggml-cuda files build for it (Zane Hambly, 2026-12-27)
+- #411: SASS gets device printf, more than four live predicates and working
+  matrix multiplies, and 66 of 67 ggml-cuda files build as cubins
+  (Zane Hambly, 2026-12-27)
+
+- #412: `--sm80` and `--sm86` build PTX and cubins for Ampere cards, and
+  `kath doctor`, `run` and `bench` build for the card they find
+  (Zane Hambly, 2026-12-27)
+- #412: `--sm75` builds PTX and cubins for Turing (Zane Hambly, 2026-12-28)
+
+- #238, #399: SASS does its 32-bit divides in handwritten assembly now.
+  Float ones are about 25 times faster on a 4060 Ti, unsigned ones about 16
+  (Zane Hambly, 2026-12-28)
+
+- #345: on AMD, a `switch` keeps the compare in front of each branch. The
+  scheduler dropped most of them, so later cases could not be reached
+  (Raahil Russell, 2026-12-24)
+- #417: AMD phi copies are placed and ordered correctly, and the nop for every
+  phi is gone (Zane Hambly, 2026-12-27)
+- #426: AMD encodes the constants -1 to -16 correctly, where -1 used to go out
+  as 64 (Zane Hambly, 2026-12-28)
+- #444: kath dump and kath asm read and write AMD objects
+  (Zane Hambly, 2026-12-28)
+- #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
+- #280: 64-bit integer divides on AMD call a routine in assembly
+  (Zane Hambly, 2026-12-28)
+- #471: AMD gets its maths functions in assembly, whole structs, unsized
+  shared arrays, and `printf` and per-lane breaks on CDNA
+  (Zane Hambly, 2026-12-30)
+
+- #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
+  on doubles refuses for now (Zane Hambly, 2026-12-30)
+
+- #278: on AMD, two kernel parameters next to each other load with one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the 135 files of
+  `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
+  loads become 350
+  (trxphxle, 2026-12-26)
 
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset
   is set, no `SEMINIT`
   (Zane Hambly, 2026-12-24)
+- #457: an `if` on Tensix masks its lanes, and a loop is refused
+  (Zane Hambly, 2026-12-28)
 
 ### Frontend
+
+- #299: In Triton, a `for` loop with a run-time step follows the sign of the
+  step. A negative step counts down to `stop`, and a zero step runs zero
+  times. Before, the test always counted up, so a loop with a negative step
+  did not run as written
+  (jay23606, 2026-12-23)
 
 - #256: CUDA switches keep cases and `default` past the 64th label. Large
   switches also keep their local variables when the control-flow graph
@@ -269,11 +342,15 @@ Booth — Changelog
   the sign of the left one, which could give the wrong answer. `-1 < 1u` is
   false now, as in C
   (tlmreact, 2026-12-23)
+- #361: Triton's `tl.zeros` and `tl.full` accept a list as the shape
+  (Hoo Kang Wei, 2026-12-26)
 - #366: Triton kernels get their parameter types and constexpr values from the
   file, not from parameter names (Zane Hambly, 2026-12-26)
 - #381: `assert` works in device code, trapping when it fails and vanishing
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #352: Triton kernels can use `if`, `elif` and `else` (Kaan, 2026-12-26)
+- #391: member function templates, so all 67 ggml-cuda files reach the IR
+  (Zane Hambly, 2026-12-27)
 
 ### CI and tests
 
@@ -294,6 +371,14 @@ Booth — Changelog
   it, which found that character escapes such as `'\n'` read as a backslash
   and that compares with a NaN were wrong on the CPU, both fixed here
   (Zane Hambly, 2026-12-26)
+
+- #380: guard shared writes and width-sensitive expressions in test fixtures
+  so they agree across wave widths and clear their Latimer emulator race
+  warnings
+  (Vishwajeet Bedse, 2026-12-27)
+
+- #458: four jobs have been removed
+  (Zane Hambly, 2026-12-29)
 
 ## Booth 0.6.1
 

@@ -4,6 +4,7 @@
  * should be for an integer add kernel. */
 
 #include "tharns.h"
+#include <stdlib.h>
 #include "rv_enc.h"
 #include "rv_buf.h"
 #include "rv_isel.h"
@@ -12,9 +13,20 @@
 #include "tdf.h"
 #include "bir.h"
 
-/* bir_module_t is huge; keep it in BSS. */
-static bir_module_t fake_bir;
+/* bir_module_t is huge, and Windows loads no image over 2 GB. */
+static bir_module_t *fbir;
+#define fake_bir (*fbir)
 static rv_buf_t     code;
+
+static void fbrst(void)
+{
+    if (!fbir) fbir = malloc(sizeof *fbir);
+    if (!fbir) {
+        fprintf(stderr, "trv_isel: no room for a module\n");
+        exit(1);
+    }
+    memset(fbir, 0, sizeof *fbir);
+}
 
 /* Scan the emitted buffer for a specific instruction word. Used
  * by every shape-check test, defined up here so each TH_REG can
@@ -37,7 +49,7 @@ static int buf_contains(uint32_t want)
  */
 static void build_bir_add(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
 
     /* Types: ptr<i32, global> at index 0, i32 at index 1, void at 2. */
     fake_bir.num_types = 3;
@@ -547,7 +559,7 @@ TH_REG("rvi", 30, "icmp ult", rvi30);
  * module for a chosen constant and walk the emitted instructions. */
 static void build_bir_return_const(int32_t v)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -625,7 +637,7 @@ TH_REG("rvi", 34, "const large signbump", rvi34);
 
 static void rvi35(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 1;
     fake_bir.types[0].kind = BIR_TYPE_VOID;
     fake_bir.num_funcs = 1;
@@ -678,7 +690,7 @@ TH_REG("rvi", 36, "cast id bitcast", rvi36);
 
 static void build_bir_zext_i8_to_i32(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 3;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 8;
@@ -751,7 +763,7 @@ TH_REG("rvi", 38, "sext i8", rvi38);
  * positive offset exists for the forward call from kern to helper. */
 static void build_bir_kern_calls_helper(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     /* Types: 0=i32, 1=ptr<global,i32>, 2=void, 3=func i32(i32,i32),
      *        4=func void(ptr,i32,i32) */
     fake_bir.num_types = 5;
@@ -939,7 +951,7 @@ TH_REG("rvi", 42, "module refuses recursion", rvi42);
  */
 static void build_bir_three_blocks(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 1;
     fake_bir.types[0].kind = BIR_TYPE_VOID;
 
@@ -1016,7 +1028,7 @@ TH_REG("rvi", 43, "br forward and backward", rvi43);
  * check both branch flavours appear in the output. */
 static void rvi44(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1091,7 +1103,7 @@ TH_REG("rvi", 44, "br cond shape", rvi44);
  * placeholders. */
 static void rvi45(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1153,7 +1165,7 @@ TH_REG("rvi", 45, "select shape", rvi45);
  * read from slot 8 and slot 9 of the kernel-arg block. */
 static void rvi46(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1212,7 +1224,7 @@ TH_REG("rvi", 47, "param overflow refused", rvi47);
  * insts PARAM 0, a no-op GEP on idx 0, a GEP to field 1, then RET void. */
 static void rvi48(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 6;
     fake_bir.types[0].kind  = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1294,7 +1306,7 @@ TH_REG("rvi", 48, "struct GEP field1", rvi48);
  * 20, so GEP-to-field-2 should produce ADDI 20. */
 static void rvi49(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 6;
     fake_bir.types[0].kind  = BIR_TYPE_INT;
     fake_bir.types[0].width = 8;
@@ -1373,7 +1385,7 @@ TH_REG("rvi", 49, "struct GEP with array", rvi49);
  * by 8 and adds it to base, so we look for the LI of 8 and the MUL. */
 static void rvi50(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 5;
     fake_bir.types[0].kind  = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1435,7 +1447,7 @@ TH_REG("rvi", 50, "array of struct stride", rvi50);
  * the absolute offset is 8 + 8 = 16. We expect ADDI t0, sp, 16. */
 static void rvi51(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 3;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1507,7 +1519,7 @@ TH_REG("rvi", 52, "slots are frame local", rvi52);
  * to refuse instead. */
 static void rvi53(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1542,7 +1554,7 @@ TH_REG("rvi", 53, "refuses huge frame", rvi53);
  * wide, then loading it back: PARAM ptr, LOAD, STORE, RET. */
 static void build_bir_narrow(uint16_t w)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 3;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = w;
@@ -1632,7 +1644,7 @@ TH_REG("rvi", 57, "void ret zeroes a0", rvi57);
  * indexed by a nonzero module-global instruction index. */
 static void build_bir_helper_allocas(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 3;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1739,7 +1751,7 @@ TH_REG("rvi", 61, "refuses struct access", rvi61);
 /* Build a single function of n instructions: n-1 PARAMs then a void RET. */
 static void build_bir_n_insts(uint32_t n)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 2;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
@@ -1807,7 +1819,7 @@ TH_REG("rvi", 64, "max frame slots in range", rvi64);
  * 32-bit and the shift by 32 becoming a shift by zero. No diagnostic. */
 static void rvi65(void)
 {
-    memset(&fake_bir, 0, sizeof(fake_bir));
+    fbrst();
     fake_bir.num_types = 3;
     fake_bir.types[0].kind = BIR_TYPE_INT;
     fake_bir.types[0].width = 32;
