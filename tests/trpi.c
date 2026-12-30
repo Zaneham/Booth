@@ -862,7 +862,8 @@ static void rpi27(void)
     CHNE(strstr(m, "threadgroup float g"), NULL);
     CHNE(strstr(m, "[32];"), NULL);
     CHNE(strstr(m, "[8];"), NULL);
-    CHNE(strstr(m, "threadgroup_barrier(mem_flags::mem_threadgroup);"), NULL);
+    CHNE(strstr(m, "threadgroup_barrier(mem_flags::mem_threadgroup"
+                   " | mem_flags::mem_device);"), NULL);
     CHEQ(strstr(m, "= {}"), NULL);
     PASS();
 }

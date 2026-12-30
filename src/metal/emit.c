@@ -32,7 +32,8 @@
  *   blockIdx         -> threadgroup_position_in_grid   (uint3 attribute)
  *   blockDim         -> threads_per_threadgroup        (uint3 attribute)
  *   gridDim          -> threadgroups_per_grid          (uint3 attribute)
- *   __syncthreads    -> threadgroup_barrier(mem_flags::mem_threadgroup)
+ *   __syncthreads    -> threadgroup_barrier(mem_flags::mem_threadgroup
+ *                                         | mem_flags::mem_device)
  *   __shared__       -> threadgroup storage qualifier
  *   device global    -> device storage qualifier
  *   __constant__     -> constant storage qualifier
@@ -735,7 +736,8 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         if (!mt_ind(mm)) return 0;
         return mt_wstr(mm, I->subop
             ? "simdgroup_barrier(mem_flags::mem_threadgroup);\n"
-            : "threadgroup_barrier(mem_flags::mem_threadgroup);\n");
+            : "threadgroup_barrier(mem_flags::mem_threadgroup "
+              "| mem_flags::mem_device);\n");
 
     case BIR_SHARED_ALLOC:
     case BIR_ALLOCA: {
