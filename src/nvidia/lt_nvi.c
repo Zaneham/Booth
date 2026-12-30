@@ -713,6 +713,43 @@ lt_nvwsy(uint64_t *w)
 }
 
 void
+lt_nvcpa(uint64_t *w, uint32_t rs, uint32_t ra, uint32_t ty, uint32_t ca,
+         uint32_t pf)
+{
+    assert(w != NULL);
+    assert(rs < 256u && ra < 256u && ty < 8u && ca < 2u && pf < 4u);
+
+    head(w, 0xFAEu, 0u);
+    lt_nvput(w, 23u, 16u, rs);
+    lt_nvput(w, 31u, 24u, ra);
+    lt_nvput(w, 69u, 64u, LT_NV_URZ);
+    lt_nvput(w, 70u, 70u, 1u);
+    lt_nvput(w, 72u, 71u, pf);
+    lt_nvput(w, 75u, 73u, ty);
+    lt_nvput(w, 81u, 81u, ca);
+    lt_nvput(w, 84u, 84u, 1u);
+    lt_nvput(w, 89u, 87u, LT_NV_PT);
+    lt_nvput(w, 91u, 91u, 1u);
+}
+
+void
+lt_nvcpc(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x9AFu, 0u);
+}
+
+void
+lt_nvcpw(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x91Au, 0u);
+    lt_nvput(w, 47u, 47u, 1u);
+}
+
+void
 lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p)
 {
     assert(w != NULL);

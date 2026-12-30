@@ -374,3 +374,67 @@ static void asm24(void)
     PASS();
 }
 TH_REG("asm", 24, "asm gets a shared pointer as a generic one", asm24)
+
+static const char *const CPA =
+    "__global__ void k(const int *a, int *o) {\n"
+    "    __shared__ __align__(16) int s[256];\n"
+    "    int t = threadIdx.x & 15;\n"
+    "    unsigned d = (unsigned)__cvta_generic_to_shared(s + t * 4);\n"
+    "    asm volatile(\"cp.async.%s;\" : : \"r\"(d), \"l\"(a + t * 4));\n"
+    "    asm volatile(\"cp.async.wait_all;\");\n"
+    "    __syncthreads();\n"
+    "    o[t] = s[t ^ 1];\n"
+    "}\n";
+
+static int acpa(const char *how)
+{
+    char src[1024];
+    FILE *f;
+    size_t n;
+
+    snprintf(src, sizeof src, CPA, how);
+    remove("build/tasm.sass");
+    if (arun(src, "--nvidia-sass -o build/tasm.sass") != 0) return -1;
+    f = fopen("build/tasm.sass", "rb");
+    if (!f) return -1;
+    n = fread(code, 1, sizeof code - 1, f);
+    fclose(f);
+    code[n] = '\0';
+    return 0;
+}
+
+static void asm25(void)
+{
+    static const struct { const char *how, *hi; } t[] = {
+        { "cg.shared.global [%0], [%1], 16",            "0b900c7f" },
+        { "cg.shared.global.L2::64B [%0], [%1], 16",    "0b900cff" },
+        { "cg.shared.global.L2::128B [%0], [%1], 16",   "0b900d7f" },
+        { "cg.shared::cta.global.L2::256B [%0], [%1], 16", "0b900dff" },
+        { "ca.shared.global [%0], [%1], 8",             "0b920a7f" },
+        { "ca.shared.global [%0], [%1], 4",             "0b92087f" },
+    };
+
+    for (int i = 0; i < 6; i++) {
+        const char *p;
+
+        CHEQ(acpa(t[i].how), 0);
+        p = strstr(code, "7fae ");
+        CHNE(p, NULL);
+        CHEQ(strncmp(p + 13, t[i].hi, 8), 0);
+        p = strstr(p, "00000000000079af ");
+        CHNE(p, NULL);
+        CHNE(strstr(p, "000080000000791a "), NULL);
+    }
+    PASS();
+}
+TH_REG("asm", 25, "cp.async reaches SASS and its wait follows", asm25)
+
+static void asm26(void)
+{
+    CHNE(acpa("cg.shared.global [%0], [%1], 8"), 0);
+    CHNE(strstr(obuf, "a form of cp.async"), NULL);
+    CHNE(acpa("ca.shared.global [%0], [%1], 4, 2"), 0);
+    CHNE(strstr(obuf, "a form of cp.async"), NULL);
+    PASS();
+}
+TH_REG("asm", 26, "a cp.async Booth has no SASS for is refused", asm26)

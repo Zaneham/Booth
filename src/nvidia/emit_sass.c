@@ -98,6 +98,7 @@ typedef struct {
     uint8_t  kcall;
     uint8_t  isfn;
     uint8_t  low;
+    uint8_t  cpg;
     lt_nvg_t gtab[LT_MAX_NVGLB];
     uint32_t ng;
     uint8_t  gby[LT_MAX_NVGBY];
@@ -2758,7 +2759,7 @@ static const char *saawhy(const char *t)
         return "a warp matrix multiply in inline asm, whose SASS shape field "
                "no encoding source here records";
     if (sapfx(t, "cp.async"))
-        return "an asynchronous shared copy in inline asm";
+        return "a form of cp.async with no SASS form here";
     if (sapfx(t, "ldmatrix"))
         return "an ldmatrix shape with no SASS form here";
     return "an inline asm template with no SASS form here";
@@ -2896,6 +2897,91 @@ static void samma(const nv_minst_t *I, const nv_asm_t *A, const samm_t *m)
         samcp(sarg(&A->ops[k]), cb + k, 1u);
 }
 
+typedef struct { uint8_t ca, pf, ty, d, s; } sacp_t;
+
+static int saeat(const char **t, const char *p)
+{
+    if (sapfx(*t, p) == 0) return 0;
+    *t += strlen(p);
+    return 1;
+}
+
+static int saref(const char **t, uint8_t *k)
+{
+    if (saeat(t, "[%") == 0 || **t < '0' || **t > '9') return 0;
+    *k = (uint8_t)(**t - '0');
+    (*t)++;
+    return saeat(t, "], ");
+}
+
+static int sacps(const char *t, sacp_t *c)
+{
+    memset(c, 0, sizeof *c);
+    if (saeat(&t, "cp.async.ca.shared"))      c->ca = 1u;
+    else if (saeat(&t, "cp.async.cg.shared") == 0) return 0;
+    (void)saeat(&t, "::cta");
+    if (saeat(&t, ".global") == 0) return 0;
+    if (saeat(&t, ".L2::64B"))       c->pf = 1u;
+    else if (saeat(&t, ".L2::128B")) c->pf = 2u;
+    else if (saeat(&t, ".L2::256B")) c->pf = 3u;
+    if (saeat(&t, " ") == 0 || saref(&t, &c->d) == 0
+        || saref(&t, &c->s) == 0) return 0;
+    if (saeat(&t, "16"))                     c->ty = 6u;
+    else if (c->ca != 0u && saeat(&t, "8")) c->ty = 5u;
+    else if (c->ca != 0u && saeat(&t, "4")) c->ty = 4u;
+    else return 0;
+    return saeat(&t, ";") && *t == '\0';
+}
+
+static void sacpy(const nv_minst_t *I, const nv_asm_t *A, const sacp_t *c)
+{
+    lt_nrw_t x;
+    uint64_t w[2];
+    uint32_t rs, ra;
+
+    if (sast.M->sm < 80u) { sabad(I->op, BC_E601); return; }
+    if (A->nout != 0u || c->d >= A->nops || c->s >= A->nops
+        || A->ops[c->d].kind != (uint8_t)NV_MOP_REG
+        || A->ops[c->s].kind != (uint8_t)NV_MOP_REG
+        || savw(A->ops[c->d].rfile) != 1u
+        || savw(A->ops[c->s].rfile) != 2u) { sabad(I->op, BC_E609); return; }
+    rs = sarg(&A->ops[c->d]);
+    ra = sarg(&A->ops[c->s]);
+    for (uint32_t k = 0; k < 3u && sast.cpg == 0u; k++) {
+        lt_nvlds(w, LT_NV_RZ, LT_NV_RZ, 0u, 4u);
+        lt_nvput(w, 15u, 15u, 1u);
+        sacfp(w);
+    }
+    sast.cpg = 1u;
+    memset(&x, 0, sizeof x);
+    samsr(&x.rd, rs, 1u);
+    samsr(&x.rd, ra, 2u);
+    lt_nvcpa(w, rs, ra, c->ty, c->ca, c->pf);
+    safire(w, &x, 2u);
+}
+
+static int sacpw(const nv_minst_t *I, const char *t)
+{
+    lt_nrw_t x;
+    uint64_t w[2];
+
+    if (saeat(&t, "cp.async.wait_all") == 0) {
+        if (saeat(&t, "cp.async.wait_group ") == 0) return 0;
+        if (*t < '0' || *t > '9') return 0;
+        while (*t >= '0' && *t <= '9') t++;
+    }
+    if (strcmp(t, ";") != 0) return 0;
+    if (sast.M->sm < 80u) { sabad(I->op, BC_E601); return 1; }
+    memset(&x, 0, sizeof x);
+    if (sast.bkd[0] != 0u) sast.pend |= 1u;
+    lt_nvcpc(w);
+    lt_nvbar(w, 0u);
+    safire(w, &x, 0u);
+    lt_nvcpw(w);
+    safire(w, &x, 0u);
+    return 1;
+}
+
 static void saasm(const nv_minst_t *I)
 {
     const nv_asm_t *A = saaof(I);
@@ -2929,6 +3015,12 @@ static void saasm(const nv_minst_t *I)
         samm_t m;
 
         if (samsh(t, &m)) { samma(I, A, &m); return; }
+    }
+    {
+        sacp_t c;
+
+        if (sacps(t, &c)) { sacpy(I, A, &c); return; }
+        if (sacpw(I, t) || strcmp(t, "cp.async.commit_group;") == 0) return;
     }
     (void)be_fail(BC_E541, "nvptx", saawhy(t));
     sast.nbad++;
@@ -3301,6 +3393,7 @@ static void sarun(void)
     sasave(1);
     for (uint32_t k = 0; k < sast.cf.nbb; k++) {
         sast.cop = 0xFFFEu;
+        sast.cpg = 0u;
         if (k != 0u) sabrk(k - 1u, 0u, LT_NV_PT);
         sast.cf.cur = k;
         sast.lat[k] = sast.clen;
