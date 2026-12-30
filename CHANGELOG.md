@@ -147,8 +147,8 @@ Booth — Changelog
   shared arrays, and `printf` and per-lane breaks on CDNA
   (Zane Hambly, 2026-12-30)
 
-- `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod` on
-  doubles refuses for now (Zane Hambly, 2026-12-30)
+- #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
+  on doubles refuses for now (Zane Hambly, 2026-12-30)
 
 ### Tenstorrent
 
