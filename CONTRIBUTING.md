@@ -176,11 +176,19 @@ That check exists because 278 of the tests used to register under families the
 runner had never heard of, where `--list` could not see them and `--cat` could
 not reach them.
 
-From 0.6.2 a test for a fix is named after the issue it fixes and goes in
-`tests/tiss.c`, so the fix for #212 is `iss212`. If there's no issue, or the
-issue already has a test, use your PR's number. Nobody has to look up the next
-free number any more, and two PRs can't pick the same one. Tests written before
-this keep their names.
+From the 30th of the 12th, 2026 a test for a fix is named after the issue it
+fixes, so the fix for #212 is `iss212`. Each part of the compiler has its own
+file for these, like `tests/tiss_metal.c` for Metal or `tests/tiss_ir.c` for the
+IR, so please put your test in the one for the part you fixed. If your fix has
+to touch more than one part and there's really only one test for it, put it in
+the file where the bulk of the work was done. Please keep the tests in number
+order too, as it stops everyone's pull requests clashing at the bottom of the
+file.
+
+If there's no issue, or the issue already has a test, use your PR's number.
+Nobody has to look up the next free number any more, and two PRs can't pick the
+same one. Tests written before this keep their names, and the older `iss` ones
+stay in `tests/tiss.c`.
 
 `.cu` fixtures may carry a sidecar `tests/NAME.opt` declaring modes they are
 known not to survive, one `xfail MODE reason` per line. `make repro` requires

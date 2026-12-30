@@ -1,15 +1,16 @@
 /* quirky! */
 
 #include "tharns.h"
+#include "tiss.h"
 #include <stdint.h>
 #include "amdgpu.h"
 #include "encode.h"
 
-static char obuf[TH_BUFSZ];
+char obuf[TH_BUFSZ];
 
 /* Occurrences of needle inside the block that starts at label, which
  * ends at the next blank line. -1 when the label is not there. */
-static int bcnt(const char *ir, const char *label, const char *needle)
+int bcnt(const char *ir, const char *label, const char *needle)
 {
     const char *b = strstr(ir, label);
     const char *e;
@@ -25,14 +26,14 @@ static int bcnt(const char *ir, const char *label, const char *needle)
 
 /* Same as bcnt, but starting at `from` so a later function can be
  * checked after an earlier one with the same block labels. */
-static int bcnt_from(const char *ir, const char *from, const char *label,
-                     const char *needle)
+int bcnt_from(const char *ir, const char *from, const char *label,
+              const char *needle)
 {
     const char *s = strstr(ir, from);
     return s == NULL ? -1 : bcnt(s, label, needle);
 }
 
-static int is_run(const char *src, const char *args, int32_t out[8])
+int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
     FILE *f;
@@ -343,8 +344,8 @@ static void iss345(void)
 }
 TH_REG("iss", 345, "amd keeps every compare of a switch", iss345)
 
-static int is_obj(const char *src, const char *krn, const char *flags,
-                  const char *args, int32_t out[8])
+int is_obj(const char *src, const char *krn, const char *flags,
+           const char *args, int32_t out[8])
 {
     char cmd[512];
     FILE *f;
@@ -924,8 +925,8 @@ static void iss386(void)
 }
 TH_REG("iss", 386, "a const reference takes a struct temporary", iss386)
 
-static int is_sass(const char *flags, const char *src, uint32_t *top,
-                   uint32_t *home, uint32_t *lmem)
+int is_sass(const char *flags, const char *src, uint32_t *top,
+            uint32_t *home, uint32_t *lmem)
 {
     static char txt[1 << 19];
     char cmd[256];
@@ -1033,9 +1034,9 @@ static void iss411b(void)
     CHECK(lm >= 128u);
 }
 
-static char sbuf[1 << 20];
+char sbuf[TI_SBUF];
 
-static size_t is_file(const char *path)
+size_t is_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     size_t n;
@@ -1047,7 +1048,7 @@ static size_t is_file(const char *path)
     return n;
 }
 
-static uint64_t is_le(size_t at, unsigned n)
+uint64_t is_le(size_t at, unsigned n)
 {
     uint64_t v = 0;
 
