@@ -24,6 +24,7 @@
  * tail to worry about. */
 
 #include "cpu.h"
+#include "cx.h"
 #include "backend.h"
 #include "barracuda.h"
 #include <math.h>
@@ -109,6 +110,7 @@ static void j8x(cpu_mod_t *X,uint32_t a){ if(a && a<=CPU_CODE_MAX && X->codelen-
 #define HF_BRN 1u
 #define HF_UNP 2u
 #define HF_PCK 3u
+#define HF_DOT 4u
 #define HF_N   CPU_NHLP
 
 #define J8_B  0x72
@@ -183,11 +185,20 @@ static void cfix(cpu_mod_t *X,uint32_t fn){
     ei32(X,0);
 }
 static void hcall(cpu_mod_t *X,uint32_t h){ X->hlpu|=1u<<h; cfix(X,CPU_HLP+h); }
+static void hf_dot(cpu_mod_t *X){
+#if CX_X64
+    const unsigned char *p=(const unsigned char *)(uintptr_t)cx_dotv;
+    for (const unsigned char *q=p;q<cx_dote;q++) eb(X,*q);
+#else
+    cpu_cap(X,"routines for another CPU",0u);
+#endif
+}
 static void x86_hlps(cpu_mod_t *X){
     for (uint32_t h=0;h<HF_N;h++){
         if (!((X->hlpu>>h)&1u)) continue;
+        if (h==HF_DOT) while (X->codelen&31u) eb(X,0xCC);
         X->hlp[h]=X->codelen;
-        if (h==HF_UNP) hf_unp(X); else if (h==HF_PCK) hf_pck(X); else hf_rnd(X,h==HF_BRN);
+        if (h==HF_DOT) hf_dot(X); else if (h==HF_UNP) hf_unp(X); else if (h==HF_PCK) hf_pck(X); else hf_rnd(X,h==HF_BRN);
     }
 }
 
@@ -920,6 +931,55 @@ static void bfix(cpu_mod_t *X,uint32_t blk){
     ei32(X,0);
 }
 
+/* ---- A whole dot-product loop in one call ----
+ * The routine adds up in a different order from the loop, so this needs
+ * -ffast-math. */
+
+#define DOT_REGS ((1u<<X_RSI)|(1u<<X_RDI))
+#define DOT_SLOT (3+2+16)
+
+static void dot_ptr(cpu_mod_t *X,const cx_dl_t *L,const cx_ref_t *r,int32_t to){
+    load_val(X,X_RAX,L->iv);
+    if (r->off!=BIR_VAL_NONE){
+        load_val(X,X_RCX,r->off);
+        rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX);
+        wrap32(X,val_type_x(X,L->iv));
+    }
+    rexw(X,0,X_RAX);eb(X,0xC1);modrm(X,3,4,X_RAX);eb(X,2);
+    load_val(X,X_RCX,r->base);
+    rexw(X,X_RCX,X_RAX);eb(X,0x01);modrm(X,3,X_RCX,X_RAX);
+    st_slot(X,X_RAX,to);
+}
+
+/* Runs at the top of the loop's head. It does the sum in one go and then
+ * sets i to n, so the loop finds nothing left to do and leaves by its own
+ * door. The routine only touches the registers saved here, and rax, rcx,
+ * rdx and xmm0 to xmm2, which are scratch anyway. */
+static void x86_dot(cpu_mod_t *X,const cx_dl_t *L,const ra_res_t *rr,int32_t fr){
+    int32_t sv=fr+24;
+    load_val(X,X_RCX,L->iv); load_val(X,X_RAX,L->n);
+    rexw(X,X_RCX,X_RAX);eb(X,0x29);modrm(X,3,X_RCX,X_RAX);       /* rax = n - i */
+    eb(X,0x0F);eb(X,0x8E); uint32_t no=X->codelen; ei32(X,0);    /* jle past */
+    st_slot(X,X_RAX,fr);
+    dot_ptr(X,L,&L->a,fr+8); dot_ptr(X,L,&L->b,fr+16);
+    uint32_t gp=rr->used[RA_INT]|1u<<(rr->tid&15)|1u<<(rr->ntid&15);
+    gp&=DOT_REGS;
+    for (int r=0,o=sv;r<16;r++) if ((gp>>r)&1u){ st_slot(X,r,o); o+=8; }
+    for (int r=3;r<16;r++) if ((rr->used[RA_FLT]>>r)&1u) st_xmm_slot(X,r,sv+16+8*r,1);
+    ld_slot(X,X_RDX,fr); ld_slot(X,X_RDI,fr+8); ld_slot(X,X_RSI,fr+16);
+    hcall(X,HF_DOT);
+    for (int r=0,o=sv;r<16;r++) if ((gp>>r)&1u){ ld_slot(X,r,o); o+=8; }
+    for (int r=3;r<16;r++) if ((rr->used[RA_FLT]>>r)&1u) ld_xs(X,r,sv+16+8*r,1);
+    ld_fval(X,X_XMM1,L->sum,0); fpx(X,0,0x58,X_XMM0,X_XMM1);
+    st_fval(X,X_XMM0,BIR_VAL_INDEX(L->sum));
+    load_val(X,X_RAX,L->n); st_val(X,X_RAX,BIR_VAL_INDEX(L->iv));
+    pat32(X,no,(int32_t)X->codelen-(int32_t)(no+4u));
+}
+
+static int x86_isdl(const cpu_mod_t *X,const bir_func_t *F,uint32_t b,cx_dl_t *L){
+    return X->fast && (X->feat&CX_FMA) && cx_loop(X->M,F,b,L);
+}
+
 static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
     /* Where this function lands in .text. The frame pre-pass below emits no
      * code, so codelen here is already the address a caller will jump to. */
@@ -977,6 +1037,9 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
      * tid and ntid get their own frame slots, tucked below the values. */
     uint32_t csu=rr.used[RA_INT]&x86_tgt.f[RA_INT].csav;
     int32_t cso[16]; memset(cso,0,sizeof cso);
+    cx_dl_t dl; int32_t dlo=0;
+    for (uint32_t b=0;b<F->num_blocks && !dlo;b++)
+        if (x86_isdl(X,F,F->first_block+b,&dl)){ off-=8*DOT_SLOT; dlo=off; }
     for (int r=0;r<16;r++) if((csu>>r)&1u){ off-=8; cso[r]=off; }
     /* kath run calls libm through the Windows CRT when that is the host,
      * and a Windows callee owns the four stack slots above its return
@@ -1063,6 +1126,7 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
     }
     for (uint16_t b=0;b<(ph?F->num_blocks:(uint16_t)(rr.nhst!=0u));b++){
         const bir_block_t*B=&X->M->blocks[F->first_block+b]; if(ph) X->blk_off[F->first_block+b]=X->codelen;
+        if (ph && dlo && x86_isdl(X,F,(uint32_t)F->first_block+b,&dl)) x86_dot(X,&dl,&rr,dlo);
         for (uint32_t i=0;i<(ph?B->num_insts:rr.nhst);i++){ uint32_t ix=ph?B->first_inst+i:X->hst[i]; const bir_inst_t*I=&X->M->insts[ix];
         if (ph && (X->home[ix]&RA_HOIST)) continue;
         if (ty_bad(X,I)) continue;

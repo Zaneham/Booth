@@ -425,13 +425,13 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 9
+#define NPASS 10
 
 static const char *const PASSN[NPASS] = {
     "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse",
-    "licm"
+    "licm", "fast-math"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2, 127 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -478,6 +478,8 @@ static void usage(const char *prog)
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
         "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
+        "  -ffast-math   Let floating point be done in a different order, which\n"
+        "                changes the last digits. Only --cpu uses it so far\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -522,6 +524,7 @@ static void usage(const char *prog)
         "  --triton      Triton frontend mode (parses Python source). Pair with a target\n"
         "                backend (--cpu, --amdgpu-bin, --nvidia-ptx). tl.dot matmul runs.\n"
         "  --cpu         x86-64 host backend; emits a normal object you can link and run\n"
+        "  --cpu-base    The same, for any x86-64 since about 2009. No AVX or FMA\n"
         "  --rv64        RV64IMFD backend; emits a Linux ELF object (run under qemu-riscv64)\n"
         "  --metal       Compile to Apple Metal Shading Language\n"
         "  --intel-spirv Compile to SPIR-V for Intel Arc Xe (stub)\n"
@@ -571,6 +574,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int wide = -1;
     int no_cse = 0;
     int no_licm = 0;
+    int fast = 0;
     int olvl = 2;
     int orc = 0;
     int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
@@ -695,6 +699,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         wide = want[6];
         no_cse = !on[7];
         no_licm = !on[8];
+        fast = on[9];
     }
 
     if (nfile == 0) {
@@ -766,6 +771,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
@@ -878,6 +884,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_dce     = no_dce;
                         cfg.no_cse     = no_cse;
                         cfg.no_licm    = no_licm;
+                        cfg.fast       = fast;
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
@@ -955,6 +962,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;

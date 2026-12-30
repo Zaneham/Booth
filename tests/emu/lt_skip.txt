@@ -24,6 +24,8 @@ canonical nvidia ptx on emu: the emulator refused matmul_general
 canonical rdna gfx1030 on cpu: W040 nodecode  no instruction claims that encoding
 canonical turing kath refuses sm75
 canonical wormhole kath refuses wormhole
+cpu_mm blackhole kath refuses blackhole
+cpu_mm wormhole kath refuses wormhole
 cuda_features blackhole kath refuses blackhole
 cuda_features wormhole kath refuses wormhole
 device_calls blackhole kath refuses blackhole
