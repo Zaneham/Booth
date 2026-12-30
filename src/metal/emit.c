@@ -801,6 +801,15 @@ static int mt_node_empty(const bst_tree_t *T, uint32_t id)
     return n->kind == BST_SEQ && n->nkids == 0;
 }
 
+/* Phi copies on one edge read their sources before any destination changes. */
+static int mt_save(const bst_copy_t *cp, uint32_t i)
+{
+    if (cp[i].src < cp[0].dest || cp[i].src >= cp[i].dest) return 0;
+    for (uint32_t j = 0; j < i; j++)
+        if (cp[j].dest == cp[i].src) return cp[j].src != cp[j].dest;
+    return 0;
+}
+
 static int mt_walk(metal_module_t *mm, uint32_t node_id)
 {
     if (node_id == BST_NONE) return 1;
@@ -824,15 +833,24 @@ static int mt_walk(metal_module_t *mm, uint32_t node_id)
         return 1;
     }
 
-    case BST_COPY:
+    case BST_COPY: {
+        const bst_copy_t *cp = &T->copies[n->copy_start];
         for (uint32_t i = 0; i < n->copy_count; i++) {
-            const bst_copy_t *c = &T->copies[n->copy_start + i];
+            if (!mt_save(cp, i)) continue;
             if (!mt_ind(mm)) return 0;
-            if (!mt_wfmt(mm, "v%u = ", (unsigned)c->dest)) return 0;
-            if (!mt_val(mm, c->src)) return 0;
+            if (!mt_wfmt(mm, "auto t%u = v%u;\n", (unsigned)(n->copy_start + i),
+                         (unsigned)cp[i].src)) return 0;
+        }
+        for (uint32_t i = 0; i < n->copy_count; i++) {
+            if (!mt_ind(mm)) return 0;
+            if (!mt_wfmt(mm, "v%u = ", (unsigned)cp[i].dest)) return 0;
+            if (mt_save(cp, i)) {
+                if (!mt_wfmt(mm, "t%u", (unsigned)(n->copy_start + i))) return 0;
+            } else if (!mt_val(mm, cp[i].src)) return 0;
             if (!mt_wstr(mm, ";\n")) return 0;
         }
         return 1;
+    }
 
     case BST_IF:
         if (!mt_ind(mm)) return 0;

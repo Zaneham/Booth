@@ -78,4 +78,6 @@ jobs:
           echo '--- emitted MSL ---'
           cat vadd.metal
           xcrun -sdk macosx metal -c vadd.metal -o vadd.air
+          ./kath --metal tests/iss365.cu -o iss365.metal
+          xcrun -sdk macosx metal -c iss365.metal -o iss365.air
           echo 'METAL TOOLCHAIN ACCEPTED THE EMITTED MSL'

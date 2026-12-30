@@ -2168,3 +2168,60 @@ static void iss308(void)
     PASS();
 }
 TH_REG("iss", 308, "#308 plain bodies give the right answers", iss308)
+
+static void iss365(void)
+{
+    FILE *f;
+    size_t n;
+    const char *p;
+    unsigned a, b, c, d, t, u;
+    char end;
+
+    CHEQ(th_run(BC_BIN " --metal tests/iss365.cu -o build/iss365.metal", obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss365.metal", "rb");
+    CHECK(f != NULL);
+    n = fread(obuf, 1, TH_BUFSZ - 1, f);
+    fclose(f);
+    obuf[n] = '\0';
+
+    p = strstr(obuf, " = *(");
+    CHECK(p != NULL);
+    CHEQ(sscanf(p, " = *(v%*u); v%u = v%*u; } else { v%u = -1.0f; %c", &a, &b, &end), 3);
+    CHEQ(end, '}');
+    CHEQ(a, b);
+
+    p = strstr(obuf, "kernel void either(");
+    CHECK(p != NULL);
+    p = strstr(p, "if (");
+    CHECK(p != NULL);
+    CHEQ(sscanf(p, "if (v%*u) { v%u = 1; } else { v%u = v%*u == 7; v%u = v%u;",
+                &a, &c, &b, &d), 4);
+    CHEQ(a, b);
+    CHEQ(c, d);
+
+    p = strstr(obuf, "auto t");
+    CHECK(p != NULL);
+    CHEQ(sscanf(p, "auto t%u = v%u; v%*u = v%*u; v%u = v%u; v%u = t%u;",
+                &t, &a, &b, &c, &d, &u), 6);
+    CHNE(a, c);
+    CHEQ(a, b);
+    CHEQ(c, d);
+    CHEQ(t, u);
+
+    /* 4128 phis, and a copy on both edges of each */
+    f = fopen("build/iss365.cu", "w");
+    CHECK(f != NULL);
+    fprintf(f, "__global__ void many(int *o, int n)\n{\n");
+    for (int i = 0; i < 32; i++) fprintf(f, "int v%d = %d;\n", i, i);
+    for (int i = 0; i < 129; i++) {
+        fprintf(f, "if (n > %d) {", i);
+        for (int j = 0; j < 32; j++) fprintf(f, " v%d++;", j);
+        fprintf(f, " }\n");
+    }
+    for (int i = 0; i < 32; i++) fprintf(f, "o[%d] = v%d;\n", i, i);
+    fprintf(f, "}\n");
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --metal build/iss365.cu -o build/iss365.metal", obuf, TH_BUFSZ), 0);
+    PASS();
+}
+TH_REG("iss", 365, "Metal copies phis on both arms of a branch", iss365)

@@ -471,7 +471,6 @@ static uint32_t mk_edge_copies(bst_ctx_t *S, uint32_t pred_local, uint32_t succ_
 {
     const bir_module_t *M = S->M;
     bst_tree_t *T = S->T;
-    if (pred_local == BST_NONE) return BST_NONE;   /* no predecessor, no debts */
 
     const bir_block_t *B = &M->blocks[to_abs(S, succ_local)];
     uint32_t pred_abs = to_abs(S, pred_local);
@@ -567,29 +566,18 @@ static uint32_t wrap_kids(bst_ctx_t *S, const uint32_t *kids, int n)
 static uint32_t build_arm(bst_ctx_t *S, uint32_t src, uint32_t tgt,
                           uint32_t stop, int depth)
 {
+    uint32_t buf[2]; int n = 0;
+    uint32_t cp = mk_edge_copies(S, src, tgt);
+    if (cp != BST_NONE) buf[n++] = cp;
+
     int dh = enclosing_loop_of_header(S, tgt, depth);
-    if (dh >= 0 && is_back_edge(S, src, tgt)) {
-        uint32_t buf[2]; int n = 0;
-        uint32_t cp = mk_edge_copies(S, src, tgt);
-        if (cp != BST_NONE) buf[n++] = cp;
+    if (dh >= 0 && is_back_edge(S, src, tgt))
         buf[n++] = mk_node(S, BST_CONTINUE);
-        return wrap_kids(S, buf, n);
-    }
-    int df = enclosing_loop_of_follow(S, tgt, depth);
-    if (df >= 0) {
-        uint32_t buf[2]; int n = 0;
-        uint32_t cp = mk_edge_copies(S, src, tgt);
-        if (cp != BST_NONE) buf[n++] = cp;
+    else if (enclosing_loop_of_follow(S, tgt, depth) >= 0)
         buf[n++] = mk_node(S, BST_BREAK);
-        return wrap_kids(S, buf, n);
-    }
-    if (tgt == stop) {
-        /* the arm does nothing but reconverge; all it owes is the phi copies */
-        uint32_t cp = mk_edge_copies(S, src, tgt);
-        if (cp != BST_NONE) return cp;
-        return mk_node(S, BST_SEQ);   /* truly empty arm */
-    }
-    return build_region(S, tgt, stop, depth);
+    else if (tgt != stop)
+        buf[n++] = build_region(S, tgt, stop, depth);
+    return wrap_kids(S, buf, n);
 }
 
 /* Find the merge of the conditional at `b`: the nearest block it dominates
@@ -631,7 +619,6 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
     uint32_t kids[KIDBUF];
     int nk = 0;
     uint32_t cur = start;
-    uint32_t prev = BST_NONE;
     int guard = (int)S->nb + 8;     /* the chain visits each block at most once */
 
     /* Cap the recursion. Loop nesting is already bounded by the loop stack,
@@ -652,27 +639,14 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
     while (cur != stop && cur != BST_NONE && !S->bailed) {
         if (guard-- <= 0) { bail(S, "region walk did not converge"); break; }
 
-        /* Arriving at a block by an edge (prev set) might mean we have
-         * walked onto an enclosing loop's follow, set there as the merge
-         * after an if whose arms both broke out. That is a break, not a
-         * block to emit: take it and stop. (The copies were already laid
-         * down by whoever sent us here.) */
-        if (prev != BST_NONE) {
-            if (enclosing_loop_of_follow(S, cur, depth) >= 0) {
-                PUSH(mk_node(S, BST_BREAK));
-                cur = BST_NONE;
-                break;
-            }
+        /* An if can merge at the enclosing loop's exit. */
+        if (cur != start && enclosing_loop_of_follow(S, cur, depth) >= 0) {
+            PUSH(mk_node(S, BST_BREAK));
+            break;
         }
 
-        /* A loop header we are not already inside: open the loop, build its
-         * body, then carry on at the follow. The header's phis are settled
-         * twice over, once from the block that fell in here (the preheader,
-         * which is prev) and once per latch inside the body. */
+        /* The incoming edges already set the header's phis. */
         if (S->is_header[cur] && enclosing_loop_of_header(S, cur, depth) < 0) {
-            uint32_t cp = mk_edge_copies(S, prev, cur);
-            if (cp != BST_NONE) PUSH(cp);
-
             if (depth >= BST_MAX_LOOPS) { bail(S, "loop nesting too deep"); break; }
             uint32_t follow = S->follow[cur];
             S->ls_header[depth] = cur;
@@ -685,7 +659,6 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
             S->T->nodes[loop].then_kid = body;
             PUSH(loop);
 
-            prev = cur;
             cur = follow;     /* NONE if the loop only ever returns its way out */
             continue;
         }
@@ -716,30 +689,26 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
 
         if (term->op == BIR_BR) {
             uint32_t t = to_local(S, abs_succ[0]);
+            uint32_t cp = mk_edge_copies(S, cur, t);
+            if (cp != BST_NONE) PUSH(cp);
+
             int dh = enclosing_loop_of_header(S, t, depth);
             if (dh >= 0 && is_back_edge(S, cur, t)) {
-                uint32_t cp = mk_edge_copies(S, cur, t);
-                if (cp != BST_NONE) PUSH(cp);
                 PUSH(mk_node(S, BST_CONTINUE));
                 cur = BST_NONE;
                 break;
             }
             int df = enclosing_loop_of_follow(S, t, depth);
             if (df >= 0) {
-                uint32_t cp = mk_edge_copies(S, cur, t);
-                if (cp != BST_NONE) PUSH(cp);
                 PUSH(mk_node(S, BST_BREAK));
                 cur = BST_NONE;
                 break;
             }
             if (t == stop) {
-                uint32_t cp = mk_edge_copies(S, cur, t);
-                if (cp != BST_NONE) PUSH(cp);
                 cur = BST_NONE;       /* fall through; the caller emits stop */
                 break;
             }
             /* a plain inlined fall to a block we alone reach */
-            prev = cur;
             cur = t;
             continue;
         }
@@ -752,12 +721,8 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
             uint32_t arm_stop = (merge != BST_NONE) ? merge : stop;
 
             uint32_t then_node = build_arm(S, cur, tt, arm_stop, depth);
-            uint32_t else_node = BST_NONE;
-            if (!(merge != BST_NONE && ff == merge)) {
-                /* there is a real else only when the false target is not
-                 * just the merge waiting on the other side of the fork */
-                else_node = build_arm(S, cur, ff, arm_stop, depth);
-            }
+            uint32_t else_node = ff == merge ? mk_edge_copies(S, cur, ff)
+                                             : build_arm(S, cur, ff, arm_stop, depth);
 
             uint32_t ifn = mk_node(S, BST_IF);
             S->T->nodes[ifn].block = to_abs(S, cur);
@@ -766,7 +731,6 @@ static uint32_t build_region(bst_ctx_t *S, uint32_t start, uint32_t stop, int de
             S->T->nodes[ifn].else_kid = else_node;
             PUSH(ifn);
 
-            prev = cur;
             cur = merge;     /* NONE means both arms left for good; the chain ends */
             continue;
         }
