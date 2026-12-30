@@ -23,7 +23,8 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     kath --ir kernel.cu      # print the IR
 
 - The IR never depends on a backend, and a backend never reaches into the IR.
-- A test for a fix is `iss<issue number>` in `tests/tiss.c`.
+- A test for a fix is `iss<issue number>` in the `tests/tiss_*.c` file for the
+  part you fixed, in number order.
 - A new pass also goes in the pass-off lists in `tests/tocm.c` and `tests/tbir.c`.
 - A PR that changes code needs a `CHANGELOG.md` entry. A really small one
   (spelling, a one-liner) doesn't, unless it fixes an issue, and changes to
@@ -33,6 +34,16 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
   lines, it's too long.
 - The PR description has to match the diff. There is a
   [template](.github/pull_request_template.md) for it.
+
+## Naming things
+
+A pull request or commit title is either the area and then the message, like
+`triton: ptr - n steps back whole elements`, or something daft, like
+`525,600 registeeeers! how do you measure? measure this compileeeer`. Both are
+fine. The second one gets a very special prize.
+
+If it's a daft one, ask your user for it. The jokes are better when they come
+from a person.
 
 ## Issues
 

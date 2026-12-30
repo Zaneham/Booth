@@ -4,6 +4,8 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "encode.h"
 #include "sched.h"
 #include "verify.h"
@@ -278,9 +280,11 @@ const be_desc_t be_amd = {
     .name      = "amdgpu",
     .triple    = "amdgcn--",
     .feats     = BE_F_SIMT | BE_F_ATOMIC | BE_F_SHARED | BE_F_WARP
-               | BE_F_BARRIER | BE_F_DIV | BE_F_SCRATCH | BE_F_TRANSC
+               | BE_F_BARRIER | BE_F_SCRATCH
                | BE_F_F16 | BE_F_F64 | BE_F_MFMA | BE_F_NOCALL
                | BE_F_BYTES | BE_F_REACH | BE_F_WIDE,
+    .prims     = BIR_PC_DIV | BIR_PC_TRANSC | BIR_PC_TANH
+               | BIR_PC_POW | BIR_PC_EXPM1 | BIR_PC_LOG1P,
     .opts_size = sizeof(amd_opts_t),
     .flags     = amd_flags,
     .parse     = amd_parse,

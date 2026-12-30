@@ -33,4 +33,6 @@
 uint32_t bir_insert(bir_module_t *M, uint32_t block_idx, uint32_t pos,
                     const bir_inst_t *src, uint32_t n);
 
+uint32_t bir_bins(bir_module_t *M, uint32_t after, uint32_t n);
+
 #endif /* BARRACUDA_BIR_INSERT_H */

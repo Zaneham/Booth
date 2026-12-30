@@ -49,8 +49,8 @@ static void bkd04(void)
 {
     const uint32_t all =
         BE_F_SIMT | BE_F_SCALAR | BE_F_ATOMIC | BE_F_SHARED |
-        BE_F_WARP | BE_F_MFMA | BE_F_BARRIER | BE_F_DIV |
-        BE_F_SCRATCH | BE_F_TRANSC | BE_F_F16 | BE_F_F64 |
+        BE_F_WARP | BE_F_MFMA | BE_F_BARRIER |
+        BE_F_SCRATCH | BE_F_F16 | BE_F_F64 |
         BE_F_BF16 | BE_F_MULTIOUT | BE_F_NOCALL | BE_F_BYTES | BE_F_REACH |
         BE_F_WIDE | BE_F_ANYCFG;
     for (uint32_t i = 0; be_list[i] != NULL && i < 64; i++) {

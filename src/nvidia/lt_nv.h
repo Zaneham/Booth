@@ -292,7 +292,8 @@ void lt_nvbrv(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvflo(uint64_t *w, uint32_t d, uint32_t s);
 typedef struct { const uint64_t *w; uint32_t n; } lt_nvsr_t;
 
-extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem, lt_nvfdiv;
+extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem, lt_nvfdiv,
+                       lt_nvfrem;
 
 void lt_nvstp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp,
               uint32_t sgn);

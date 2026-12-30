@@ -10,6 +10,7 @@
 #include "bir_cfold.h"
 #include "bir_dce.h"
 #include "bir_wide.h"
+#include "bir_prim.h"
 #include "bir_cse.h"
 #include "bir_licm.h"
 #include "amdgpu.h"
@@ -138,6 +139,15 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         }
     }
 
+    {
+        const be_desc_t *pb = be_active();
+        if (bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                          & ~(uint32_t)cfg->plain, 1) < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+    }
+
     /* Optimisation passes: same shape regardless of frontend. */
     if (!cfg->no_sroa)    bir_sroa(bir);
     if (!cfg->no_mem2reg) bir_mem2reg(bir);
@@ -151,6 +161,19 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
         if (!cfg->no_cfold) bir_cfold(bir);
         if (!cfg->no_dce)   bir_dce(bir);
+    }
+    {
+        const be_desc_t *pb = be_active();
+        int pn = bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                               & ~(uint32_t)cfg->plain, 0);
+        if (pn < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+        if (pn > 0) {
+            if (!cfg->no_cfold) bir_cfold(bir);
+            if (!cfg->no_dce)   bir_dce(bir);
+        }
     }
     if (!cfg->no_licm) {
         bir_licm(bir);
@@ -481,6 +504,9 @@ static void usage(const char *prog)
         "                --no-<pass> still works.\n"
         "  -ffast-math   Let floating point be done in a different order, which\n"
         "                changes the last digits. Only --cpu uses it so far\n"
+        "  --plain <p>   Use the plain body for a primitive the target has\n"
+        "                its own answer for: div, tanh, pow, expm1, log1p,\n"
+        "                mld, mst.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -577,6 +603,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_licm = 0;
     int fast = 0;
     int no_peep = 0;
+    uint32_t plain = 0;
     int olvl = 2;
     int orc = 0;
     int8_t want[NPASS];
@@ -615,6 +642,14 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             mode_pp = 1;
         else if (strcmp(argv[i], "--no-pp") == 0)
             no_pp = 1;
+        else if (strcmp(argv[i], "--plain") == 0 && i + 1 < argc) {
+            uint32_t pc = bir_pclm(argv[++i]);
+            if (pc == 0u) {
+                fprintf(stderr, "--plain takes div, tanh, pow, expm1, log1p, mld or mst, not %s\n", argv[i]);
+                return 1;
+            }
+            plain |= pc;
+        }
         else if (strcmp(argv[i], "--cuda-host") == 0)
             mode_chost = 1;
         else if (strcmp(argv[i], "--fatbin") == 0 && i + 1 < argc)
@@ -781,6 +816,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -895,6 +931,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
                         cfg.wide       = wide;
+                        cfg.plain      = plain;
                         cfg.mode_ir    = mode_ir;
                         cfg.mode_tdf   = mode_tdf;
                         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -974,6 +1011,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;

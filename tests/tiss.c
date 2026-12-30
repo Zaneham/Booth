@@ -1,15 +1,16 @@
 /* quirky! */
 
 #include "tharns.h"
+#include "tiss.h"
 #include <stdint.h>
 #include "amdgpu.h"
 #include "encode.h"
 
-static char obuf[TH_BUFSZ];
+char obuf[TH_BUFSZ];
 
 /* Occurrences of needle inside the block that starts at label, which
  * ends at the next blank line. -1 when the label is not there. */
-static int bcnt(const char *ir, const char *label, const char *needle)
+int bcnt(const char *ir, const char *label, const char *needle)
 {
     const char *b = strstr(ir, label);
     const char *e;
@@ -25,14 +26,14 @@ static int bcnt(const char *ir, const char *label, const char *needle)
 
 /* Same as bcnt, but starting at `from` so a later function can be
  * checked after an earlier one with the same block labels. */
-static int bcnt_from(const char *ir, const char *from, const char *label,
-                     const char *needle)
+int bcnt_from(const char *ir, const char *from, const char *label,
+              const char *needle)
 {
     const char *s = strstr(ir, from);
     return s == NULL ? -1 : bcnt(s, label, needle);
 }
 
-static int is_run(const char *src, const char *args, int32_t out[8])
+int is_run(const char *src, const char *args, int32_t out[8])
 {
     char cmd[512];
     FILE *f;
@@ -343,8 +344,8 @@ static void iss345(void)
 }
 TH_REG("iss", 345, "amd keeps every compare of a switch", iss345)
 
-static int is_obj(const char *src, const char *krn, const char *flags,
-                  const char *args, int32_t out[8])
+int is_obj(const char *src, const char *krn, const char *flags,
+           const char *args, int32_t out[8])
 {
     char cmd[512];
     FILE *f;
@@ -823,6 +824,62 @@ static void iss325(void)
 }
 TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
 
+/* Parameters 8 bytes apart, in SGPR pairs next to each other, share a load.
+ * A wide load starts at any SGPR pair: in z the parameters start at s6. */
+static void iss278(void)
+{
+    static const char *const cfg[] = { "-O0", "-O1", "-O2" };
+    static const char *const rdna[] = { "--gfx1100", "--gfx1200" };
+    static char bout[1 << 15];
+    char cmd[128];
+    FILE *f = fopen("build/iss278.cu", "w");
+
+    CHNE(f, NULL);
+    fputs("__global__ void k(float *a, float *b, float *c, int n, float s)\n"
+          "{ int i = threadIdx.x + blockIdx.x * blockDim.x;\n"
+          "  if (i < n) c[i] = a[i] * s + b[i]; }\n"
+          "__global__ void z(int *a, int *b, int *c)\n"
+          "{ c[blockIdx.z] = a[0] + b[0]; }\n", f);
+    CHEQ(fclose(f), 0);
+
+    for (int i = 0; i < 3; i++) {
+        int x2 = 0, x4 = 0;
+
+        snprintf(cmd, sizeof cmd, "%s %s --amdgpu --gfx942 build/iss278.cu",
+                 BC_BIN, cfg[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        for (const char *p = bout; (p = strstr(p, "s_load_dwordx2 ")) != NULL; p++) x2++;
+        for (const char *p = bout; (p = strstr(p, "s_load_dwordx4 ")) != NULL; p++) x4++;
+        CHEQ(x2, 2);
+        CHEQ(x4, 3);
+    }
+    CHNE(strstr(bout, "s_load_dwordx4 s[4:7], s[0:1], 0\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx4 s[8:11], s[0:1], 16\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx2 s[12:13], s[0:1], 32\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx4 s[6:9], s[0:1], 0\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx2 s[10:11], s[0:1], 16\n"), NULL);
+    CHEQ(th_run(BC_BIN " --amdgpu-bin --gfx942 build/iss278.cu -o build/iss278.hsaco",
+                bout, (int)sizeof bout), 0);
+
+    /* RDNA 3 and 4 spell the same loads b64 and b128. */
+    for (int i = 0; i < 2; i++) {
+        int x2 = 0, x4 = 0;
+
+        snprintf(cmd, sizeof cmd, "%s --amdgpu %s build/iss278.cu", BC_BIN, rdna[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+        for (const char *p = bout; (p = strstr(p, "s_load_b64 ")) != NULL; p++) x2++;
+        for (const char *p = bout; (p = strstr(p, "s_load_b128 ")) != NULL; p++) x4++;
+        CHEQ(x2, 2);
+        CHEQ(x4, 3);
+        CHEQ(strstr(bout, "s_load_dword"), NULL);
+        snprintf(cmd, sizeof cmd, "%s --amdgpu-bin %s build/iss278.cu -o build/iss278.hsaco",
+                 BC_BIN, rdna[i]);
+        CHEQ(th_run(cmd, bout, (int)sizeof bout), 0);
+    }
+    PASS();
+}
+TH_REG("iss", 278, "#278 neighbouring kernel params share a load", iss278)
+
 static void iss245(void)
 {
     static const float file[8] = { 8.0f, 8.5f, 9.0f, 9.5f, 10.0f, 10.5f, 11.0f, 11.5f };
@@ -924,8 +981,8 @@ static void iss386(void)
 }
 TH_REG("iss", 386, "a const reference takes a struct temporary", iss386)
 
-static int is_sass(const char *flags, const char *src, uint32_t *top,
-                   uint32_t *home, uint32_t *lmem)
+int is_sass(const char *flags, const char *src, uint32_t *top,
+            uint32_t *home, uint32_t *lmem)
 {
     static char txt[1 << 19];
     char cmd[256];
@@ -1033,9 +1090,9 @@ static void iss411b(void)
     CHECK(lm >= 128u);
 }
 
-static char sbuf[1 << 20];
+char sbuf[TI_SBUF];
 
-static size_t is_file(const char *path)
+size_t is_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     size_t n;
@@ -1047,7 +1104,7 @@ static size_t is_file(const char *path)
     return n;
 }
 
-static uint64_t is_le(size_t at, unsigned n)
+uint64_t is_le(size_t at, unsigned n)
 {
     uint64_t v = 0;
 
@@ -2127,3 +2184,44 @@ static void iss280(void)
     PASS();
 }
 TH_REG("iss", 280, "amd divides 64-bit integers", iss280)
+
+static void iss308(void)
+{
+    int32_t a[8], b[8], tiny, near;
+    float f[8], t = 50.0f * 2e-12f, n = 50.0f * 2e-8f;
+
+    CHECK(is_obj("tests/iss308.cu", "dvmix", "", "i32:308", a));
+    CHECK(is_obj("tests/iss308.cu", "dvmix", "--plain div", "i32:308", b));
+    for (int i = 0; i < 8; i++) CHEQ(a[i], b[i]);
+    CHNE(a[0], 0);
+    CHECK(is_obj("tests/iss308.cu", "dvzero", "--plain div", "i32:0", b));
+    for (int i = 0; i < 4; i++) CHEQ(b[i], 0);
+    CHEQ(b[4], (int32_t)0x80000000);
+    CHEQ(b[5], 0);
+    CHEQ(b[6], 7);
+    CHEQ(th_run(BC_BIN " --ir --plain div tests/iss308.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(strstr(obuf, "div"), NULL);
+    CHEQ(strstr(obuf, "rem"), NULL);
+    CHNE(th_run(BC_BIN " --ir --plain sausage tests/iss308.cu", obuf, TH_BUFSZ), 0);
+
+    CHECK(is_obj("tests/iss308m.cu", "dvmath", "", "f32:50 f32:-2", b));
+    memcpy(f, b, sizeof f);
+    memcpy(&tiny, &t, sizeof tiny);
+    memcpy(&near, &n, sizeof near);
+    CHECK(f[0] == 1.0f);
+    CHECK(f[1] == -1.0f);
+    CHECK(f[2] == 4.0f);
+    CHECK(f[3] == -8.0f);
+    CHECK(f[4] == 1.0f);
+    CHEQ(b[5], tiny);
+    CHEQ(b[6], tiny);
+    CHECK(b[7] - near <= 4 && near - b[7] <= 4);
+    CHEQ(th_run(BC_BIN " --ir tests/iss308m.cu > build/iss308.bir", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --bir-in --ir build/iss308.bir", obuf, TH_BUFSZ), 0);
+    CHNE(strstr(obuf, "prim tanh"), NULL);
+    CHNE(strstr(obuf, "prim pow"), NULL);
+    CHNE(strstr(obuf, "prim expm1"), NULL);
+    CHNE(strstr(obuf, "prim log1p"), NULL);
+    PASS();
+}
+TH_REG("iss", 308, "#308 plain bodies give the right answers", iss308)
