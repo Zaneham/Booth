@@ -2088,6 +2088,14 @@ static void is_atm_store(const bir_inst_t *I)
 
 /* ---- Warp Ops ---- */
 
+static void wgath(const bir_inst_t *I)
+{
+    nv_opnd_t m = rslv(I->operands[0]);
+
+    if (S.nv->sass != 0u && m.kind == NV_MOP_IMM && m.imm == -1)
+        em0(NV_BARWARP);
+}
+
 static void is_shfl(uint32_t idx, const bir_inst_t *I)
 {
     nv_opnd_t d = map_val(idx, I->type);
@@ -2110,6 +2118,7 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
     default:            op = NV_SHFL_IDX;  break;
     }
 
+    wgath(I);
     if (d.rfile == NV_RF_U32 || d.rfile == NV_RF_B32) {
         nv_opnd_t ops[3] = { d, val, lane };
         emit(op, 1, 2, ops, 0);
@@ -2145,6 +2154,7 @@ static void is_vote(uint32_t idx, const bir_inst_t *I)
     default:          op = NV_VOTE_BALLOT; break;
     }
 
+    wgath(I);
     em1u(op, d, pred);
 }
 
@@ -2863,7 +2873,7 @@ static void wsld(const bir_inst_t *I)
     nv_opnd_t std = mat_const(I->operands[2], NV_RF_U32);
     uint16_t tb = mma_frag(rf, n);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(lc);
     for (uint32_t r = 0; r < n; r++) {
         nv_opnd_t acc = mop_none();
@@ -2901,7 +2911,7 @@ static void wsst(const bir_inst_t *I)
     nv_opnd_t base = mat_const(I->operands[0], NV_RF_U64);
     nv_opnd_t std = mat_const(I->operands[2], NV_RF_U32);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(lc);
     for (uint32_t r = 0; r < n; r++) {
         nv_opnd_t g = wsbit(mop_reg(rf, (uint16_t)(tb + r)), NV_RF_U32);
@@ -2993,7 +3003,7 @@ static void wsmm(const bir_inst_t *I)
     wm_in(I->operands[3], cbas, rf, nc);
     uint16_t dbas = mma_frag(rf, nc);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(ld);
     nv_opnd_t cs = wsop(NV_AND_B32, tl, mop_imm((int32_t)((1u << h.ln) - 1u)));
     nv_opnd_t rr = wsop(NV_SHR_U32, tl, mop_imm((int32_t)h.ln));

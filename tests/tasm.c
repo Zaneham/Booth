@@ -438,3 +438,46 @@ static void asm26(void)
     PASS();
 }
 TH_REG("asm", 26, "a cp.async Booth has no SASS for is refused", asm26)
+
+static int asas(const char *src)
+{
+    FILE  *f;
+    size_t n;
+
+    remove("build/tasm.sass");
+    if (arun(src, "--nvidia-sass -o build/tasm.sass") != 0) return -1;
+    f = fopen("build/tasm.sass", "rb");
+    if (!f) return -1;
+    n = fread(code, 1, sizeof code - 1, f);
+    fclose(f);
+    code[n] = '\0';
+    return 0;
+}
+
+
+static void asm28(void)
+{
+    CHEQ(asas("__global__ void k(const half *a, const half *b, float *d, int l){\n"
+              "  wmma::fragment<wmma::matrix_a, 8, 32, 16, half, wmma::row_major> af;\n"
+              "  wmma::fragment<wmma::matrix_b, 8, 32, 16, half, wmma::col_major> bf;\n"
+              "  wmma::fragment<wmma::accumulator, 8, 32, 16, float> cf;\n"
+              "  wmma::load_matrix_sync(af, a, l); wmma::load_matrix_sync(bf, b, l);\n"
+              "  wmma::fill_fragment(cf, 0.0f); wmma::mma_sync(cf, af, bf, cf);\n"
+              "  wmma::store_matrix_sync(d, cf, 32, wmma::mem_row_major); }\n"), 0);
+    CHEQ(strstr(code, "BAR_SYNC"), NULL);
+    CHNE(strstr(code, "BARWARP"), NULL);
+    PASS();
+}
+TH_REG("asm", 28, "wmma in SASS gathers a warp, not the block", asm28)
+
+static void asm30(void)
+{
+    CHEQ(asas("__global__ void k(int *o){ o[0] = __shfl_xor_sync(0xFFFFFFFF, o[1], 1);\n"
+              "  o[2] = __any_sync(0xFFFFFFFFu, o[3]); }\n"), 0);
+    CHNE(strstr(code, "NV_BARWARP"), NULL);
+    CHNE(strstr(strstr(code, "NV_BARWARP") + 1, "NV_BARWARP"), NULL);
+    CHEQ(asas("__global__ void k(int *o){ o[0] = __shfl_xor_sync(3, o[1], 1); }\n"), 0);
+    CHEQ(strstr(code, "NV_BARWARP"), NULL);
+    PASS();
+}
+TH_REG("asm", 30, "a synced shuffle or vote gathers the warp", asm30)
