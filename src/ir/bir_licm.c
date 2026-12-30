@@ -21,6 +21,7 @@
  * all. */
 
 #include "bir_licm.h"
+#include "bir_prim.h"
 #include "bir_insert.h"
 #include "kauri.h"
 #include <string.h>
@@ -329,6 +330,7 @@ static void lbody(lc_t *S, uint32_t h)
  * 3: a load, which needs 2 and no writes in the loop. */
 static int hkind(const bir_inst_t *I)
 {
+    if (I->op == BIR_PRIM) return bir_ppur(I);
     switch (I->op) {
     case BIR_ADD: case BIR_SUB: case BIR_MUL:
     case BIR_FADD: case BIR_FSUB: case BIR_FMUL: case BIR_FDIV: case BIR_FREM:
@@ -347,7 +349,6 @@ static int hkind(const bir_inst_t *I)
     case BIR_FMAX: case BIR_FMIN:
     case BIR_GEP: case BIR_SELECT:
     case BIR_UMULHI: case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV:
-    case BIR_PRIM:
     case BIR_THREAD_ID: case BIR_BLOCK_ID:
     case BIR_BLOCK_DIM: case BIR_GRID_DIM:
         return 1;

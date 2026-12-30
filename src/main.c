@@ -139,6 +139,15 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         }
     }
 
+    {
+        const be_desc_t *pb = be_active();
+        if (bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                          & ~(uint32_t)cfg->plain, 1) < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+    }
+
     /* Optimisation passes: same shape regardless of frontend. */
     if (!cfg->no_sroa)    bir_sroa(bir);
     if (!cfg->no_mem2reg) bir_mem2reg(bir);
@@ -156,7 +165,7 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     {
         const be_desc_t *pb = be_active();
         int pn = bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
-                               & ~(uint32_t)cfg->plain);
+                               & ~(uint32_t)cfg->plain, 0);
         if (pn < 0) {
             rc = bir_pchk(bir, "plain bodies");
             return rc != BC_OK ? rc : BC_ERR_VERIFY;
@@ -493,7 +502,8 @@ static void usage(const char *prog)
         "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
         "                --no-<pass> still works.\n"
         "  --plain <p>   Use the plain body for a primitive the target has\n"
-        "                its own answer for: div, tanh, pow, expm1, log1p.\n"
+        "                its own answer for: div, tanh, pow, expm1, log1p,\n"
+        "                mld, mst.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -628,7 +638,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         else if (strcmp(argv[i], "--plain") == 0 && i + 1 < argc) {
             uint32_t pc = bir_pclm(argv[++i]);
             if (pc == 0u) {
-                fprintf(stderr, "--plain takes div, tanh, pow, expm1 or log1p, not %s\n", argv[i]);
+                fprintf(stderr, "--plain takes div, tanh, pow, expm1, log1p, mld or mst, not %s\n", argv[i]);
                 return 1;
             }
             plain |= pc;

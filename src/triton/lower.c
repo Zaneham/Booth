@@ -952,43 +952,20 @@ static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
 static uint32_t l_mld(tn_lower_t *L, uint32_t cond, uint32_t ptr,
                       uint32_t ety, uint32_t alt)
 {
-    uint32_t pre = L->cur_block;
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t ldb = l_new_block(L, "mask.load");
-    l_op(L, brc, ldb);
-    L->cur_block = ldb;
-    uint32_t ld = l_emit(L, BIR_LOAD, ety, 0);
-    l_op(L, ld, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    uint32_t phi = l_emit(L, BIR_PHI, ety, 0);
-    l_op(L, phi, ldb); l_op(L, phi, ld);
-    l_op(L, phi, pre); l_op(L, phi, alt);
-    return phi;
+    uint32_t r = l_emit(L, BIR_PRIM, ety, BIR_PN_MLD);
+    l_op(L, r, cond);
+    l_op(L, r, ptr);
+    l_op(L, r, alt);
+    return r;
 }
 
 static uint32_t l_mst(tn_lower_t *L, uint32_t cond, uint32_t val, uint32_t ptr)
 {
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t stb = l_new_block(L, "mask.store");
-    l_op(L, brc, stb);
-    L->cur_block = stb;
-    uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
-    l_op(L, st, val);
-    l_op(L, st, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    return st;
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_void, BIR_PN_MST);
+    l_op(L, r, cond);
+    l_op(L, r, val);
+    l_op(L, r, ptr);
+    return r;
 }
 
 static uint32_t l_zero(tn_lower_t *L, uint32_t ty)

@@ -432,16 +432,25 @@ static int parse_inst(P *p, long long dest)
 
     if (!strcmp(op, "prim")) {
         int num, na;
-        uint32_t ft = bb_flt(p->B, 32);
-        bb_val a, b = 0;
+        uint32_t t = bb_flt(p->B, 32), rt;
+        bb_val v[3] = { 0, 0, 0 };
         if (L->cur.kind != T_IDENT) { lx_err(L, "expected a primitive"); return -1; }
         num = bir_pnum(L->cur.text);
         if (num < 0) { lx_err(L, "unknown primitive"); return -1; }
         na = bir_parg((unsigned)num);
         lx_next(L);
-        a = read_operand(p, ft);
-        if (na == 2) b = read_operand(p, ft);
-        r = bb_prim(p->B, num, ft, a, b, na);
+        rt = t;
+        if (num == BIR_PN_MLD || num == BIR_PN_MST) {
+            t = parse_type(p);
+            rt = num == BIR_PN_MLD ? t : bb_void(p->B);
+            v[0] = read_operand(p, bb_int(p->B, 1));
+            v[1] = read_operand(p, t);
+            v[2] = read_operand(p, t);
+        } else {
+            v[0] = read_operand(p, t);
+            if (na == 2) v[1] = read_operand(p, t);
+        }
+        r = bb_prim(p->B, num, rt, v, na);
         if (dest >= 0) vmap_set(p, dest, r);
         return p->L.err ? -1 : 0;
     }

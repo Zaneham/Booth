@@ -1,4 +1,5 @@
 #include "bir_cse.h"
+#include "bir_prim.h"
 #include "kauri.h"
 #include <string.h>
 
@@ -394,7 +395,7 @@ static int cs_func(cs_t *S)
             S->seq[ix - S->base] = at++;
             if (I->op == BIR_PHI) continue;
             reops(S, I);
-            if (!pure(I->op) || I->num_operands == BIR_OPERANDS_OVERFLOW || cgep(I)) continue;
+            if (!pure(I->op) || !bir_ppur(I) || I->num_operands == BIR_OPERANDS_OVERFLOW || cgep(I)) continue;
             uint32_t L = look(S, I, ix, b);
             if (L != CS_NONE) { S->repl[ix - S->base] = L; found++; }
         }

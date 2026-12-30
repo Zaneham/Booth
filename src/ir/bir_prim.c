@@ -8,14 +8,16 @@
 /* per TAL Reference Manual 526371-001, chapter 14, page 14-44 */
 /* Divide keeps its own opcodes so constant folding still sees it. */
 const bir_prow_t bir_ptab[BIR_PT_NROW] = {
-    { "udiv32", BIR_UDIV, 0,              2, 32, BIR_PC_DIV   },
-    { "sdiv32", BIR_SDIV, 0,              2, 32, BIR_PC_DIV   },
-    { "urem32", BIR_UREM, 0,              2, 32, BIR_PC_DIV   },
-    { "srem32", BIR_SREM, 0,              2, 32, BIR_PC_DIV   },
-    { "tanh",   BIR_PRIM, BIR_PN_TANH,    1, 32, BIR_PC_TANH  },
-    { "pow",    BIR_PRIM, BIR_PN_POW,     2, 32, BIR_PC_POW   },
-    { "expm1",  BIR_PRIM, BIR_PN_EXPM1,   1, 32, BIR_PC_EXPM1 },
-    { "log1p",  BIR_PRIM, BIR_PN_LOG1P,   1, 32, BIR_PC_LOG1P },
+    { "udiv32", BIR_UDIV, 0,            2, 0, 1, 32, BIR_PC_DIV   },
+    { "sdiv32", BIR_SDIV, 0,            2, 0, 1, 32, BIR_PC_DIV   },
+    { "urem32", BIR_UREM, 0,            2, 0, 1, 32, BIR_PC_DIV   },
+    { "srem32", BIR_SREM, 0,            2, 0, 1, 32, BIR_PC_DIV   },
+    { "tanh",   BIR_PRIM, BIR_PN_TANH,  1, 0, 1, 32, BIR_PC_TANH  },
+    { "pow",    BIR_PRIM, BIR_PN_POW,   2, 0, 1, 32, BIR_PC_POW   },
+    { "expm1",  BIR_PRIM, BIR_PN_EXPM1, 1, 0, 1, 32, BIR_PC_EXPM1 },
+    { "log1p",  BIR_PRIM, BIR_PN_LOG1P, 1, 0, 1, 32, BIR_PC_LOG1P },
+    { "mld",    BIR_PRIM, BIR_PN_MLD,   3, 1, 0,  0, BIR_PC_MLD   },
+    { "mst",    BIR_PRIM, BIR_PN_MST,   3, 1, 0,  0, BIR_PC_MST   },
 };
 
 #define PM_NONE BIR_VAL_NONE
@@ -64,6 +66,15 @@ int bir_parg(unsigned num)
 {
     const bir_prow_t *R = pm_byn(num);
     return R != NULL ? R->narg : 0;
+}
+
+int bir_ppur(const bir_inst_t *I)
+{
+    const bir_prow_t *R;
+    if (I == NULL) return 0;
+    if (I->op != BIR_PRIM) return 1;
+    R = pm_byn(I->subop);
+    return R != NULL && R->pure;
 }
 
 static uint32_t pm_k(pm_t *P, int64_t v)
@@ -251,13 +262,16 @@ static uint32_t pm_len(int k)
     return P.k;
 }
 
-static int pm_row(const bir_module_t *M, const bir_inst_t *I, uint32_t claims)
+static int pm_row(const bir_module_t *M, const bir_inst_t *I, uint32_t claims,
+                  int early)
 {
     for (int k = 0; k < BIR_PT_NROW; k++) {
         const bir_prow_t *R = &bir_ptab[k];
         int kind = R->op == BIR_PRIM ? BIR_TYPE_FLOAT : BIR_TYPE_INT;
         if (I->op != R->op || (claims & R->clm) != 0u) continue;
+        if (R->early != (early != 0)) continue;
         if (R->op == BIR_PRIM && I->subop != R->num) continue;
+        if (R->wid == 0) return k;
         if (I->type >= M->num_types) continue;
         if (M->types[I->type].kind != kind) continue;
         if (M->types[I->type].width != R->wid) continue;
@@ -283,7 +297,80 @@ static int pm_one(pm_t *P, int k, uint32_t b, uint32_t pos, uint32_t n)
     return P->k == n;
 }
 
-int bir_prim(bir_module_t *M, uint32_t claims)
+static void pm_raw(pm_t *P, int op, uint32_t ty, int n,
+                   uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t i = P->at + P->k++;
+    bir_inst_t I;
+    memset(&I, 0, sizeof I);
+    for (int j = 0; j < BIR_OPERANDS_INLINE; j++) I.operands[j] = BIR_VAL_NONE;
+    I.op = (uint16_t)op;
+    I.num_operands = (uint8_t)n;
+    I.type = ty;
+    I.operands[0] = a;
+    if (n > 1) I.operands[1] = b;
+    if (n > 2) I.operands[2] = c;
+    if (n > 3) I.operands[3] = d;
+    P->M->insts[i] = I;
+    P->M->inst_lines[i] = P->line;
+}
+
+static void pm_edge(bir_module_t *M, uint32_t from, uint32_t to)
+{
+    for (uint32_t i = 0; i < M->num_insts; i++) {
+        bir_inst_t *I = &M->insts[i];
+        if (I->op != BIR_PHI) continue;
+        if (I->num_operands == BIR_OPERANDS_OVERFLOW) {
+            for (uint32_t j = 0; j < I->operands[1]; j += 2)
+                if (M->extra_operands[I->operands[0] + j] == from)
+                    M->extra_operands[I->operands[0] + j] = to;
+            continue;
+        }
+        for (uint8_t j = 0; j < I->num_operands && j < BIR_OPERANDS_INLINE; j += 2)
+            if (I->operands[j] == from) I->operands[j] = to;
+    }
+}
+
+static int pm_mask(pm_t *P, int k, uint32_t b, uint32_t pos)
+{
+    static const bir_inst_t pad[3];
+    bir_module_t *M = P->M;
+    int ld = (bir_ptab[k].num == BIR_PN_MLD);
+    uint32_t np = ld ? 3u : 2u, tv = bir_type_void(M);
+    uint32_t n0 = M->blocks[b].num_insts, at, mb, eb;
+    bir_inst_t D;
+    at = bir_insert(M, b, pos, pad, np);
+    if (at == BIR_VAL_NONE) return 0;
+    mb = bir_bins(M, b, 2u);
+    if (mb == BIR_VAL_NONE) return 0;
+    eb = mb + 1u;
+    D = M->insts[at + np];
+    P->at = at;
+    P->k = 0u;
+    P->line = M->inst_lines[at + np];
+    pm_edge(M, b, eb);
+    pm_raw(P, BIR_BR_COND, tv, 4, D.operands[0], mb, eb, eb);
+    if (ld) {
+        pm_raw(P, BIR_LOAD, D.type, 1, D.operands[1], 0, 0, 0);
+        pm_raw(P, BIR_BR, tv, 1, eb, 0, 0, 0);
+        pm_raw(P, BIR_PHI, D.type, 4, mb, BIR_MAKE_VAL(at + 1u), b, D.operands[2]);
+    } else {
+        pm_raw(P, BIR_STORE, tv, 2, D.operands[1], D.operands[2], 0, 0);
+        pm_raw(P, BIR_BR, tv, 1, eb, 0, 0, 0);
+    }
+    M->blocks[b].num_insts = pos + 1u;
+    M->blocks[mb].name = bir_add_string(M, ld ? "mask.load" : "mask.store",
+                                        ld ? 9u : 10u);
+    M->blocks[mb].first_inst = at + 1u;
+    M->blocks[mb].num_insts = 2u;
+    M->blocks[eb].name = bir_add_string(M, "mask.end", 8u);
+    M->blocks[eb].first_inst = at + 3u;
+    M->blocks[eb].num_insts = n0 + np - (pos + 3u);
+    return 1;
+}
+
+int bir_prim(bir_module_t *M, uint32_t claims, int early)
+
 {
     pm_t P;
     int done = 0;
@@ -300,9 +387,14 @@ int bir_prim(bir_module_t *M, uint32_t claims)
         uint32_t pos = 0u;
         while (pos < M->blocks[b].num_insts) {
             const bir_inst_t *I = &M->insts[M->blocks[b].first_inst + pos];
-            int k = pm_row(M, I, claims);
+            int k = pm_row(M, I, claims, early);
             uint32_t n;
             if (k < 0) { pos++; continue; }
+            if (bir_ptab[k].early) {
+                if (!pm_mask(&P, k, b, pos)) return -1;
+                done++;
+                break;
+            }
             n = pm_len(k);
             if (!pm_one(&P, k, b, pos, n)) return -1;
             pos += n;
