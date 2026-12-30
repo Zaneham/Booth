@@ -176,11 +176,19 @@ That check exists because 278 of the tests used to register under families the
 runner had never heard of, where `--list` could not see them and `--cat` could
 not reach them.
 
-From 0.6.2 a test for a fix is named after the issue it fixes and goes in
-`tests/tiss.c`, so the fix for #212 is `iss212`. If there's no issue, or the
-issue already has a test, use your PR's number. Nobody has to look up the next
-free number any more, and two PRs can't pick the same one. Tests written before
-this keep their names.
+From the 30th of the 12th, 2026 a test for a fix is named after the issue it
+fixes, so the fix for #212 is `iss212`. Each part of the compiler has its own
+file for these, like `tests/tiss_metal.c` for Metal or `tests/tiss_ir.c` for the
+IR, so please put your test in the one for the part you fixed. If your fix has
+to touch more than one part and there's really only one test for it, put it in
+the file where the bulk of the work was done. Please keep the tests in number
+order too, as it stops everyone's pull requests clashing at the bottom of the
+file.
+
+If there's no issue, or the issue already has a test, use your PR's number.
+Nobody has to look up the next free number any more, and two PRs can't pick the
+same one. Tests written before this keep their names, and the older `iss` ones
+stay in `tests/tiss.c`.
 
 `.cu` fixtures may carry a sidecar `tests/NAME.opt` declaring modes they are
 known not to survive, one `xfail MODE reason` per line. `make repro` requires
@@ -200,6 +208,22 @@ A note on the Makefile: header dependencies aren't auto-tracked. If you change a
 fork the repo, make a branch off `master`, send a PR. Multiple small PRs are easier to land than one large PR. If you're working on something speculative, mark the PR as a draft and we can discuss the approach before it's review-ready.
 
 Commits before PR merge can have any history shape you like: squash, rebase, merge commits, all fine. The squash at merge time flattens it all down. Write the commit message you want to see in `master`'s log.
+
+There are two ways to name a pull request or a commit. The first is the area and then the message, and it can be as technical as you like, that's totally fine:
+
+- `amdgpu: 64-bit integers, split into pairs of 32-bit`
+- `triton: ptr - n steps back whole elements`
+
+The second gets you a very special prize:
+
+- `525,600 registeeeers! how do you measure? measure this compileeeer`
+- `Phi fi fo fum`
+- `256 locals walk into a frame`
+- `AMD's -1 was 64, which is a bold reading of -1`
+- `Nop, who's there?`
+- `dear diary, today we got primitive`
+
+This is on purpose, because I am here for fun. This is a hobby, and I love compilers. It's not corporate at all, so we can have some fun if you like. Humour is also an amazing way to learn, because if you can joke about something, you know that something.
 
 I'm just one guy and I will review everything in due time. Booth isn't the only thing I work on. I'm a regular contributor to LLVM and OCaml, I've been contributing to Mesa and a few other places, I maintain another open source project, I do some contracting, and I have my own historical programming on the side. So I may just be off on a different project for a bit. If you have a pull request open and haven't heard back in one to two weeks, ping me and I'll reply as soon as I can.
 

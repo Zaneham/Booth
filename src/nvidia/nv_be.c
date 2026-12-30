@@ -4,6 +4,8 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "nvidia.h"
 #include "barracuda.h"
 #include <stdlib.h>
@@ -87,9 +89,10 @@ const be_desc_t be_ptx = {
     .name      = "nvptx",
     .triple    = "nvptx64--",
     .feats     = BE_F_SIMT | BE_F_ATOMIC | BE_F_SHARED | BE_F_WARP
-               | BE_F_BARRIER | BE_F_DIV | BE_F_SCRATCH | BE_F_TRANSC
+               | BE_F_BARRIER | BE_F_SCRATCH
                | BE_F_F16 | BE_F_F64 | BE_F_BF16 | BE_F_NOCALL
                | BE_F_BYTES | BE_F_REACH | BE_F_ANYCFG,
+    .prims     = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(nv_opts_t),
     .flags     = nv_flags,
     .parse     = nv_parse,

@@ -42,6 +42,12 @@ Booth — Changelog
 
 ### Backends
 
+- #308: IR primitives. A backend claims the ones it has its own answer
+  for, and every other backend gets a plain body, so they can all build
+  the same code. Divide, `tanh`, `pow`, `expm1`, `log1p` and masked load
+  and store are the first, and `--plain <p>` asks for the plain body.
+  (Zane Hambly, 2026-12-30)
+
 - #67: HIP's `__lane_id()` returns a thread's index within its warp, and GFX10+
   kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so kernels launch in
   wave32 as compiled (Amrendra Singh, 2026-12-23)
@@ -142,6 +148,15 @@ Booth — Changelog
   (Zane Hambly, 2026-12-30)
 - #353: `--ssa-ra` compiles files with more than one kernel
   (Kaan, 2026-12-30)
+
+- #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
+  on doubles refuses for now (Zane Hambly, 2026-12-30)
+
+- #278: on AMD, two kernel parameters next to each other load with one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the 135 files of
+  `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
+  loads become 350
+  (trxphxle, 2026-12-26)
 
 ### Tenstorrent
 

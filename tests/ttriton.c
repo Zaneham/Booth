@@ -417,9 +417,9 @@ static void tri17(void)
     CHECK(strstr(obuf, "add i32") != NULL);
     CHECK(strstr(obuf, "mul i32") != NULL);
     CHECK(strstr(obuf, "gep ") != NULL);
-    CHECK(strstr(obuf, "load f32") != NULL);
+    CHECK(strstr(obuf, "prim mld f32") != NULL);
     CHECK(strstr(obuf, "fadd f32") != NULL);
-    CHECK(strstr(obuf, "store f32") != NULL);
+    CHECK(strstr(obuf, "prim mst f32") != NULL);
     PASS();
 }
 TH_REG("tri", 17, "lower arithmetic", tri17)
@@ -946,6 +946,12 @@ static void tri48(void)
 {
     int rc = tt_run("--triton --ir tests/tri_vadd.py");
     CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim mld f32"), 2);
+    CHEQ(tt_cnt(obuf, "prim mst f32"), 1);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 0);
+    rc = tt_run("--triton --ir --plain mld --plain mst tests/tri_vadd.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim m"), 0);
     CHEQ(tt_cnt(obuf, "\nmask.load:"), 2);
     CHEQ(tt_cnt(obuf, "\nmask.store:"), 1);
     CHEQ(tt_cnt(obuf, "phi f32"), 2);
@@ -987,6 +993,10 @@ TH_REG("tri", 49, "masked-off lanes read other= or zero", tri49)
 static void tri50(void)
 {
     int rc = tt_run("--triton --ir tests/tri_mmask.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim mld"), 16);
+    CHEQ(tt_cnt(obuf, "prim mst"), 16);
+    rc = tt_run("--triton --ir --plain mld --plain mst tests/tri_mmask.py");
     CHEQ(rc, 0);
     CHEQ(tt_cnt(obuf, "\nmask.load:"), 16);
     CHEQ(tt_cnt(obuf, "\nmask.store:"), 16);
