@@ -1178,8 +1178,8 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
                     &A->minsts[tail_start],
                     tail_len * sizeof(minst_t));
             A->num_minsts += (uint32_t)delta;
-            for (uint16_t lb = (uint16_t)(bi + 1); lb < nb; lb++)
-                A->mblocks[F->first_block + lb].first_inst += (uint32_t)delta;
+            for (uint32_t lb = F->first_block + bi + 1u; lb < A->num_mblocks; lb++)
+                A->mblocks[lb].first_inst += (uint32_t)delta;
         } else if (delta < 0) {
             /* Shrink: shift tail left */
             uint32_t shrink = (uint32_t)(-delta);
@@ -1189,8 +1189,8 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
                     &A->minsts[tail_start],
                     tail_len * sizeof(minst_t));
             A->num_minsts -= shrink;
-            for (uint16_t lb = (uint16_t)(bi + 1); lb < nb; lb++)
-                A->mblocks[F->first_block + lb].first_inst -= shrink;
+            for (uint32_t lb = F->first_block + bi + 1u; lb < A->num_mblocks; lb++)
+                A->mblocks[lb].first_inst -= shrink;
         }
 
         /* Copy expanded instructions into place */
@@ -1352,8 +1352,8 @@ nop_phi:
 
         A->num_minsts += copies;
         MB->num_insts += copies;
-        for (uint16_t later = (uint16_t)(b + 1); later < nb; later++)
-            A->mblocks[F->first_block + later].first_inst += copies;
+        for (uint32_t later = F->first_block + b + 1u; later < A->num_mblocks; later++)
+            A->mblocks[later].first_inst += copies;
     }
 
     #undef RS_PHI_MAX

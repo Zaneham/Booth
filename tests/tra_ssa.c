@@ -7,9 +7,8 @@
  * declares. A kernel that reads past its declared count reads whatever the
  * previous wave left there.
  *
- * Six fixtures still leak vregs (see rss05). They are pinned
- * here rather than skipped, so fixing the allocator fails this file and makes
- * whoever fixes it move the fixture into the clean list. */
+ * Two fixtures are still refused under a tight VGPR cap (see rss05). They are
+ * pinned here rather than skipped, so fixing the allocator fails this file. */
 
 #include "tharns.h"
 
@@ -111,13 +110,15 @@ static const char *sr_clean[] = {
     "tests/test_loop.cu",
     "tests/test_branch.cu",
     "tests/test_cf.cu",
+    "tests/canonical.cu",
+    "tests/stress.cu",
+    "tests/test_struct.cu",
     NULL
 };
 
-/* Fixtures where it still leaves vregs unallocated. */
-static const char *sr_leaky[] = {
+/* Fixtures it can't fit into 2 VGPRs. */
+static const char *sr_tight[] = {
     "tests/canonical.cu",
-    "tests/stress.cu",
     "tests/test_struct.cu",
     NULL
 };
@@ -180,45 +181,43 @@ static void rss03(void)
 }
 TH_REG("rss", 3, "within declared spilling", rss03)
 
-/* Squeeze harder and the spill path leaks vregs too, on kernels the default
- * allocator handles down to --max-vgprs 2. Same deal as sr_leaky: pinned so a
- * fix trips this and gets folded into the test above. */
+/* Squeeze harder, to what the default allocator handles as well. */
 static void rss04(void)
 {
-    const char *caps[] = { "--max-vgprs 2", NULL };
-    int c;
+    const char *cu[] = { "tests/test_cf.cu", "tests/stress.cu", NULL };
+    int i;
 
-    for (c = 0; caps[c]; c++) {
-        int rc = ssa_compile("tests/test_cf.cu", caps[c]);
-        if (rc == 0) {
-            printf("  test_cf now survives %s, fold it back in\n", caps[c]);
+    for (i = 0; cu[i]; i++) {
+        int rc = ssa_compile(cu[i], "--max-vgprs 2");
+        if (rc != 0) {
+            printf("  %s: exit %d\n", cu[i], rc);
             CHECK(0);
         }
-        if (!strstr(sr_buf, "still present after RA")) {
-            printf("  %s: failed but not on a vreg leak\n", caps[c]);
+        if (check_bounds(sr_buf) != 0) {
+            printf("  in %s\n", cu[i]);
             CHECK(0);
         }
     }
     PASS();
 }
-TH_REG("rss", 4, "tight cap rejects cleanly", rss04)
+TH_REG("rss", 4, "within declared at 2 VGPRs", rss04)
 
 /* ---- Known-broken fixtures fail loudly ---- */
 
-/* These leak vregs. What matters until that is fixed is that verify catches
- * it and we exit non-zero, rather than quietly emitting a broken kernel.
- * Fix the allocator and this test fails: move the fixture to sr_clean. */
+/* At 2 VGPRs these end up with an s_mov_b32 that reads a VGPR. What matters
+ * until that is fixed is that verify catches it and we exit non-zero, rather
+ * than quietly emitting a broken kernel. */
 static void rss05(void)
 {
     int i;
-    for (i = 0; sr_leaky[i]; i++) {
-        int rc = ssa_compile(sr_leaky[i], "");
+    for (i = 0; sr_tight[i]; i++) {
+        int rc = ssa_compile(sr_tight[i], "--max-vgprs 2");
         if (rc == 0) {
-            printf("  %s now passes --ssa-ra, move it to sr_clean\n", sr_leaky[i]);
+            printf("  %s now survives 2 VGPRs, move it to rss04\n", sr_tight[i]);
             CHECK(0);
         }
-        if (!strstr(sr_buf, "still present after RA")) {
-            printf("  %s: failed but not on a vreg leak\n", sr_leaky[i]);
+        if (!strstr(sr_buf, "in scalar source")) {
+            printf("  %s: failed, but not on a scalar source\n", sr_tight[i]);
             CHECK(0);
         }
     }
@@ -236,14 +235,6 @@ static void rss06(void)
     int c, i;
 
     for (c = 0; caps[c]; c++) {
-        for (i = 0; sr_leaky[i]; i++) {
-            int rc = ssa_compile(sr_leaky[i], caps[c]);
-            if (rc != 0 && rc != 1) {
-                printf("  %s %s: exit %d, not a clean rejection\n",
-                       sr_leaky[i], caps[c], rc);
-                CHECK(0);
-            }
-        }
         for (i = 0; sr_clean[i]; i++) {
             int rc = ssa_compile(sr_clean[i], caps[c]);
             if (rc != 0 && rc != 1) {

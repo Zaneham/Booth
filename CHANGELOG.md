@@ -140,6 +140,8 @@ Booth — Changelog
 - #471: AMD gets its maths functions in assembly, whole structs, unsized
   shared arrays, and `printf` and per-lane breaks on CDNA
   (Zane Hambly, 2026-12-30)
+- #353: `--ssa-ra` compiles files with more than one kernel
+  (Kaan, 2026-12-30)
 
 ### Tenstorrent
 
