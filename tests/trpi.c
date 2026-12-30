@@ -7917,3 +7917,20 @@ static void rpi393(void)
     PASS();
 }
 TH_REG("rpi", 393, "a float rounds to the nearest bf16", rpi393)
+
+static void rpi420(void)
+{
+    static const char src[] = "__global__ void k(float *o, const float *a, const float *b){ int i = threadIdx.x;\n"
+                              "  o[i] = fmodf(a[i], b[i]) + fmodf(b[i], 3.0f); }\n";
+    const char *p = rpi_ptx(src, "rpi420");
+
+    CHNE(p, NULL);
+    CHEQ(ecnt(p, ".func (.param .b32 fr) __booth_fmodf"), 1);
+    CHEQ(ecnt(p, "call.uni (cr), __booth_fmodf"), 2);
+    CHEQ(strstr(p, "div.rn"), NULL);
+    p = rpi_ptx("__global__ void k(float *o){ o[threadIdx.x] = 1.0f; }\n", "rpi420b");
+    CHNE(p, NULL);
+    CHEQ(strstr(p, "__booth_fmodf"), NULL);
+    PASS();
+}
+TH_REG("rpi", 420, "fmodf keeps its remainder on NVIDIA", rpi420)

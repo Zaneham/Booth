@@ -125,7 +125,7 @@ static const char *const saopn[NV_OP_COUNT] = {
     "NV_MUL_HI_S32", "NV_MUL_HI_U64", "NV_MAD_LO_U64", "NV_DIV_U32", "NV_DIV_S32",
     "NV_REM_U32", "NV_REM_S32", "NV_NEG_S32", "NV_ADD_F32", "NV_ADD_F64",
     "NV_SUB_F32", "NV_SUB_F64", "NV_MUL_F32", "NV_MUL_F64", "NV_DIV_F32",
-    "NV_DIV_F64", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
+    "NV_DIV_F64", "NV_REM_F32", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
     "NV_ABS_F32", "NV_ABS_F64", "NV_AND_B32", "NV_AND_B64", "NV_OR_B32",
     "NV_OR_B64", "NV_XOR_B32", "NV_XOR_B64", "NV_NOT_B32", "NV_NOT_B64",
     "NV_SHL_B32", "NV_SHL_B64", "NV_SHR_U32", "NV_SHR_S32", "NV_SHR_U64",
@@ -2946,6 +2946,7 @@ static void saext(const nv_minst_t *I)
     case NV_REM_S64:                    sadiv64(I, 1, 1); return;
     case NV_DIV_F32:                    safdiv(I); return;
     case NV_DIV_F64:                    safd64(I); return;
+    case NV_REM_F32:                    sadiv32(I, &lt_nvfrem); return;
     case NV_MAX_F32:                    samnx(I, 1); return;
     case NV_MIN_F32:                    samnx(I, 0); return;
     case NV_FLOOR_F32: case NV_CEIL_F32:
