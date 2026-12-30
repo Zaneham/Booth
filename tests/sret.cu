@@ -23,6 +23,7 @@ __device__ int   sum2(Pair p) { return p.a + p.b; }
 
 __global__ void sret_probe(int *o, const int *in)
 {
+    if (threadIdx.x != 0) return;
     int n = in[0];
 
     o[0] = mkp(n).b;

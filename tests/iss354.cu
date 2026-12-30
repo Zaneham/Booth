@@ -14,6 +14,12 @@ __global__ void second(int *out)
 }
 
 #ifdef LIBM
+/* Shares a name with the kernel above, so it gets no symbol. */
+__global__ void second(float *out)
+{
+    out[threadIdx.x] = 1.0f;
+}
+
 __global__ void third(float *out)
 {
     out[threadIdx.x] = cosf(out[threadIdx.x]);

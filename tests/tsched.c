@@ -67,12 +67,12 @@ TH_REG("sch", 3, "compiles to ELF with scheduling", sch03)
 
 static void sch04(void)
 {
-    static const char *targets[] = { "--gfx1030", "", "--gfx1200" };
-    static const char *tnames[]  = { "gfx1030", "gfx1100", "gfx1200" };
+    static const char *targets[] = { "--gfx1010", "--gfx1030", "", "--gfx1200" };
+    static const char *tnames[]  = { "gfx1010", "gfx1030", "gfx1100", "gfx1200" };
     const char *out = "test_sched_tgt.hsaco";
     char cmd[TH_BUFSZ];
 
-    for (int t = 0; t < 3; t++) {
+    for (int t = 0; t < 4; t++) {
         snprintf(cmd, TH_BUFSZ,
                  BC_BIN " --amdgpu-bin %s tests/test_sched.cu -o %s",
                  targets[t], out);

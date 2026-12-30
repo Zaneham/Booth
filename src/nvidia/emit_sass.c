@@ -14,7 +14,10 @@
 #define SA_TMP0  6u
 #define SA_TMP1  8u
 #define SA_TMP2  10u
-#define SA_NPR   6u
+#define SA_PLO   2u
+#define SA_NPR   LT_NV_PT
+#define SA_PREG  1u
+#define SA_PHOM  2u
 #define SA_NOIX  0xFFFFu
 #define SA_MAT   12u
 #define SA_MREG  10u
@@ -47,9 +50,11 @@ typedef struct {
     uint16_t vuse[SA_NV];
     uint64_t sbit[SA_NIW];
     uint32_t nspl;
+    uint32_t nphm;
     uint32_t rlo;
     uint32_t fbas;
     uint32_t ktop;
+    uint32_t ltop;
     uint32_t nmop;
     uint32_t vbad;
     uint16_t sglo[SA_NSEG];
@@ -120,7 +125,7 @@ static const char *const saopn[NV_OP_COUNT] = {
     "NV_MUL_HI_S32", "NV_MUL_HI_U64", "NV_MAD_LO_U64", "NV_DIV_U32", "NV_DIV_S32",
     "NV_REM_U32", "NV_REM_S32", "NV_NEG_S32", "NV_ADD_F32", "NV_ADD_F64",
     "NV_SUB_F32", "NV_SUB_F64", "NV_MUL_F32", "NV_MUL_F64", "NV_DIV_F32",
-    "NV_DIV_F64", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
+    "NV_DIV_F64", "NV_REM_F32", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
     "NV_ABS_F32", "NV_ABS_F64", "NV_AND_B32", "NV_AND_B64", "NV_OR_B32",
     "NV_OR_B64", "NV_XOR_B32", "NV_XOR_B64", "NV_NOT_B32", "NV_NOT_B64",
     "NV_SHL_B32", "NV_SHL_B64", "NV_SHR_U32", "NV_SHR_S32", "NV_SHR_U64",
@@ -268,6 +273,20 @@ static void safire(uint64_t *w, const lt_nrw_t *x, uint32_t dec)
     saput(w);
 }
 
+static void sablk(const lt_nvsr_t *r)
+{
+    uint32_t msk = sast.pend | salive();
+
+    sast.pend = 0u;
+    memset(sast.bkd, 0, sizeof sast.bkd);
+    for (uint32_t i = 0; i < r->n; i++) {
+        uint64_t w[2] = { r->w[2u * i], r->w[2u * i + 1u] };
+
+        if (i == 0u) w[1] |= (uint64_t)msk << 52;
+        saput(w);
+    }
+}
+
 static void safix(uint32_t kind, int32_t ref)
 {
     if (sast.nfx >= LT_MAX_NVFIX) {
@@ -327,6 +346,13 @@ static int sasplit(void)
     return 0;
 }
 
+static int sahcl(uint32_t k)
+{
+    for (uint32_t i = sast.ist[k]; i < sast.ist[k + 1u]; i++)
+        if (sast.M->minsts[sast.f0 + i].op == (uint16_t)NV_CALL) return 1;
+    return 0;
+}
+
 static int sasucc(void)
 {
     const nv_module_t *M = sast.M;
@@ -343,6 +369,7 @@ static int sasucc(void)
         c->v0[k] = (uint16_t)k;
         c->v1[k] = (uint16_t)k;
         c->tk[k] = (uint8_t)TFALL;
+        c->cv[k] = (uint8_t)sahcl(k);
         if (z == sast.ist[k]) { c->s0[k] = (uint16_t)nx; continue; }
         T = &M->minsts[sast.f0 + z - 1u];
         kind = saterm(T);
@@ -413,6 +440,25 @@ static uint32_t savw(uint8_t rf)
     return (rf == (uint8_t)NV_RF_U64 || rf == (uint8_t)NV_RF_F64) ? 2u : 1u;
 }
 
+static uint32_t safra(void)
+{
+    return (sast.F->lcl_alg > 16u) ? sast.F->lcl_alg : 0u;
+}
+
+static uint32_t safrl(void)
+{
+    uint32_t a = (safra() != 0u) ? safra() : 16u;
+    uint32_t t = (sast.isfn != 0u) ? sast.ltop : 0u;
+
+    return ((sast.F->lcl_bytes + a - 1u) & ~(a - 1u))
+         + ((t + a - 1u) & ~(a - 1u));
+}
+
+static uint32_t safrm(void)
+{
+    return safrl() + safra();
+}
+
 static uint32_t savx(const nv_opnd_t *o)
 {
     uint32_t v;
@@ -450,10 +496,10 @@ static int sascan(void)
             v = savx(o);
             if (v == SA_NOIX) return 1;
             sast.vwd[v] = (uint8_t)savw(o->rfile);
-            sast.vpr[v] = (o->rfile == (uint8_t)NV_RF_PRED) ? 1u : 0u;
-            if (I->op != (uint16_t)NV_CALL
-                && I->op != (uint16_t)NV_ASM) m++;
-            if (saterm(I) != TFALL) sast.vuse[v] = 0xFFFFu;
+            sast.vpr[v] = (o->rfile == (uint8_t)NV_RF_PRED) ? SA_PREG : 0u;
+            m++;
+            if (saterm(I) != TFALL && sast.vpr[v] == 0u)
+                sast.vuse[v] = 0xFFFFu;
             else if (sast.vuse[v] < 0xFFFEu) sast.vuse[v]++;
         }
         if (m > sast.nmop) sast.nmop = m;
@@ -619,7 +665,7 @@ static uint32_t sapick(uint32_t w, uint32_t v)
 
 static uint32_t sappik(uint32_t v)
 {
-    for (uint32_t r = 2u; r < SA_NPR; r++)
+    for (uint32_t r = SA_PLO; r < SA_NPR; r++)
         if (saocc(sast.pocc[r], v, 0) == 0) return r;
     return SA_NPR;
 }
@@ -641,16 +687,16 @@ static int saall(void)
             if (v == SA_NOIX) return 1;
             if (sast.rmap[v] != (uint16_t)SA_NOIX) continue;
             if (sast.sslot[v] != (uint16_t)SA_NOIX) continue;
-            if (sast.vpr[v] != 0u) {
+            sast.vbad = v;
+            if (sast.vpr[v] == SA_PREG) {
                 r = sappik(v);
-                if (r >= SA_NPR) { sast.npr = 1u; return 1; }
+                if (r >= SA_NPR) return 1;
                 sast.rmap[v] = (uint16_t)r;
                 (void)saocc(sast.pocc[r], v, 1);
                 continue;
             }
             w = sast.vwd[v];
             r = sapick(w, v);
-            sast.vbad = v;
             if (r >= LT_MAX_NVREG) return 1;
             sast.rmap[v] = (uint16_t)r;
             (void)saocc(sast.rocc[r], v, 1);
@@ -678,13 +724,14 @@ static uint32_t savict(void)
 {
     uint32_t best = SA_NOIX;
     uint64_t bl = 0u, bu = 1u;
+    uint8_t  cls = (sast.vpr[sast.vbad] == SA_PREG) ? SA_PREG : 0u;
 
     memset(sast.sbit, 0, sizeof sast.sbit);
     (void)saocc(sast.sbit, sast.vbad, 1);
     for (uint32_t u = 0; u < sast.nvr; u++) {
         uint64_t l, n = sast.vuse[u];
 
-        if (n == 0u || n == 0xFFFFu || sast.vpr[u] != 0u) continue;
+        if (n == 0u || n == 0xFFFFu || sast.vpr[u] != cls) continue;
         if (sast.sslot[u] != (uint16_t)SA_NOIX) continue;
         if (saocc(sast.sbit, u, 0) == 0) continue;
         l = salen(u);
@@ -696,10 +743,33 @@ static uint32_t savict(void)
     return best;
 }
 
+/* I have run out of predicates, so this one sleeps on a register's sofa. */
+static void sahome(uint32_t v)
+{
+    sast.vpr[v] = SA_PHOM;
+    sast.nphm++;
+}
+
+static void sapcal(void)
+{
+    uint32_t n = 0u;
+
+    memset(sast.sbit, 0, sizeof sast.sbit);
+    for (uint32_t i = 0; i < sast.fn; i++) {
+        if (sast.M->minsts[sast.f0 + i].op != (uint16_t)NV_CALL) continue;
+        sabset(sast.sbit, i);
+        n++;
+    }
+    if (n == 0u) return;
+    for (uint32_t v = 0; v < sast.nvr; v++)
+        if (sast.vpr[v] == SA_PREG && saocc(sast.sbit, v, 0) != 0) sahome(v);
+}
+
 static int saspil(void)
 {
     uint32_t nw = (sast.fn >> 6) + 1u;
 
+    sapcal();
     for (uint32_t g = 0; g <= sast.nvr; g++) {
         uint32_t u;
 
@@ -709,13 +779,22 @@ static int saspil(void)
             memset(sast.pocc[r], 0, (size_t)nw * 8u);
         memset(sast.rmap, 0xFF, sizeof sast.rmap);
         if (saall() == 0) return 0;
-        if (sast.npr != 0u) return 1;
         u = savict();
+        if (sast.vpr[sast.vbad] == SA_PREG) {
+            if (u == SA_NOIX) { sast.npr = 1u; return 1; }
+            sahome(u);
+            continue;
+        }
         if (u == SA_NOIX
-            || sast.F->lcl_bytes + 8u * (sast.nspl + 1u) > NV_MAX_FRAME)
+            || safrm() + 8u * (sast.nspl + 1u) > NV_MAX_FRAME)
             return 1;
         sast.sslot[u] = (uint16_t)sast.nspl++;
         sast.rlo = sast.fbas + 2u + 2u * sast.nmop;
+        if (sast.mbas != 0u) {
+            sast.mbas = (sast.rlo + 7u) & ~7u;
+            sast.rlo = sast.mbas + SA_MREG;
+        }
+        if (sast.rlo > LT_MAX_NVREG) return 1;
     }
     return 1;
 }
@@ -923,6 +1002,7 @@ static uint32_t sapd(const nv_minst_t *I)
         return LT_NV_PT;
     v = savx(&I->ops[0]);
     if (v == SA_NOIX || sast.rmap[v] == (uint16_t)SA_NOIX) return LT_NV_PT;
+    if (sast.vpr[v] == SA_PHOM) return LT_NV_P0;
     return sast.rmap[v];
 }
 
@@ -933,6 +1013,7 @@ static uint32_t saprd(const nv_opnd_t *o)
     if (o->kind != (uint8_t)NV_MOP_REG) return LT_NV_PT;
     v = savx(o);
     if (v == SA_NOIX || sast.rmap[v] == (uint16_t)SA_NOIX) return LT_NV_PT;
+    if (sast.vpr[v] == SA_PHOM) return LT_NV_P1;
     return sast.rmap[v];
 }
 
@@ -1456,194 +1537,12 @@ static void sadcon(const lt_nrw_t *x, uint32_t d, uint32_t hi)
     safire(w, x, 0u);
 }
 
-static void sadnewt(const lt_nrw_t *x)
+static void sadld(const lt_nrw_t *x, uint32_t d, const nv_opnd_t *o)
 {
     uint64_t w[2];
 
-    sadcon(x, SCD(2u), 0x3FE80000u);
-    sadcon(x, SCD(4u), 0x3FF00000u);
-    for (uint32_t k = 0; k < 6u; k++) {
-        lt_nvdfm(w, SCD(3u), SCD(1u), SCD(2u), SCD(4u), 1u);
-        safire(w, x, SA_DW);
-        lt_nvdfm(w, SCD(2u), SCD(2u), SCD(3u), SCD(2u), 0u);
-        safire(w, x, SA_DW);
-    }
-}
-
-static void sadquo(const lt_nrw_t *x)
-{
-    uint64_t w[2];
-
-    lt_nvshi(w, SCT(0u), LT_NV_RZ, 20u, SCD(1u) + 1u, 3u, 1u, 1u);
-    safire(w, x, 0u);
-    lt_nvlpi(w, SCT(0u), SCT(0u), 0x7FFu, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvlpi(w, SCD(1u) + 1u, SCD(1u) + 1u, 0x000FFFFFu, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvlpi(w, SCD(1u) + 1u, SCD(1u) + 1u, 0x3FF00000u, 0xFCu);
-    safire(w, x, 0u);
-    sadnewt(x);
-    lt_nvdmu(w, SCD(0u), SCD(0u), SCD(2u));
-    safire(w, x, SA_DW);
-    lt_nvadi(w, SCT(0u), SCT(0u), 2046u, 1u);
-    safire(w, x, 0u);
-    lt_nvshi(w, SCT(0u), SCT(0u), 20u, LT_NV_RZ, 3u, 0u, 0u);
-    safire(w, x, 0u);
-    lt_nvmovi(w, SCD(3u), 0u);
-    safire(w, x, 0u);
-    lt_nvmov(w, SCD(3u) + 1u, SCT(0u));
-    safire(w, x, 0u);
-    lt_nvdmu(w, SCD(0u), SCD(0u), SCD(3u));
-    safire(w, x, SA_DW);
-}
-
-static void safdivs(const lt_nrw_t *x, uint32_t d, uint32_t aa, uint32_t bb)
-{
-    uint64_t w[2];
-
-    lt_nvlpi(w, SCT(2u), aa, 0x7FFFFFFFu, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvlpi(w, SCT(3u), bb, 0x7FFFFFFFu, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvsti(w, LT_NV_P0, SCT(3u), 0x7F800000u, 2u, 0u);
-    safire(w, x, 0u);
-    lt_nvlop(w, SCT(0u), aa, bb, LT_NV_RZ, 0x3Cu);
-    safire(w, x, 0u);
-    lt_nvlpi(w, SCT(0u), SCT(0u), 0x80000000u, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvsel(w, d, SCT(0u), d, LT_NV_P0, 0u);
-    safire(w, x, 0u);
-    lt_nvstp(w, LT_NV_P1, SCT(2u), SCT(3u), 2u, 0u);
-    safire(w, x, 0u);
-    lt_nvstc(w, LT_NV_P0, SCT(2u), LT_NV_RZ, 2u, LT_NV_P1, 0u);
-    safire(w, x, 0u);
-    lt_nvsei(w, d, d, 0x7FC00000u, LT_NV_P0, 1u);
-    safire(w, x, 0u);
-    lt_nvmovi(w, SCT(0u), 0x7F800000u);
-    safire(w, x, 0u);
-    lt_nvstc(w, LT_NV_P0, SCT(2u), SCT(0u), 2u, LT_NV_P1, 0u);
-    safire(w, x, 0u);
-    lt_nvsei(w, d, d, 0x7FC00000u, LT_NV_P0, 1u);
-    safire(w, x, 0u);
-    lt_nvftp(w, LT_NV_P0, aa, bb, 8u);
-    safire(w, x, 0u);
-    lt_nvsei(w, d, d, 0x7FC00000u, LT_NV_P0, 1u);
-    safire(w, x, 0u);
-}
-
-static void safdiv32(const lt_nrw_t *x, uint32_t d, const nv_opnd_t *oa,
-                     const nv_opnd_t *ob)
-{
-    uint32_t aa = SCD(5u), bb = SCD(5u) + 1u;
-    uint64_t w[2];
-
-    if (oa->kind == (uint8_t)NV_MOP_REG) lt_nvmov(w, aa, sarg(oa));
-    else                                 lt_nvmovi(w, aa, (uint32_t)oa->imm);
-    safire(w, x, 0u);
-    if (ob->kind == (uint8_t)NV_MOP_REG) lt_nvmov(w, bb, sarg(ob));
-    else                                 lt_nvmovi(w, bb, (uint32_t)ob->imm);
-    safire(w, x, 0u);
-    lt_nvf2f(w, SCD(0u), aa, 3u, 2u, 0u);
-    safire(w, x, SA_DW);
-    lt_nvf2f(w, SCD(1u), bb, 3u, 2u, 0u);
-    safire(w, x, SA_DW);
-    sadquo(x);
-    lt_nvlpi(w, SCT(1u), bb, 0x80000000u, 0xC0u);
-    safire(w, x, 0u);
-    lt_nvlop(w, SCD(0u) + 1u, SCD(0u) + 1u, SCT(1u), LT_NV_RZ, 0x3Cu);
-    safire(w, x, 0u);
-    lt_nvf2f(w, SCT(1u), SCD(0u), 2u, 3u, 0u);
-    safire(w, x, SA_DW);
-    safdivs(x, SCT(1u), aa, bb);
-    lt_nvmov(w, d, SCT(1u));
-    safire(w, x, 0u);
-}
-
-static void saudivc(const lt_nrw_t *x, uint32_t xr, uint32_t yr)
-{
-    uint64_t w[2];
-
-    lt_nvmad(w, SCT(2u), SCT(1u), yr, LT_NV_RZ, 0u, 0u);
-    safire(w, x, 0u);
-    lt_nvmad(w, SCT(3u), SCT(1u), yr, LT_NV_RZ, 1u, 0u);
-    safire(w, x, 0u);
-    lt_nvstp(w, LT_NV_P1, SCT(2u), xr, 4u, 0u);
-    safire(w, x, 0u);
-    lt_nvstx(w, LT_NV_P0, SCT(3u), LT_NV_RZ, 4u, 0u, LT_NV_P1);
-    safire(w, x, 0u);
-    lt_nvsei(w, SCT(0u), LT_NV_RZ, 1u, LT_NV_P0, 1u);
-    safire(w, x, 0u);
-    lt_nvadd(w, SCT(1u), SCT(1u), SCT(0u), 1u);
-    safire(w, x, 0u);
-    lt_nvmad(w, SCT(2u), SCT(1u), yr, LT_NV_RZ, 0u, 0u);
-    safire(w, x, 0u);
-    lt_nvadd(w, SCT(2u), xr, SCT(2u), 1u);
-    safire(w, x, 0u);
-    lt_nvstp(w, LT_NV_P0, SCT(2u), yr, 6u, 0u);
-    safire(w, x, 0u);
-    lt_nvsei(w, SCT(0u), LT_NV_RZ, 1u, LT_NV_P0, 1u);
-    safire(w, x, 0u);
-    lt_nvadd(w, SCT(1u), SCT(1u), SCT(0u), 0u);
-    safire(w, x, 0u);
-    lt_nvsel(w, SCT(0u), yr, LT_NV_RZ, LT_NV_P0, 0u);
-    safire(w, x, 0u);
-    lt_nvadd(w, SCT(2u), SCT(2u), SCT(0u), 1u);
-    safire(w, x, 0u);
-}
-
-static void saudiv32(const lt_nrw_t *x, uint32_t xr, uint32_t yr)
-{
-    uint64_t w[2];
-
-    lt_nvi2f(w, SCD(0u), xr, 0u, 3u, 2u);
-    safire(w, x, SA_DW);
-    lt_nvi2f(w, SCD(1u), yr, 0u, 3u, 2u);
-    safire(w, x, SA_DW);
-    sadquo(x);
-    lt_nvf2i(w, SCT(1u), SCD(0u), 0u, 2u, 3u);
-    safire(w, x, SA_DW);
-    saudivc(x, xr, yr);
-}
-
-static void samask(const lt_nrw_t *x, uint32_t d, const nv_opnd_t *o)
-{
-    uint64_t w[2];
-
-    if (o->kind == (uint8_t)NV_MOP_REG)
-        lt_nvshi(w, d, LT_NV_RZ, 31u, sarg(o), 2u, 1u, 1u);
-    else
-        lt_nvmovi(w, d, (o->imm < 0) ? 0xFFFFFFFFu : 0u);
-    safire(w, x, 0u);
-}
-
-static void sasgnf(const lt_nrw_t *x, uint32_t d, uint32_t r,
-                   const nv_opnd_t *sx, const nv_opnd_t *sy)
-{
-    uint64_t w[2];
-
-    samask(x, SCT(0u), sx);
-    if (sy != NULL) {
-        samask(x, SCD(0u), sy);
-        lt_nvlop(w, SCT(0u), SCT(0u), SCD(0u), LT_NV_RZ, 0x3Cu);
-        safire(w, x, 0u);
-    }
-    lt_nvlop(w, d, r, SCT(0u), LT_NV_RZ, 0x3Cu);
-    safire(w, x, 0u);
-    lt_nvadd(w, d, d, SCT(0u), 1u);
-    safire(w, x, 0u);
-}
-
-static void sadld(const lt_nrw_t *x, uint32_t d, const nv_opnd_t *o, int sg)
-{
-    uint64_t w[2];
-    int64_t  v = o->imm;
-
-    if (o->kind == (uint8_t)NV_MOP_REG && sg != 0) {
-        sasgnf(x, d, sarg(o), o, NULL);
-        return;
-    }
     if (o->kind == (uint8_t)NV_MOP_REG) lt_nvmov(w, d, sarg(o));
-    else lt_nvmovi(w, d, (uint32_t)((sg != 0 && v < 0) ? -v : v));
+    else                                lt_nvmovi(w, d, (uint32_t)o->imm);
     safire(w, x, 0u);
 }
 
@@ -1652,12 +1551,12 @@ static int saiop(const nv_opnd_t *o)
     return o->kind == (uint8_t)NV_MOP_REG || o->kind == (uint8_t)NV_MOP_IMM;
 }
 
-static void sadiv32(const nv_minst_t *I, int sg, int rem)
+static void sadiv32(const nv_minst_t *I, const lt_nvsr_t *r)
 {
     lt_nrw_t y;
     uint64_t w[2];
     const nv_opnd_t *ox = &I->ops[1], *oy = &I->ops[2];
-    uint32_t d, xr = SCD(5u), yr = SCD(5u) + 1u;
+    uint32_t d;
 
     if (!saiop(ox) || !saiop(oy)) {
         sabad(I->op, BC_E609);
@@ -1670,23 +1569,17 @@ static void sadiv32(const nv_minst_t *I, int sg, int rem)
     if (ox->kind == (uint8_t)NV_MOP_REG) samsr(&y.rd, sarg(ox), 1u);
     if (oy->kind == (uint8_t)NV_MOP_REG) samsr(&y.rd, sarg(oy), 1u);
     samsr(&y.wr, d, 1u);
-    sadld(&y, xr, ox, sg);
-    sadld(&y, yr, oy, sg);
-    saudiv32(&y, xr, yr);
-    lt_nvmov(w, SCT(3u), rem ? SCT(2u) : SCT(1u));
-    safire(w, &y, 0u);
-    if (sg != 0)
-        sasgnf(&y, SCT(3u), SCT(3u), ox, rem ? NULL : oy);
-    lt_nvstp(w, LT_NV_P0, oy->kind == (uint8_t)NV_MOP_REG ? sarg(oy) : yr,
-             LT_NV_RZ, 2u, 0u);
-    safire(w, &y, 0u);
-    lt_nvsei(w, d, SCT(3u), 0u, LT_NV_P0, 1u);
+    sadld(&y, SCD(5u), ox);
+    sadld(&y, SCD(5u) + 1u, oy);
+    sablk(r);
+    lt_nvmov(w, d, SCT(3u));
     safire(w, &y, 0u);
 }
 
 static void safdiv(const nv_minst_t *I)
 {
     lt_nrw_t y;
+    uint64_t w[2];
     uint32_t d;
 
     if (!saiop(&I->ops[1]) || !saiop(&I->ops[2])) {
@@ -1702,7 +1595,11 @@ static void safdiv(const nv_minst_t *I)
     if (I->ops[2].kind == (uint8_t)NV_MOP_REG)
         samsr(&y.rd, sarg(&I->ops[2]), 1u);
     samsr(&y.wr, d, 1u);
-    safdiv32(&y, d, &I->ops[1], &I->ops[2]);
+    sadld(&y, SCD(5u), &I->ops[1]);
+    sadld(&y, SCD(5u) + 1u, &I->ops[2]);
+    sablk(&lt_nvfdiv);
+    lt_nvmov(w, d, SCT(3u));
+    safire(w, &y, 0u);
 }
 
 static void sadpick(const lt_nrw_t *x, uint32_t d, uint32_t a, uint32_t b,
@@ -2171,18 +2068,22 @@ static void salea(const nv_minst_t *I)
 {
     lt_nrw_t x;
     uint64_t w[2];
-    uint32_t d, f = sast.F->lcl_bytes;
+    uint32_t d, f = safrl();
 
     memset(&x, 0, sizeof x);
     if (sadw(I) != 2u) { sabad(I->op, BC_E611); return; }
     if (I->ops[1].kind != (uint8_t)NV_MOP_IMM || I->ops[1].imm < 0
-        || (uint32_t)I->ops[1].imm > f) {
+        || (uint32_t)I->ops[1].imm > sast.F->lcl_bytes) {
         sabad(I->op, BC_E609);
         return;
     }
     d = sadef(I, &x);
     lt_nvmovc(w, d, 0u, SA_STK);
     safire(w, &x, 0u);
+    if (safra() != 0u) {
+        lt_nvlpi(w, d, d, ~(safra() - 1u), 0xC0u);
+        safire(w, &x, 0u);
+    }
     lt_nvadi(w, d, d, (uint32_t)I->ops[1].imm - f, 0u);
     safire(w, &x, 0u);
     lt_nvmovi(w, d + 1u, 0u);
@@ -2288,6 +2189,12 @@ static uint32_t saaop(uint16_t op)
     }
 }
 
+static uint32_t saord(int at)
+{
+    if (sast.M->sm < 80u) return at ? 0xAu : 0x7u;
+    return at ? 0x7u : 0x0u;
+}
+
 static void saatom(const nv_minst_t *I)
 {
     lt_nrw_t x;
@@ -2305,7 +2212,7 @@ static void saatom(const nv_minst_t *I)
     d  = sadef(I, &x);
     ra = sasrc(I->op, &I->ops[1], SA_IMM0, 2u, &x);
     rv = sasrc(I->op, &I->ops[2], SA_IMM1, 1u, &x);
-    lt_nvatg(w, d, ra, rv, 0u, aop, 0u, 0x7u);
+    lt_nvatg(w, d, ra, rv, 0u, aop, 0u, saord(1));
     safire(w, &x, 3u);
 }
 
@@ -2429,22 +2336,25 @@ static void sacret(const nv_call_t *C)
     if (n == 2u) { lt_nvmov(w, d + 1u, LT_NV_ARG0 + 1u); safire(w, &x, 0u); }
 }
 
+static void sastkp(void)
+{
+    uint64_t w[2];
+
+    lt_nvmovc(w, LT_NV_R1, 0u, SA_STK);
+    sacfp(w);
+    lt_nvadi(w, LT_NV_R1, LT_NV_R1, 0u - sast.k.lmem, 0u);
+    sacfp(w);
+}
+
 static void sacall(const nv_minst_t *I)
 {
     const nv_call_t *C = &sast.M->calls[I->flags % NV_MAX_CALL];
     lt_nrw_t x;
     uint64_t w[2];
-    uint32_t g, ci, at;
+    uint32_t g, ci = 0u, at;
+    uint32_t kd = (C->vprt != 0u) ? LT_NV_RVPF : LT_NV_RTGT;
 
     memset(&x, 0, sizeof x);
-    if (C->vprt != 0u) {
-        (void)be_fail(BC_E541, "nvptx",
-                      "a device-side printf, whose vprintf ABI has no SASS "
-                      "form here");
-        sast.nbad++;
-        return;
-    }
-    if (C->fn >= BIR_MAX_FUNCS) { sabad(I->op, BC_E609); return; }
     if (sast.isfn != 0u) {
         (void)be_fail(BC_E541, "nvptx",
                       "a device function that itself calls, whose return "
@@ -2452,9 +2362,12 @@ static void sacall(const nv_minst_t *I)
         sast.nbad++;
         return;
     }
-    g = sast.fofm[C->fn];
-    if (g >= sast.M->num_mfunc) { sabad(I->op, BC_E609); return; }
-    ci = sast.fmap[g];
+    if (C->vprt == 0u) {
+        if (C->fn >= BIR_MAX_FUNCS) { sabad(I->op, BC_E609); return; }
+        g = sast.fofm[C->fn];
+        if (g >= sast.M->num_mfunc) { sabad(I->op, BC_E609); return; }
+        ci = sast.fmap[g];
+    }
     if (ci == SA_NOIX || sast.rltot + 3u > LT_MAX_NVREL) {
         sabad(I->op, BC_E609);
         return;
@@ -2463,6 +2376,7 @@ static void sacall(const nv_minst_t *I)
 
     sast.gate = (uint8_t)LT_NV_PT;
     sadrn();
+    if (C->vprt != 0u) sastkp();
     at = sast.clen + 48u;
     samsr(&x.wr, LT_NV_R20, 2u);
     sarelc(sast.clen, ci, LT_NV_RRET, 0u, at);
@@ -2471,7 +2385,7 @@ static void sacall(const nv_minst_t *I)
     sarelc(sast.clen, ci, LT_NV_RRET, 1u, at);
     lt_nvmovi(w, LT_NV_R21, 0u);
     safire(w, &x, 0u);
-    sarelc(sast.clen, ci, LT_NV_RTGT, 0u, 0u);
+    sarelc(sast.clen, ci, kd, 0u, 0u);
     lt_nvcall(w);
     sacfp(w);
     sacret(C);
@@ -2537,7 +2451,10 @@ static void sahalf(const nv_minst_t *I)
     s = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
     switch (I->op) {
     case NV_CVT_F32_F16:  lt_nvh2f(w, d, s); break;
-    case NV_CVT_F16_F32:  lt_nvf2h(w, d, s, 0u); break;
+    case NV_CVT_F16_F32:
+        if (sast.M->sm < 80u) lt_nvf2f(w, d, s, 1u, 2u, 0u);
+        else                  lt_nvf2h(w, d, s, 0u);
+        break;
     case NV_CVT_BF16_F32: lt_nvf2h(w, d, s, 1u); break;
     case NV_CVT_F32_BF16: lt_nvshi(w, d, s, 16u, LT_NV_RZ, 3u, 0u, 0u); break;
     default:
@@ -2629,8 +2546,8 @@ static void samem(const nv_minst_t *I, int sp, int st)
     else if (sp == 1)        lt_nvlds(w, rv, ra, 0u, t);
     else if (sp == 2 && st)  lt_nvstl(w, ra, rv, 0u, t);
     else if (sp == 2)        lt_nvldl(w, rv, ra, 0u, t);
-    else if (st)         lt_nvstg(w, ra, rv, 0u, t, 0u);
-    else                 lt_nvldg(w, rv, ra, 0u, t, 0u);
+    else if (st)         lt_nvstg(w, ra, rv, 0u, t, saord(0));
+    else                 lt_nvldg(w, rv, ra, 0u, t, saord(0));
     safire(w, &x, st ? 2u : 3u);
 }
 
@@ -2883,11 +2800,12 @@ static void samcp(uint32_t d, uint32_t sr, uint32_t n)
 
 static void samma(const nv_minst_t *I, const nv_asm_t *A, const samm_t *m)
 {
-    uint32_t b = sast.mbas, ab = b, bb = b + 4u, cb = b + 6u;
+    uint32_t b = sast.mbas, ab = b, bb = b + 8u, cb = b + 4u;
     uint32_t n = (uint32_t)m->na + m->nb + m->nd;
     uint64_t w[2];
     lt_nrw_t x;
 
+    if (sast.M->sm < 80u) { sabad(I->op, BC_E601); return; }
     if (sast.mbas == 0u || (uint32_t)A->nout != m->nd
         || (uint32_t)A->nops != n) { sabad(I->op, BC_E609); return; }
     for (uint32_t k = 0; k < (uint32_t)A->nops; k++)
@@ -2907,7 +2825,9 @@ static void samma(const nv_minst_t *I, const nv_asm_t *A, const samm_t *m)
     samsr(&x.wr, cb, m->nd);
     if (m->imm != 0u) lt_nvimma(w, cb, ab, bb, cb, m->imm == 2u ? 1u : 0u);
     else              lt_nvhmma(w, cb, ab, bb, cb, m->msz, m->dty, m->sty);
-    safire(w, &x, 3u);
+    safire(w, &x, 0u);
+    lt_nvmov(w, LT_NV_RZ, LT_NV_RZ);
+    sacfp(w);
     for (uint32_t k = 0; k < m->nd; k++)
         samcp(sarg(&A->ops[k]), cb + k, 1u);
 }
@@ -3016,16 +2936,17 @@ static void saext(const nv_minst_t *I)
     case NV_SQRT_F32: case NV_RSQ_F32: case NV_RCP_F32:
     case NV_SIN_F32: case NV_COS_F32:
     case NV_EX2_F32: case NV_LG2_F32:  samuf(I); return;
-    case NV_DIV_U32:                    sadiv32(I, 0, 0); return;
-    case NV_DIV_S32:                    sadiv32(I, 1, 0); return;
-    case NV_REM_U32:                    sadiv32(I, 0, 1); return;
-    case NV_REM_S32:                    sadiv32(I, 1, 1); return;
+    case NV_DIV_U32:                    sadiv32(I, &lt_nvudiv); return;
+    case NV_DIV_S32:                    sadiv32(I, &lt_nvsdiv); return;
+    case NV_REM_U32:                    sadiv32(I, &lt_nvurem); return;
+    case NV_REM_S32:                    sadiv32(I, &lt_nvsrem); return;
     case NV_DIV_U64:                    sadiv64(I, 0, 0); return;
     case NV_DIV_S64:                    sadiv64(I, 1, 0); return;
     case NV_REM_U64:                    sadiv64(I, 0, 1); return;
     case NV_REM_S64:                    sadiv64(I, 1, 1); return;
     case NV_DIV_F32:                    safdiv(I); return;
     case NV_DIV_F64:                    safd64(I); return;
+    case NV_REM_F32:                    sadiv32(I, &lt_nvfrem); return;
     case NV_MAX_F32:                    samnx(I, 1); return;
     case NV_MIN_F32:                    samnx(I, 0); return;
     case NV_FLOOR_F32: case NV_CEIL_F32:
@@ -3098,7 +3019,7 @@ static void saxfer(uint32_t v, int st)
     uint64_t w[2];
     uint32_t a = sast.fbas, h = sast.rmap[v], n = sast.vwd[v];
     uint32_t t = (n == 2u) ? 5u : 4u;
-    uint32_t f = sast.F->lcl_bytes + 8u * sast.nspl;
+    uint32_t f = safrm() + 8u * sast.nspl;
 
     memset(&x, 0, sizeof x);
     samsr(&x.wr, a, 2u);
@@ -3154,6 +3075,59 @@ static void saspst(const nv_minst_t *I)
         if ((v = saspv(I, k)) != SA_NOIX) sast.rmap[v] = (uint16_t)SA_NOIX;
 }
 
+static void sapsav(const nv_minst_t *I, uint32_t v)
+{
+    lt_nrw_t x;
+    uint64_t w[2];
+
+    memset(&x, 0, sizeof x);
+    sast.cop = I->op;
+    samsr(&x.wr, sast.rmap[v], 1u);
+    lt_nvsei(w, sast.rmap[v], LT_NV_RZ, 1u, LT_NV_P0, 1u);
+    safire(w, &x, 0u);
+}
+
+static void sapget(const nv_minst_t *I, uint32_t v)
+{
+    lt_nrw_t x;
+    uint64_t w[2];
+
+    memset(&x, 0, sizeof x);
+    sast.cop = I->op;
+    samsr(&x.rd, sast.rmap[v], 1u);
+    lt_nvstp(w, LT_NV_P1, sast.rmap[v], LT_NV_RZ, 5u, 0u);
+    safire(w, &x, 0u);
+}
+
+static uint32_t saphv(const nv_minst_t *I, uint32_t k)
+{
+    const nv_opnd_t *o = saopd(I, k);
+    uint32_t v;
+
+    if (o == NULL || o->kind != (uint8_t)NV_MOP_REG) return SA_NOIX;
+    v = savx(o);
+    if (v == SA_NOIX || sast.vpr[v] != SA_PHOM) return SA_NOIX;
+    return v;
+}
+
+static void sapst(const nv_minst_t *I)
+{
+    uint32_t n = sanop(I), nd = sandf(I);
+    uint32_t got = SA_NOIX, v;
+
+    if (sast.nphm == 0u) { saspst(I); return; }
+    for (uint32_t k = nd; k < n; k++) {
+        v = saphv(I, k);
+        if (v == SA_NOIX || v == got) continue;
+        if (got != SA_NOIX) { sabad(I->op, BC_E609); return; }
+        sapget(I, v);
+        got = v;
+    }
+    saspst(I);
+    for (uint32_t k = 0; k < nd; k++)
+        if ((v = saphv(I, k)) != SA_NOIX) sapsav(I, v);
+}
+
 static uint32_t sapsz(const nv_param_t *P)
 {
     if (P->size != 0u) return P->size;
@@ -3201,6 +3175,7 @@ static void sazero(void)
     memset(sast.sslot, 0xFF, sizeof sast.sslot);
     memset(sast.vuse, 0, sizeof sast.vuse);
     sast.nspl = 0u;
+    sast.nphm = 0u;
     sast.fbas = SA_RBAS;
     sast.rlo  = SA_RBAS;
     sast.nmop = 0u;
@@ -3231,7 +3206,7 @@ static void sarun(void)
         sadrn();
         sahead(k);
         for (uint32_t i = sast.ist[k]; i < sast.ist[k + 1u]; i++)
-            saspst(&sast.M->minsts[sast.f0 + i]);
+            sapst(&sast.M->minsts[sast.f0 + i]);
     }
     sast.cop = 0xFFFEu;
     sast.lat[sast.cf.nbb] = sast.clen;
@@ -3276,6 +3251,7 @@ static int sabld(const nv_module_t *M, uint32_t fi)
     sast.F = F;
     sast.isfn = (uint8_t)(F->is_kern == 0u);
     sast.kcall = sast.isfn;
+    sast.cf.leaf = sast.isfn;
     sast.fbas = (sast.isfn != 0u && sast.ktop > SA_RBAS) ? sast.ktop
                                                          : SA_RBAS;
     sast.rlo = sast.fbas;
@@ -3332,7 +3308,7 @@ static int sarega(void)
     }
     if (saspil() != 0) {
         if (sast.npr != 0u)
-            (void)be_fail(BC_E604, "nvptx", sast.name, (unsigned)SA_NPR - 2u);
+            (void)be_fail(BC_E604, "nvptx", sast.name, (unsigned)(SA_NPR - SA_PLO));
         else
             (void)be_fail(BC_E603, "nvptx", sast.name,
                           (unsigned)(LT_MAX_NVREG - SA_RBAS));
@@ -3409,14 +3385,15 @@ static int saone(nv_module_t *nv, uint32_t fi, int text)
                       (unsigned)sawb);
         return 1;
     }
+    sast.k.lmem = (safrm() + 8u * sast.nspl + 15u) & ~15u;
     sarun();
     if (sast.nbad != 0u) return 1;
     sast.k.nreg = sast.nreg + 2u;
     sast.k.isfn = sast.isfn;
     if (sast.isfn == 0u && sast.k.nreg > sast.ktop) sast.ktop = sast.k.nreg;
+    if (sast.isfn == 0u && sast.k.lmem > sast.ltop) sast.ltop = sast.k.lmem;
     sast.k.smem = (sast.M->dyn_alg != 0u)
                 ? ((sast.F->lds_bytes + 15u) & ~15u) : sast.F->lds_bytes;
-    sast.k.lmem = sast.F->lcl_bytes + 8u * sast.nspl;
     if (sast.clen == 0u || sast.clen > LT_MAX_NVCODE) {
         (void)be_fail(BC_E607, "nvptx", sast.name,
                       (unsigned)LT_MAX_NVCODE);
@@ -3508,12 +3485,17 @@ static int saplan(const nv_module_t *nv)
 
 static void sanreg(void)
 {
-    uint32_t g = 0u;
+    uint32_t g = 0u, m = 0u;
 
-    for (uint32_t i = 0; i < sast.nk; i++)
+    for (uint32_t i = 0; i < sast.nk; i++) {
         if (sast.kt[i].nreg > g) g = sast.kt[i].nreg;
-    for (uint32_t i = 0; i < sast.nk; i++)
-        if (sast.kt[i].isfn == 0u) sast.kt[i].nreg = g;
+        if (sast.kt[i].isfn != 0u && sast.kt[i].lmem > m) m = sast.kt[i].lmem;
+    }
+    for (uint32_t i = 0; i < sast.nk; i++) {
+        if (sast.kt[i].isfn != 0u) continue;
+        sast.kt[i].nreg = g;
+        if (sast.kt[i].lmem < m) sast.kt[i].lmem = m;
+    }
 }
 
 static int sacomp(nv_module_t *nv, int text)
@@ -3525,6 +3507,7 @@ static int sacomp(nv_module_t *nv, int text)
     sast.ilen  = 0u;
     sast.rltot = 0u;
     sast.ktop  = 0u;
+    sast.ltop  = 0u;
     if (sakern(nv) != 0) return 1;
     if (sagbuild(nv) != 0) {
         (void)be_fail(BC_E608, "nvptx", "globals");
@@ -3542,7 +3525,7 @@ static int sacomp(nv_module_t *nv, int text)
     gd.bytes = sast.gby;
     gd.gtot  = sast.gtot;
     if (lt_nvcub(sast.img, LT_MAX_NVIMG, &sast.ilen, sast.kt,
-                 sast.nk, sast.ng ? &gd : NULL) != LT_OK) {
+                 sast.nk, sast.ng ? &gd : NULL, nv->sm) != LT_OK) {
         (void)be_fail(BC_E608, "nvptx", sast.name);
         return 1;
     }
@@ -3568,9 +3551,9 @@ static uint32_t satxt(char *out, uint32_t max)
     uint32_t n = 0;
     int      k;
 
-    k = snprintf(out, max, "// Booth SASS listing for %s, sm_89\n"
+    k = snprintf(out, max, "// Booth SASS listing for %s, sm_%u\n"
                  "// %u registers, %u bytes shared, %u bytes local\n\n",
-                 sast.name, (unsigned)sast.k.nreg,
+                 sast.name, (unsigned)sast.M->sm, (unsigned)sast.k.nreg,
                  (unsigned)sast.k.smem, (unsigned)sast.k.lmem);
     if (k < 0 || (uint32_t)k >= max) return 0;
     n = (uint32_t)k;

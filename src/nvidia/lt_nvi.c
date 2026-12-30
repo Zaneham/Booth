@@ -547,7 +547,7 @@ lt_nvimma(uint64_t *w, uint32_t d, uint32_t ra, uint32_t rb, uint32_t rc,
     lt_nvput(w, 39u, 32u, rb);
     lt_nvput(w, 71u, 64u, rc);
     lt_nvput(w, 74u, 74u, 1u);
-    lt_nvput(w, 75u, 75u, k32 ? 0u : 1u);
+    lt_nvput(w, 75u, 75u, k32);
     lt_nvput(w, 76u, 76u, 1u);
     lt_nvput(w, 78u, 78u, 1u);
     lt_nvput(w, 86u, 85u, 2u);

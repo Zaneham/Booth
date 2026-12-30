@@ -15,5 +15,5 @@ __device__ int fold(int base) {
     return g(base);
 }
 
-__global__ void tsmall(int *o, int base) { o[0] = fold<float>(base); }
-__global__ void tbig(int *o, int base)   { o[0] = fold<double>(base); }
+__global__ void tsmall(int *o, int base) { if (threadIdx.x == 0) o[0] = fold<float>(base); }
+__global__ void tbig(int *o, int base)   { if (threadIdx.x == 0) o[0] = fold<double>(base); }

@@ -4,6 +4,8 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "nvidia.h"
 #include "barracuda.h"
 #include <stdlib.h>
@@ -14,10 +16,16 @@ typedef struct {
     int bkhit;
     int sass;
     int cubin;
+    uint32_t sm;
 } nv_opts_t;
 
+static const struct { const char *flag; uint32_t sm; } nv_sms[] = {
+    { "--sm75", 75u }, { "--sm80", 80u }, { "--sm86", 86u }, { "--sm89", 89u }
+};
+
 static const char *const nv_flags[] = {
-    "--nvidia-ptx", "--nvidia-sass", "--nvidia-cubin", "--bkhit", NULL
+    "--nvidia-ptx", "--nvidia-sass", "--nvidia-cubin", "--bkhit",
+    "--sm75", "--sm80", "--sm86", "--sm89", NULL
 };
 
 static int nv_parse(const char *arg, const char *next, void *o)
@@ -36,6 +44,8 @@ static int nv_parse(const char *arg, const char *next, void *o)
         return 0;
     }
     if (strcmp(arg, "--bkhit")      == 0) { p->bkhit = 1; return 0; }
+    for (size_t i = 0; i < sizeof nv_sms / sizeof nv_sms[0]; i++)
+        if (strcmp(arg, nv_sms[i].flag) == 0) p->sm = nv_sms[i].sm;
     return 0;
 }
 
@@ -49,6 +59,7 @@ static int nv_isel(const struct bir_module *M, const be_cfg_t *cfg,
     nv_module_t *nvm = calloc(1, sizeof(*nvm));
     if (nvm == NULL) return BE_ENOMEM;
     nvm->sass = (uint8_t)(p->sass | p->cubin);
+    nvm->sm = (uint8_t)(p->sm != 0u ? p->sm : NV_SM_DEF);
     if (nv_compile((const bir_module_t *)M, nvm) != BC_OK
      || nv_vchk(nvm) != BC_OK) {
         free(nvm);
@@ -78,9 +89,10 @@ const be_desc_t be_ptx = {
     .name      = "nvptx",
     .triple    = "nvptx64--",
     .feats     = BE_F_SIMT | BE_F_ATOMIC | BE_F_SHARED | BE_F_WARP
-               | BE_F_BARRIER | BE_F_DIV | BE_F_SCRATCH | BE_F_TRANSC
+               | BE_F_BARRIER | BE_F_SCRATCH
                | BE_F_F16 | BE_F_F64 | BE_F_BF16 | BE_F_NOCALL
                | BE_F_BYTES | BE_F_REACH | BE_F_ANYCFG,
+    .prims     = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(nv_opts_t),
     .flags     = nv_flags,
     .parse     = nv_parse,

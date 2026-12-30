@@ -53,15 +53,15 @@ endif
 
 SOURCES = src/main.c src/kauri_impl.c \
           src/fe/bc_err.c src/fe/bc_render.c src/fe/preproc.c src/fe/lexer.c src/fe/parser.c src/fe/sema.c \
-          src/ir/bir.c src/ir/bir_print.c src/ir/bir_lower.c src/ir/bir_mem2reg.c src/ir/bir_cfold.c src/ir/bir_dce.c src/ir/bir_cse.c src/ir/bir_licm.c src/ir/bir_struct.c src/ir/bir_insert.c src/ir/bir_sroa.c src/ir/bir_inline.c src/ir/bir_wide.c \
+          src/ir/bir.c src/ir/bir_print.c src/ir/bir_lower.c src/ir/bir_mem2reg.c src/ir/bir_cfold.c src/ir/bir_dce.c src/ir/bir_cse.c src/ir/bir_licm.c src/ir/bir_struct.c src/ir/bir_insert.c src/ir/bir_sroa.c src/ir/bir_inline.c src/ir/bir_wide.c src/ir/bir_prim.c \
           src/tdf/tdf.c src/tdf/tdf_lower.c src/tdf/tdf_fission.c src/tdf/tdf_place.c src/tdf/tdf_noc.c \
           src/backend/backends.c \
           src/build/booth_build.c src/build/bir_parse.c \
-          src/amdgpu/amd_rplan.c src/amdgpu/isel.c src/amdgpu/emit.c src/amdgpu/ra_ssa.c src/amdgpu/encode.c src/amdgpu/enc_tab.c src/amdgpu/sched.c src/amdgpu/verify.c src/amdgpu/amd_be.c \
+          src/amdgpu/amd_rplan.c src/amdgpu/isel.c src/amdgpu/emit.c src/amdgpu/ra_ssa.c src/amdgpu/encode.c src/amdgpu/gdis.c src/amdgpu/gasm.c src/amdgpu/gcntab.c src/amdgpu/enc_tab.c src/amdgpu/sched.c src/amdgpu/verify.c src/amdgpu/amd_be.c \
           src/tensix/isel.c src/tensix/emit.c src/tensix/coarsen.c src/tensix/datamov.c src/tensix/noc.c \
           src/tensix/rv_enc.c src/tensix/rv_buf.c src/tensix/rv_elf.c src/tensix/rv_isel.c src/tensix/tensix_be.c src/cpu/cpu_emit.c src/cpu/cpu_ra.c src/cpu/cpu_elf.c src/cpu/rv64_emit.c src/cpu/rv64_elf.c src/cpu/cpu_be.c \
           src/nvidia/isel.c src/nvidia/emit.c src/nvidia/nv_be.c src/nvidia/emit_sass.c src/nvidia/verify.c \
-          src/nvidia/lt_nvi.c src/nvidia/lt_nv.c src/nvidia/lt_nvcf.c src/nvidia/nv_note.c \
+          src/nvidia/lt_nvi.c src/nvidia/lt_nv.c src/nvidia/lt_nvcf.c src/nvidia/nv_note.c src/nvidia/sastab.c \
           src/metal/emit.c src/metal/metal_be.c \
           src/intel/emit.c src/intel/intel_be.c \
           src/triton/lex.c src/triton/parse.c src/triton/sema.c src/triton/lower.c \
@@ -122,6 +122,10 @@ TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
           tests/tordr.c \
           tests/trpi.c \
           tests/tiss.c \
+          tests/tiss_ptx.c tests/tiss_sass.c tests/tiss_amd.c tests/tiss_metal.c \
+          tests/tiss_tensix.c tests/tiss_cpu.c tests/tiss_ir.c tests/tiss_tri.c \
+          tests/tiss_cuda.c tests/tiss_hip.c tests/tiss_ocaml.c \
+          tests/tiss_intel.c \
           tests/tdif.c \
           tests/tbir.c \
           tests/tocm.c \
@@ -134,11 +138,11 @@ TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
           tests/tmof.c tests/tasm.c tests/thost.c
 
 TOBJS   = $(TSRC:%.c=$(OBJDIR)/%.o)
-COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o \
+COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o $(OBJDIR)/src/ir/bir_prim.o \
           $(OBJDIR)/src/tdf/tdf.o $(OBJDIR)/src/tdf/tdf_lower.o $(OBJDIR)/src/tdf/tdf_fission.o $(OBJDIR)/src/tdf/tdf_place.o $(OBJDIR)/src/tdf/tdf_noc.o \
           $(OBJDIR)/src/tensix/rv_enc.o $(OBJDIR)/src/tensix/rv_buf.o $(OBJDIR)/src/tensix/rv_elf.o $(OBJDIR)/src/tensix/rv_isel.o $(OBJDIR)/src/tensix/noc.o $(OBJDIR)/src/tensix/emit.o \
           $(OBJDIR)/runtime/device/soft_fp.o $(OBJDIR)/runtime/host/sysprint.o \
-          $(OBJDIR)/src/amdgpu/amd_rplan.o $(OBJDIR)/src/amdgpu/encode.o $(OBJDIR)/src/amdgpu/enc_tab.o $(OBJDIR)/src/amdgpu/isel.o $(OBJDIR)/src/amdgpu/emit.o $(OBJDIR)/src/amdgpu/ra_ssa.o $(OBJDIR)/src/amdgpu/sched.o $(OBJDIR)/src/amdgpu/verify.o \
+          $(OBJDIR)/src/amdgpu/amd_rplan.o $(OBJDIR)/src/amdgpu/encode.o $(OBJDIR)/src/amdgpu/gdis.o $(OBJDIR)/src/amdgpu/gasm.o $(OBJDIR)/src/amdgpu/gcntab.o $(OBJDIR)/src/amdgpu/enc_tab.o $(OBJDIR)/src/amdgpu/isel.o $(OBJDIR)/src/amdgpu/emit.o $(OBJDIR)/src/amdgpu/ra_ssa.o $(OBJDIR)/src/amdgpu/sched.o $(OBJDIR)/src/amdgpu/verify.o \
           $(OBJDIR)/src/fe/bc_err.o $(OBJDIR)/src/fe/lexer.o $(OBJDIR)/src/fe/parser.o $(OBJDIR)/src/fe/preproc.o $(OBJDIR)/src/fe/sema.o \
           $(OBJDIR)/runtime/host/bc_abend.o $(HOSTRT) \
           $(OBJDIR)/src/backend/backends.o \
@@ -147,7 +151,7 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
           $(OBJDIR)/src/tensix/tensix_be.o $(OBJDIR)/src/cpu/cpu_be.o \
           $(OBJDIR)/src/metal/metal_be.o $(OBJDIR)/src/intel/intel_be.o \
           $(OBJDIR)/src/nvidia/isel.o $(OBJDIR)/src/nvidia/emit.o $(OBJDIR)/src/nvidia/emit_sass.o $(OBJDIR)/src/nvidia/verify.o \
-          $(OBJDIR)/src/nvidia/lt_nvi.o $(OBJDIR)/src/nvidia/lt_nv.o $(OBJDIR)/src/nvidia/lt_nvcf.o $(OBJDIR)/src/nvidia/nv_note.o \
+          $(OBJDIR)/src/nvidia/lt_nvi.o $(OBJDIR)/src/nvidia/lt_nv.o $(OBJDIR)/src/nvidia/lt_nvcf.o $(OBJDIR)/src/nvidia/nv_note.o $(OBJDIR)/src/nvidia/sastab.o \
           $(OBJDIR)/src/cpu/cpu_emit.o $(OBJDIR)/src/cpu/cpu_ra.o $(OBJDIR)/src/cpu/cpu_elf.o \
           $(OBJDIR)/src/cpu/rv64_emit.o $(OBJDIR)/src/cpu/rv64_elf.o \
           $(OBJDIR)/src/tensix/isel.o $(OBJDIR)/src/tensix/coarsen.o $(OBJDIR)/src/tensix/datamov.o \
@@ -155,6 +159,34 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
 
 rules:
 	@sh tests/rules.sh ratchet
+
+LTAS ?= ltas
+SASRC = udiv32 urem32 sdiv32 srem32 fdiv32 frem32
+
+sastab:
+	@{ echo '/* Generated by make sastab from the .s files here. Do not edit.'; \
+	echo " * If you edit this file you're a dingus, it's generated with Latimer. */"; \
+	echo; echo '#include "lt_nv.h"'; \
+	for f in $(SASRC); do \
+	  $(LTAS) src/nvidia/$$f.s $$f.bin || exit 1; \
+	  n=$${f%32}; \
+	  printf '\nstatic const uint64_t W_%s[] = {\n' $$n; \
+	  od -An -v -tx8 -w16 $$f.bin | awk '{print "    0x"$$1"u, 0x"$$2"u,"}'; \
+	  printf '};\n\nconst lt_nvsr_t lt_nv%s = { W_%s, sizeof W_%s / 16u };\n' $$n $$n $$n; \
+	  rm -f $$f.bin; \
+	done; } > sastab.tmp && mv sastab.tmp src/nvidia/sastab.c
+
+GCNSRC = udiv32 urem32 sdiv32 srem32 fdiv32 udiv64 urem64 sdiv64 srem64 frem32 tanh32 sin32 cos32 exp32 pow32 erf32 exm32 lgp32
+
+gcntab:
+	@{ echo '/* Generated by make gcntab from the .s files here. Do not edit. */'; \
+	echo; echo '#include "encode.h"'; echo; echo 'const amd_rtn_t amd_rtns[] = {'; \
+	for f in $(GCNSRC); do \
+	  printf '    { "%s",\n' $$f; \
+	  awk '{sub(/[ \t]*;.*/, ""); sub(/^[ \t]+/, "")} $$0 != "" {printf "      %c%s%cn%c%c", 34, $$0, 92, 34, 10}' src/amdgpu/$$f.s; \
+	  echo '    },'; \
+	done; echo '};'; echo; \
+	echo 'const uint32_t amd_nrtn = sizeof amd_rtns / sizeof amd_rtns[0];'; } > gcntab.tmp && mv gcntab.tmp src/amdgpu/gcntab.c
 
 test: $(TARGET) trunner
 	@sh tests/rules.sh
@@ -267,4 +299,4 @@ clean:
 # Header deps from -MMD, so a header edit rebuilds what includes it.
 -include $(OBJECTS:.o=.d) $(TOBJS:.o=.d) $(HOSTRT:.o=.d)
 
-.PHONY: all clean test rules repro mutate mutate-discover install uninstall coverage hostchk
+.PHONY: all clean test rules sastab gcntab repro mutate mutate-discover install uninstall coverage hostchk

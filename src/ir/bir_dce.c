@@ -1,4 +1,5 @@
 #include "bir_dce.h"
+#include "bir_prim.h"
 #include <string.h>
 
 /*
@@ -86,9 +87,11 @@ static int is_pure_op(uint16_t op)
     /* Thread model (read-only intrinsics) */
     case BIR_THREAD_ID: case BIR_BLOCK_ID:
     case BIR_BLOCK_DIM: case BIR_GRID_DIM:
+    case BIR_LANE_ID:
     /* Misc */
     case BIR_SELECT:
     case BIR_FNREF:
+    case BIR_PRIM:
         return 1;
     default:
         return 0;
@@ -147,7 +150,7 @@ static int dce_pass(opt_t *S)
         for (uint32_t i = base; i < end; i++) {
             if ((S->dead[i / 32] >> (i % 32)) & 1) continue;
             const bir_inst_t *inst = &M->insts[i];
-            int pure = is_pure_op(inst->op);
+            int pure = is_pure_op(inst->op) && bir_ppur(inst);
             if (!pure && inst->op == BIR_LOAD && inst->subop == 0)
                 pure = 1;  /* non-volatile load, unused result = dead */
             if (S->use_count[i] == 0 && pure) {

@@ -9,7 +9,7 @@ __global__ void dce_chain(int *out, int a, int b) {
     int live = a + b;
     int dead1 = a * b;
     int dead2 = dead1 + 1;
-    out[0] = live;
+    out[threadIdx.x] = live;
 }
 
 /* Non-volatile load dies when unused */
@@ -19,12 +19,12 @@ __global__ void dce_load(int *src) {
 
 /* Params always survive */
 __global__ void dce_params(int *out, int a, int b, int c) {
-    out[0] = a;
+    out[threadIdx.x] = a;
 }
 
 /* Side effects survive: store, barrier */
 __global__ void dce_side_effects(int *out, int x) {
-    out[0] = x;
+    out[threadIdx.x] = x;
     __syncthreads();
 }
 
