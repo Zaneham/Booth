@@ -2107,6 +2107,22 @@ static void is_atm_store(const bir_inst_t *I)
 
 /* ---- Warp Ops ---- */
 
+static int shlim(const bir_inst_t *I, uint16_t *lim)
+{
+    int64_t n = 32;
+
+    if (I->num_operands > 3) {
+        nv_opnd_t w = rslv(I->operands[3]);
+
+        if (w.kind != NV_MOP_IMM) return 0;
+        n = w.imm;
+    }
+    if (n < 1 || n > 32 || (n & (n - 1)) != 0) return 0;
+    *lim = (uint16_t)((uint32_t)(32 - n) << 8);
+    if (I->op != BIR_SHFL_UP) *lim |= 31u;
+    return 1;
+}
+
 static void wgath(const bir_inst_t *I)
 {
     nv_opnd_t m = rslv(I->operands[0]);
@@ -2117,6 +2133,7 @@ static void wgath(const bir_inst_t *I)
 
 static void is_shfl(uint32_t idx, const bir_inst_t *I)
 {
+    uint16_t lim = 0;
     nv_opnd_t d = map_val(idx, I->type);
     uint32_t val_op = I->operands[1];
     uint32_t lane_op = I->operands[2];
@@ -2127,6 +2144,10 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
         val = mat_const(val_op, NV_RF_U32);
     val = cobit(val, NV_RF_U32);
     lane = cofit(lane, NV_RF_U32, 0);
+    if (!shlim(I, &lim)) {
+        nv_refuse("a warp shuffle whose width is not a power of two up to 32");
+        return;
+    }
 
     uint16_t op;
     switch (I->op) {
@@ -2140,7 +2161,7 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
     wgath(I);
     if (d.rfile == NV_RF_U32 || d.rfile == NV_RF_B32) {
         nv_opnd_t ops[3] = { d, val, lane };
-        emit(op, 1, 2, ops, 0);
+        emit(op, 1, 2, ops, lim);
         return;
     }
     if (rfwid(d.rfile) > 32) {
@@ -2150,7 +2171,7 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
     {
         nv_opnd_t t = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
         nv_opnd_t ops[3] = { t, val, lane };
-        emit(op, 1, 2, ops, 0);
+        emit(op, 1, 2, ops, lim);
         if (rfwid(d.rfile) == 32) em1u(NV_MOV_B32, d, t);
         else cocpy(d, t, 0);
     }
@@ -2770,7 +2791,7 @@ static nv_opnd_t wslane(uint32_t sh)
 static nv_opnd_t wsshf(nv_opnd_t v, nv_opnd_t lane)
 {
     nv_opnd_t ops[3] = { wsu(), v, lane };
-    emit(NV_SHFL_IDX, 1, 2, ops, 0);
+    emit(NV_SHFL_IDX, 1, 2, ops, 31u);
     return ops[0];
 }
 

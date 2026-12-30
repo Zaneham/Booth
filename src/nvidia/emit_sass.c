@@ -2099,7 +2099,7 @@ static void sashf(const nv_minst_t *I)
     d = sadef(I, &x);
     a = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
     l = sasrc(I->op, &I->ops[2], SA_IMM1, 1u, &x);
-    lt_nvsfl(w, d, LT_NV_PT, a, l, 0x1Fu, sasmd(I->op));
+    lt_nvsfl(w, d, LT_NV_PT, a, l, I->flags, sasmd(I->op));
     safire(w, &x, 1u);
 }
 

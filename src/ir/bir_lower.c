@@ -6643,20 +6643,15 @@ static uint32_t vprmt(lower_t *L, uint32_t x, uint32_t y, uint32_t s)
 {
     uint32_t b[4];
     for (int i = 0; i < 4; i++) {
-        uint32_t nb  = wbin(L, BIR_AND, wbin(L, BIR_LSHR, s, vki(L, 4 * i)),
-                            vki(L, 15));
-        uint32_t idx = wbin(L, BIR_AND, nb, vki(L, 7));
+        uint32_t idx = wbin(L, BIR_AND, wbin(L, BIR_LSHR, s, vki(L, 4 * i)),
+                            vki(L, 7));
         uint32_t src = vsel(L, vcmp(L, BIR_ICMP_ULT, idx, vki(L, 4)), x, y);
-        uint32_t byt = wbin(L, BIR_AND,
-                            wbin(L, BIR_LSHR, src,
-                                 wbin(L, BIR_SHL,
-                                      wbin(L, BIR_AND, idx, vki(L, 3)),
-                                      vki(L, 3))),
-                            vki(L, 255));
-        uint32_t rep = vsel(L, vcmp(L, BIR_ICMP_UGE, byt, vki(L, 128)),
-                            vki(L, 255), vki(L, 0));
-        b[i] = vsel(L, vcmp(L, BIR_ICMP_NE, wbin(L, BIR_AND, nb, vki(L, 8)),
-                            vki(L, 0)), rep, byt);
+        b[i] = wbin(L, BIR_AND,
+                    wbin(L, BIR_LSHR, src,
+                         wbin(L, BIR_SHL,
+                              wbin(L, BIR_AND, idx, vki(L, 3)),
+                              vki(L, 3))),
+                    vki(L, 255));
     }
     return vpack(L, b);
 }

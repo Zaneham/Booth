@@ -1184,7 +1184,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         nv_apnd(nv, "shfl.sync.%s.b32 ", mode);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, ", ");
-        em_opnd(nv, &I->ops[2]); nv_apnd(nv, ", 31, -1");
+        em_opnd(nv, &I->ops[2]);
+        nv_apnd(nv, ", %u, -1", (unsigned)I->flags);
         break;
     }
     case NV_VOTE_BALLOT:

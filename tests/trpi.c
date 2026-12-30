@@ -1985,14 +1985,14 @@ static void rpi68(void)
     const char *p = rpi_ptx(
         "__global__ void k(unsigned *o){\n"
         "  o[0] = __byte_perm(0x800000FFu, 0u, 0x8888u);\n"
-        "  o[1] = __byte_perm(0x80FF0100u, 0u, 0x8888u); }\n", "rpi68");
+        "  o[1] = __byte_perm(0x80FF0112u, 0u, 0x8888u); }\n", "rpi68");
 
     CHNE(p, NULL);
     CHNE(strstr(p, "mov.u32 %r1, -1;"), NULL);
-    CHNE(strstr(p, "mov.u32 %r2, 0;"), NULL);
+    CHNE(strstr(p, "mov.u32 %r2, 303174162;"), NULL);
     PASS();
 }
-TH_REG("rpi", 68, "__byte_perm nibble 8 smears the sign bit", rpi68)
+TH_REG("rpi", 68, "__byte_perm ignores the top bit of a nibble", rpi68)
 
 static void rpi69(void)
 {
@@ -8132,6 +8132,25 @@ static void rpi405(void)
     PASS();
 }
 TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)
+
+static void rpi406(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const int *a, int *o){ int i = threadIdx.x; o[i] = __shfl_up_sync(~0u, a[i], 1, 32);\n"
+        "  o[i + 32] = __shfl_up_sync(~0u, a[i], 1, 8); o[i + 64] = __shfl_down_sync(~0u, a[i], 1, 8);\n"
+        "  o[i + 96] = __shfl_xor_sync(~0u, a[i], 1, 32); }\n", "rpi406");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, ", 1, 0, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 6144, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 6175, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 31, -1;"), 1);
+    p = rpi_ptx("__global__ void k(const int *a, int *o, int w){ o[0] = __shfl_up_sync(~0u, a[0], 1, w); }\n",
+                "rpi406");
+    CHEQ(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 406, "a shuffle up reads the lane below it", rpi406)
 
 static void rpi407(void)
 {
