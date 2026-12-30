@@ -137,6 +137,9 @@ Booth — Changelog
 - #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
 - #280: 64-bit integer divides on AMD call a routine in assembly
   (Zane Hambly, 2026-12-28)
+- #471: AMD gets its maths functions in assembly, whole structs, unsized
+  shared arrays, and `printf` and per-lane breaks on CDNA
+  (Zane Hambly, 2026-12-30)
 
 ### Tenstorrent
 

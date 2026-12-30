@@ -88,13 +88,13 @@ static minst_t rs_ebuf[RS_EXPBUF];
 
 /* ---- Bitvector Helpers ---- */
 
-static inline void bv_set(uint32_t *bv, uint16_t bit)
+static inline void bv_set(uint32_t *bv, uint32_t bit)
 { bv[bit / 32] |= 1u << (bit % 32); }
 
-static inline void bv_clr(uint32_t *bv, uint16_t bit)
+static inline void bv_clr(uint32_t *bv, uint32_t bit)
 { bv[bit / 32] &= ~(1u << (bit % 32)); }
 
-static inline int bv_tst(const uint32_t *bv, uint16_t bit)
+static inline int bv_tst(const uint32_t *bv, uint32_t bit)
 { return (int)((bv[bit / 32] >> (bit % 32)) & 1u); }
 
 /* ---- Phase 2: CFG + Dominator Tree ---- */
@@ -412,7 +412,7 @@ static void rs_live(const amd_module_t *A, const mfunc_t *F,
             if (mi->op == AMD_PSEUDO_PHI) {
                 /* PHI defs are in this block */
                 for (uint8_t d = 0; d < mi->num_defs; d++) {
-                    uint16_t vr = op_vreg(&mi->operands[d]);
+                    uint32_t vr = op_vreg(&mi->operands[d]);
                     if (vr < nv) bv_set(def, vr);
                 }
                 /* PHI uses go to predecessor blocks — handled below */
@@ -424,12 +424,12 @@ static void rs_live(const amd_module_t *A, const mfunc_t *F,
             if (total > MINST_MAX_OPS) total = MINST_MAX_OPS;
 
             for (uint8_t k = mi->num_defs; k < total; k++) {
-                uint16_t vr = op_vreg(&mi->operands[k]);
+                uint32_t vr = op_vreg(&mi->operands[k]);
                 if (vr < nv && !bv_tst(def, vr))
                     bv_set(use, vr);
             }
             for (uint8_t d = 0; d < mi->num_defs; d++) {
-                uint16_t vr = op_vreg(&mi->operands[d]);
+                uint32_t vr = op_vreg(&mi->operands[d]);
                 if (vr < nv) bv_set(def, vr);
             }
         }
@@ -454,7 +454,7 @@ static void rs_live(const amd_module_t *A, const mfunc_t *F,
                     pred_mb >= F->first_block + nb) continue;
                 uint16_t pred_rel = (uint16_t)(pred_mb - F->first_block);
 
-                uint16_t vr = op_vreg(&mi->operands[off + 1]);
+                uint32_t vr = op_vreg(&mi->operands[off + 1]);
                 if (vr < nv) {
                     uint32_t *puse = &rs_buse[(uint32_t)pred_rel * bv_words];
                     uint32_t *pdef = &rs_bdef[(uint32_t)pred_rel * bv_words];
@@ -625,7 +625,7 @@ static void rs_dcst(const amd_module_t *A, const mfunc_t *F,
             if (total > MINST_MAX_OPS) total = MINST_MAX_OPS;
 
             for (uint8_t k = 0; k < total; k++) {
-                uint16_t vr = op_vreg(&mi->operands[k]);
+                uint32_t vr = op_vreg(&mi->operands[k]);
                 if (vr >= nv) continue;
 
                 uint32_t div_w = 1;
@@ -659,7 +659,7 @@ static void rs_rdet(const amd_module_t *A, const mfunc_t *F,
             const minst_t *mi = &A->minsts[MB->first_inst + ii];
             if (mi->num_defs != 1) continue;
 
-            uint16_t vr = op_vreg(&mi->operands[0]);
+            uint32_t vr = op_vreg(&mi->operands[0]);
             if (vr >= nv) continue;
 
             /* s_mov_b32 vr, <literal> */
@@ -819,7 +819,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                 uint8_t total = mi->num_defs + mi->num_uses;
                 if (total > MINST_MAX_OPS) total = MINST_MAX_OPS;
                 for (uint8_t k = mi->num_defs; k < total; k++) {
-                    uint16_t vr = op_vreg(&mi->operands[k]);
+                    uint32_t vr = op_vreg(&mi->operands[k]);
                     if (vr < nv)
                         bv_set(live, vr);
                 }
@@ -827,7 +827,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
 
             /* Step 2: process defs — color against live set, remove */
             for (uint8_t d = 0; d < mi->num_defs; d++) {
-                uint16_t vr = op_vreg(&mi->operands[d]);
+                uint32_t vr = op_vreg(&mi->operands[d]);
                 if (vr >= nv || rs_spd[vr]) continue;
 
                 /* Remove def from live set (born here, doesn't exist before) */
@@ -878,7 +878,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                         }
                         if (pc != 0xFFFF) { rs_col[w] = pc; s_used[pc] = 1; }
                     } else {
-                        for (uint16_t r = 0; r < vgpr_ceil; r++) {
+                        for (uint16_t r = F->vlow; r < vgpr_ceil; r++) {
                             if (!v_used[r]) { pc = r; break; }
                         }
                         if (pc != 0xFFFF) { rs_col[w] = pc; v_used[pc] = 1; }
@@ -897,7 +897,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                         if (!s_used[r]) { color = r; break; }
                     }
                 } else {
-                    for (uint16_t r = 0; r < vgpr_ceil; r++) {
+                    for (uint16_t r = F->vlow; r < vgpr_ceil; r++) {
                         if (!v_used[r]) { color = r; break; }
                     }
                 }
@@ -913,7 +913,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
                      * Among def + all interfering live vregs in same file,
                      * find the one with lowest cost.  Remat first (cost 0),
                      * then uniform VGPRs, then divergent VGPRs last. */
-                    uint16_t victim = vr;
+                    uint32_t victim = vr;
                     uint32_t vcost = rs_cost[vr];
 
                     for (uint16_t w = 0; w < nv; w++) {
@@ -947,7 +947,7 @@ static uint32_t rs_aloc(amd_module_t *A, mfunc_t *F,
     F->num_sgprs = max_sgpr;
     if (F->is_kernel && F->num_sgprs < F->first_alloc_sgpr)
         F->num_sgprs = F->first_alloc_sgpr;
-    F->num_vgprs = max_vgpr;
+    F->num_vgprs = max_vgpr > F->vlow ? max_vgpr : F->vlow;
     if (F->uses_mfma && F->num_vgprs < RA_MFMA_HI) F->num_vgprs = RA_MFMA_HI;
 
     return n_spill;
@@ -1003,7 +1003,7 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
             uint8_t total = mi->num_defs + mi->num_uses;
             if (total > MINST_MAX_OPS) total = MINST_MAX_OPS;
             for (uint8_t k = 0; k < total; k++) {
-                uint16_t vr = op_vreg(&mi->operands[k]);
+                uint32_t vr = op_vreg(&mi->operands[k]);
                 if (vr < nv && rs_spd[vr]) { any_spill = 1; break; }
             }
         }
@@ -1023,12 +1023,12 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
 
             /* Pre-instruction: reload spilled uses */
             for (uint8_t k = mi->num_defs; k < total; k++) {
-                uint16_t vr = op_vreg(&mi->operands[k]);
+                uint32_t vr = op_vreg(&mi->operands[k]);
                 if (vr >= nv || !rs_spd[vr]) continue;
 
                 if (rs_rmat[vr].op != 0) {
                     /* Path A: rematerialise */
-                    uint16_t nv2 = (uint16_t)A->vreg_count;
+                    uint32_t nv2 = A->vreg_count;
                     if (nv2 < AMD_MAX_VREGS - 1) {
                         A->vreg_count = nv2 + 1;
                         A->reg_file[nv2] = A->reg_file[vr];
@@ -1105,7 +1105,7 @@ static void rs_spin(amd_module_t *A, mfunc_t *F, uint16_t nb, uint16_t nv)
 
             /* Post-instruction: store spilled defs */
             for (uint8_t d = 0; d < mi->num_defs; d++) {
-                uint16_t vr = op_vreg(&mi->operands[d]);
+                uint32_t vr = op_vreg(&mi->operands[d]);
                 if (vr >= nv || !rs_spd[vr]) continue;
                 if (rs_rmat[vr].op != 0) continue; /* remat, no store */
 
@@ -1215,7 +1215,7 @@ static void rs_phie(amd_module_t *A, mfunc_t *F, uint16_t nb)
     typedef struct {
         uint32_t pred_mb;
         uint16_t dst_col;  /* physical reg of dst */
-        uint16_t src_vr;   /* source vreg (to look up color) */
+        uint32_t src_vr;   /* source vreg (to look up color) */
         uint8_t  file;     /* 0=SGPR, 1=VGPR */
         moperand_t src_op; /* original source operand */
     } rs_phi_t;
@@ -1229,8 +1229,8 @@ static void rs_phie(amd_module_t *A, mfunc_t *F, uint16_t nb)
             minst_t *mi = &A->minsts[MB->first_inst + ii];
             if (mi->op != AMD_PSEUDO_PHI) continue;
 
-            uint16_t dst_vr = op_vreg(&mi->operands[0]);
-            if (dst_vr == 0xFFFF) goto nop_phi;
+            uint32_t dst_vr = op_vreg(&mi->operands[0]);
+            if (dst_vr == 0xFFFFFFFF) goto nop_phi;
 
             uint16_t dst_col = rs_col[dst_vr];
             uint8_t file = A->reg_file[dst_vr];
@@ -1241,10 +1241,10 @@ static void rs_phie(amd_module_t *A, mfunc_t *F, uint16_t nb)
                 if (mi->operands[off].kind != MOP_LABEL) continue;
 
                 uint32_t pred_mb = (uint32_t)mi->operands[off].imm;
-                uint16_t src_vr = op_vreg(&mi->operands[off + 1]);
+                uint32_t src_vr = op_vreg(&mi->operands[off + 1]);
 
                 /* If same color → free coalesce, no copy needed */
-                if (src_vr != 0xFFFF && rs_col[src_vr] == dst_col &&
+                if (src_vr != 0xFFFFFFFF && rs_col[src_vr] == dst_col &&
                     A->reg_file[src_vr] == file &&
                     !rs_spd[src_vr])
                     continue;
@@ -1315,9 +1315,9 @@ nop_phi:
 
             uint16_t dst_col = rs_phis[i].dst_col;
             uint16_t src_col = 0xFFFF;
-            uint16_t src_vr = rs_phis[i].src_vr;
+            uint32_t src_vr = rs_phis[i].src_vr;
 
-            if (src_vr != 0xFFFF && !rs_spd[src_vr])
+            if (src_vr != 0xFFFFFFFF && !rs_spd[src_vr])
                 src_col = rs_col[src_vr];
 
             /* Build copy instruction */
