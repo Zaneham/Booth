@@ -136,7 +136,7 @@ static int try_alloca(bir_module_t *M, const bir_func_t *F, uint32_t sa)
 
     st = pointee(M, M->insts[sa].type);
     if (st == BIR_VAL_NONE || st >= M->num_types ||
-        M->types[st].kind != BIR_TYPE_STRUCT)
+        M->types[st].kind != BIR_TYPE_STRUCT || M->types[st].uni)
         return 0;
 
     av       = BIR_MAKE_VAL(sa);

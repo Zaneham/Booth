@@ -8166,6 +8166,21 @@ static void rpi407(void)
 }
 TH_REG("rpi", 407, "a bool argument is one byte wide", rpi407)
 
+static void rpi408(void)
+{
+    const char *p = rpi_ptx(
+        "struct b { unsigned short d; unsigned char q[4]; };\n"
+        "__global__ void k(const b *x, b *y, unsigned *o){ int i = threadIdx.x; unsigned v;\n"
+        "  memcpy(&v, x[i].q, 4); o[i] = v; memcpy(y[i].q, &v, 4); memcpy(o + 64, o, 4); }\n", "rpi408");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ld.global.u8"), 4);
+    CHEQ(rpict(p, "st.global.u8"), 4);
+    CHEQ(rpict(p, "ld.global.u32"), 1);
+    PASS();
+}
+TH_REG("rpi", 408, "a memcpy never outgrows its alignment", rpi408)
+
 static void rpi409(void)
 {
     const char *p = rpi_ptx(
@@ -8230,3 +8245,32 @@ static void rpi412(void)
     PASS();
 }
 TH_REG("rpi", 412, "wmma says when its pointer is shared memory", rpi412)
+
+static void rpi413(void)
+{
+    const char *p = rpi_ptx(
+        "typedef union { __half f; unsigned short u; } sc_t;\n"
+        "__global__ void k(const unsigned short *x, float *o){\n"
+        "  sc_t s; s.u = (x[0] >> 12) | (x[1] & 0xf000); o[0] = (float)s.f; }\n", "rpi413");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.local.u16"), 1);
+    CHEQ(rpict(p, "ld.local.b16"), 1);
+    PASS();
+}
+TH_REG("rpi", 413, "a union reads back what the other side wrote", rpi413)
+
+static void rpi414(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const float *x, const signed char *c, int *o){\n"
+        "  o[0] = 0 < x[0]; o[1] = c[0] == x[1]; o[2] = 1 >= x[2]; }\n", "rpi414");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "setp.lt.f32"), 1);
+    CHEQ(rpict(p, "setp.eq.f32"), 1);
+    CHEQ(rpict(p, "setp.ge.f32"), 1);
+    CHEQ(rpict(p, "cvt.rzi"), 0);
+    PASS();
+}
+TH_REG("rpi", 414, "an int against a float compares as floats", rpi414)

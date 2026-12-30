@@ -4587,6 +4587,39 @@ static int icmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
     return lw == rw ? lu || ru : lw > rw ? lu : ru;
 }
 
+static int fexct(lower_t *L, uint32_t *v, uint32_t t)
+{
+    uint32_t c = BIR_VAL_INDEX(*v);
+    double   d;
+
+    if (!BIR_VAL_IS_CONST(*v) || c >= L->M->num_consts
+        || L->M->consts[c].kind != BIR_CONST_FLOAT
+        || L->M->types[t].width != 32) return 0;
+    d = L->M->consts[c].d.fval;
+    if ((double)(float)d != d) return 0;
+    *v = BIR_MAKE_CONST(bir_const_float(L->M, t, d));
+    return 1;
+}
+
+static int fcmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
+{
+    uint32_t lt = ref_type(L, *l), rt = ref_type(L, *r);
+    int lf = is_float_type(L, lt), rf = is_float_type(L, rt);
+
+    if (!lf && !rf) return 0;
+    if (lf && rf) {
+        if (L->M->types[lt].width < L->M->types[rt].width) {
+            if (!fexct(L, r, lt)) *l = coerce_to(L, *l, rt, 0);
+        } else if (L->M->types[rt].width < L->M->types[lt].width) {
+            if (!fexct(L, l, rt)) *r = coerce_to(L, *r, lt, 0);
+        }
+        return 1;
+    }
+    if (lf) *r = coerce_to(L, *r, lt, node_is_unsigned(L, rn));
+    else    *l = coerce_to(L, *l, rt, node_is_unsigned(L, ln));
+    return 1;
+}
+
 static uint32_t bin_vu(lower_t *L, uint32_t node, int op, int uns,
                        uint32_t lhs, uint32_t lhs_n,
                        uint32_t rhs, uint32_t rhs_n)
@@ -5691,6 +5724,102 @@ static int cgobj(const lower_t *L, uint32_t obj)
 static uint32_t fk(lower_t *L, uint32_t t, double v)
 {
     return BIR_MAKE_CONST(bir_const_float(L->M, t, v));
+}
+
+static uint32_t mcaln(const lower_t *L, uint32_t p, uint8_t *as)
+{
+    uint32_t t = ref_type(L, p), a = 0u;
+
+    *as = 0;
+    if (t < L->M->num_types && L->M->types[t].kind == BIR_TYPE_PTR) {
+        *as = L->M->types[t].addrspace;
+        a = bir_balg(L->M, L->M->types[t].inner, 8u);
+    }
+    if (a == 0u || (a & (a - 1u)) != 0u) return 1u;
+    return a > 8u ? 8u : a;
+}
+
+static uint32_t mcadr(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                      uint32_t w)
+{
+    uint32_t it = bir_type_int(L->M, (int)(w * 8u));
+    uint32_t g = emit(L, BIR_GEP, bir_type_ptr(L->M, it, as), 2, 0);
+
+    set_op(L, g, 0, p);
+    set_op(L, g, 1, BIR_MAKE_CONST(bir_const_int(L->M,
+                        bir_type_int(L->M, 32), off / w)));
+    return BIR_MAKE_VAL(g);
+}
+
+static uint32_t mcop1(lower_t *L, uint16_t op, uint32_t w, uint32_t v)
+{
+    uint32_t r = emit(L, op, bir_type_int(L->M, (int)(w * 8u)), 1, 0);
+
+    set_op(L, r, 0, v);
+    return BIR_MAKE_VAL(r);
+}
+
+static uint32_t mcop2(lower_t *L, uint16_t op, uint32_t w, uint32_t a,
+                      uint32_t b)
+{
+    uint32_t r = emit(L, op, bir_type_int(L->M, (int)(w * 8u)), 2, 0);
+
+    set_op(L, r, 0, a);
+    set_op(L, r, 1, b);
+    return BIR_MAKE_VAL(r);
+}
+
+static uint32_t mcsh(lower_t *L, uint32_t w, uint32_t k)
+{
+    return BIR_MAKE_CONST(bir_const_int(L->M,
+               bir_type_int(L->M, (int)(w * 8u)), k * 8u));
+}
+
+static uint32_t mcld(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                     uint32_t w, uint32_t al)
+{
+    uint32_t s = al < w ? al : w, v = BIR_VAL_NONE;
+
+    for (uint32_t k = 0; k < w; k += s) {
+        uint32_t t = mcop1(L, BIR_LOAD, s, mcadr(L, p, as, off + k, s));
+
+        if (s != w) t = mcop1(L, BIR_ZEXT, w, t);
+        if (k != 0u) t = mcop2(L, BIR_SHL, w, t, mcsh(L, w, k));
+        v = (k == 0u) ? t : mcop2(L, BIR_OR, w, v, t);
+    }
+    return v;
+}
+
+static void mcst(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                 uint32_t w, uint32_t al, uint32_t v)
+{
+    uint32_t s = al < w ? al : w;
+
+    for (uint32_t k = 0; k < w; k += s) {
+        uint32_t t = v, a, r;
+
+        if (k != 0u) t = mcop2(L, BIR_LSHR, w, t, mcsh(L, w, k));
+        if (s != w) t = mcop1(L, BIR_TRUNC, s, t);
+        a = mcadr(L, p, as, off + k, s);
+        r = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
+        set_op(L, r, 0, t);
+        set_op(L, r, 1, a);
+    }
+}
+
+static void mccpy(lower_t *L, uint32_t dp, uint32_t sp, uint32_t n)
+{
+    uint8_t  das, sas;
+    uint32_t da = mcaln(L, dp, &das), sa = mcaln(L, sp, &sas);
+    uint32_t top = da > sa ? da : sa, off = 0u;
+
+    while (off < n) {
+        uint32_t w = top;
+
+        while (w > n - off) w >>= 1;
+        mcst(L, dp, das, off, w, da, mcld(L, sp, sas, off, w, sa));
+        off += w;
+    }
 }
 
 static uint32_t prntf(lower_t *L, uint32_t node, uint32_t callee_n)
@@ -8270,7 +8399,6 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         if (is_cmp_tok(op)) {
             uint32_t lhs = lower_expr(L, lhs_n);
             uint32_t rhs = lower_expr(L, rhs_n);
-            uint32_t lt  = ref_type(L, lhs);
             uint32_t ls  = stof(L, lhs, lhs_n);
             uint32_t rs  = stof(L, rhs, rhs_n);
             int fp;
@@ -8278,9 +8406,9 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             if (ls || rs)
                 return aggop(L, node, op, lhs, ls, rhs, rs);
 
-            fp = is_float_type(L, lt);
+            fp = fcmet(L, &lhs, lhs_n, &rhs, rhs_n);
             uint32_t t1  = bir_type_int(L->M, 1);
-            int uns      = icmet(L, &lhs, lhs_n, &rhs, rhs_n);
+            int uns      = fp ? 0 : icmet(L, &lhs, lhs_n, &rhs, rhs_n);
             int pred     = cmp_pred(op, fp, uns);
             uint32_t inst = emit(L, fp ? BIR_FCMP : BIR_ICMP,
                                  t1, 2, (uint8_t)pred);
@@ -9582,7 +9710,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         if (strcmp(cname, "memcpy") == 0) {
             uint32_t an = ND(L, callee_n)->next_sibling;
             uint32_t dp = lower_expr(L, an);
-            uint32_t sp, nv, off = 0;
+            uint32_t sp, nv;
             int64_t n64;
             an = an ? ND(L, an)->next_sibling : 0;
             sp = lower_expr(L, an);
@@ -9599,32 +9727,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 lower_error(L, node, BC_E143, cname);
                 return BIR_VAL_NONE;
             }
-            uint8_t das = 0, sas = 0;
-            {
-                uint32_t dt = ref_type(L, dp), st2 = ref_type(L, sp);
-                if (dt < L->M->num_types) das = L->M->types[dt].addrspace;
-                if (st2 < L->M->num_types) sas = L->M->types[st2].addrspace;
-            }
-            while (off < (uint32_t)n64) {
-                uint32_t left = (uint32_t)n64 - off;
-                uint32_t w = left >= 8 ? 8 : (left >= 4 ? 4 : (left >= 2 ? 2 : 1));
-                uint32_t it = bir_type_int(L->M, (int)(w * 8u));
-                uint32_t spt = bir_type_ptr(L->M, it, sas);
-                uint32_t dpt = bir_type_ptr(L->M, it, das);
-                uint32_t ci = BIR_MAKE_CONST(bir_const_int(L->M,
-                                  bir_type_int(L->M, 32), off / w));
-                uint32_t sg, dg, ld, sv;
-                sg = emit(L, BIR_GEP, spt, 2, 0);
-                set_op(L, sg, 0, sp); set_op(L, sg, 1, ci);
-                dg = emit(L, BIR_GEP, dpt, 2, 0);
-                set_op(L, dg, 0, dp); set_op(L, dg, 1, ci);
-                ld = emit(L, BIR_LOAD, it, 1, 0);
-                set_op(L, ld, 0, BIR_MAKE_VAL(sg));
-                sv = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
-                set_op(L, sv, 0, BIR_MAKE_VAL(ld));
-                set_op(L, sv, 1, BIR_MAKE_VAL(dg));
-                off += w;
-            }
+            mccpy(L, dp, sp, (uint32_t)n64);
             return dp;
         }
 
