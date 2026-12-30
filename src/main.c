@@ -425,13 +425,13 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 10
+#define NPASS 11
 
 static const char *const PASSN[NPASS] = {
     "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse",
-    "licm", "fast-math"
+    "licm", "fast-math", "peephole"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2, 127 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2, 127, 2 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -474,9 +474,10 @@ static void usage(const char *prog)
         "                only for now; soft-float runtime not yet linked.\n"
         "  -O0           No optimisation passes\n"
         "  -O1           sroa, mem2reg, cfold, cse, dce, regalloc\n"
-        "  -O2           -O1 and scheduling and licm (default)\n"
+        "  -O2           -O1 and scheduling, licm and peephole (default)\n"
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
-        "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
+        "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc,\n"
+        "                peephole. Or off.\n"
         "                --no-<pass> still works.\n"
         "  -ffast-math   Let floating point be done in a different order, which\n"
         "                changes the last digits. Only --cpu uses it so far\n"
@@ -575,9 +576,11 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int no_cse = 0;
     int no_licm = 0;
     int fast = 0;
+    int no_peep = 0;
     int olvl = 2;
     int orc = 0;
-    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+    int8_t want[NPASS];
+    memset(want, -1, sizeof want);
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -700,6 +703,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         no_cse = !on[7];
         no_licm = !on[8];
         fast = on[9];
+        no_peep = !on[10];
     }
 
     if (nfile == 0) {
@@ -771,6 +775,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.no_peep    = no_peep;
         cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
@@ -884,6 +889,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_dce     = no_dce;
                         cfg.no_cse     = no_cse;
                         cfg.no_licm    = no_licm;
+                        cfg.no_peep    = no_peep;
                         cfg.fast       = fast;
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
@@ -962,6 +968,7 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.no_peep    = no_peep;
         cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;

@@ -41,6 +41,7 @@ static int x86_isel(const struct bir_module *M, const be_cfg_t *cfg,
     cpu_init(cm, bir);
     cm->ra = !cfg->no_ra;
     cm->fast = cfg->fast;
+    cm->peep = !cfg->no_peep;
     cm->feat = ((const cpu_opts_t *)o)->base ? 0u : cx_feat();
     if (cpu_emit(cm) != 0) { free(cm); return BE_EISEL; }
     /* A refused op leaves a hole, so don't write the object */

@@ -144,7 +144,8 @@ typedef struct {
     uint32_t  hst[CPU_HST_MAX];
     cpu_pmv_t pm[CPU_PMV_MAX];
     uint32_t  npm;
-    int       ra, fast;
+    int       ra, fast, peep;
+    uint8_t   use[BIR_MAX_INSTS];   /* readers of a value, 2 is two or more */
     uint32_t  feat;
 
     int       n_errs;

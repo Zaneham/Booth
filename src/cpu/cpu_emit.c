@@ -931,6 +931,233 @@ static void bfix(cpu_mod_t *X,uint32_t blk){
     ei32(X,0);
 }
 
+/* ---- Shorter code for the common ops ----
+ * The plain cases below bring every operand to rax and rcx and carry the
+ * answer home again. When the values already sit in registers these work on
+ * them where they are. Anything not covered returns 0 and goes the plain
+ * way. Encodings are from the Intel SDM volume 2 instruction pages. */
+
+static int hgp(const cpu_mod_t *X,uint32_t v){
+    uint8_t h;
+    if (BIR_VAL_IS_CONST(v)) return -1;
+    h=X->home[BIR_VAL_INDEX(v)];
+    return (h&RA_HREG) && !(h&RA_HXMM) ? h&15 : -1;
+}
+static int hxm(const cpu_mod_t *X,uint32_t v){
+    uint8_t h;
+    if (BIR_VAL_IS_CONST(v)) return -1;
+    h=X->home[BIR_VAL_INDEX(v)];
+    return (h&RA_HREG) && (h&RA_HXMM) ? h&15 : -1;
+}
+static int gsrc(cpu_mod_t *X,int tmp,uint32_t v){
+    int r=hgp(X,v);
+    if (r>=0) return r;
+    load_val(X,tmp,v); return tmp;
+}
+static int gdst(const cpu_mod_t *X,uint32_t ix){ int r=hgp(X,ix); return r>=0?r:X_RAX; }
+
+/* A constant that fits an immediate, as load_val would have read it. */
+static int gimm(const cpu_mod_t *X,uint32_t v,int32_t *out){
+    uint32_t c=BIR_VAL_INDEX(v); int64_t k;
+    if (!BIR_VAL_IS_CONST(v) || c>=X->M->num_consts || X->M->consts[c].kind!=BIR_CONST_INT) return 0;
+    k=X->M->consts[c].d.ival;
+    if (int_w(X,X->M->consts[c].type)==32) k=(int64_t)(int32_t)k;
+    if (k!=(int64_t)(int32_t)k) return 0;
+    *out=(int32_t)k; return 1;
+}
+
+/* [b]. r12 needs a SIB byte and r13 a displacement, table 2-2 there. */
+static void m_at(cpu_mod_t *X,int r,int b){
+    int d=(b&7)==5;
+    modrm(X,d?1:0,r,b);
+    if ((b&7)==4) eb(X,0x24);
+    if (d) eb(X,0);
+}
+static void lea_d(cpu_mod_t *X,int w,int r,int b,int32_t o){
+    if (w) rexw(X,r,b); else rexo(X,r,b);
+    eb(X,0x8D);modrm(X,2,r,b); if ((b&7)==4) eb(X,0x24);
+    ei32(X,o);
+}
+static void lea_x(cpu_mod_t *X,int w,int r,int b,int i,int sc){
+    int d=(b&7)==5;
+    uint8_t x=(uint8_t)(0x40|(w?8:0)|(r>=8?4:0)|(i>=8?2:0)|(b>=8?1:0));
+    if (x!=0x40) eb(X,x);
+    eb(X,0x8D);modrm(X,d?1:0,r,4);
+    eb(X,(uint8_t)((sc<<6)|((i&7)<<3)|(b&7)));
+    if (d) eb(X,0);
+}
+static void ss_m(cpu_mod_t *X,int w64,uint8_t op,int x,int b){
+    eb(X,w64?0xF2:0xF3);rexo(X,x,b);eb(X,0x0F);eb(X,op);m_at(X,x,b);
+}
+
+static int pp_int(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix){
+    uint32_t a=I->operands[0], b=I->operands[1];
+    int w=int_w(X,I->type)==64, d=gdst(X,ix), t=w?d:X_RAX, r;
+    int32_t k;
+    if (BIR_VAL_IS_CONST(a) && I->op!=BIR_SUB){ uint32_t s=a; a=b; b=s; }
+    if (BIR_VAL_IS_CONST(a)) return 0;
+    if (BIR_VAL_IS_CONST(b) && !gimm(X,b,&k)) return 0;
+    r=gsrc(X,X_RAX,a);
+    if (BIR_VAL_IS_CONST(b)){
+        if (I->op==BIR_MUL){
+            if (w) rexw(X,t,r); else rexo(X,t,r);
+            eb(X,0x69);modrm(X,3,t,r);ei32(X,k);
+        } else lea_d(X,w,t,r,I->op==BIR_SUB?(int32_t)(0u-(uint32_t)k):k);
+    } else {
+        int s=gsrc(X,X_RCX,b);
+        if (I->op==BIR_ADD) lea_x(X,w,t,r,s,0);
+        else {
+            mv_rr(X,X_RAX,r); t=X_RAX;
+            if (I->op==BIR_SUB){ if (w) rexw(X,s,t); else rexo(X,s,t); eb(X,0x29);modrm(X,3,s,t); }
+            else { if (w) rexw(X,t,s); else rexo(X,t,s); eb(X,0x0F);eb(X,0xAF);modrm(X,3,t,s); }
+        }
+    }
+    if (w) mv_rr(X,d,t);
+    else { rexw(X,d,X_RAX);eb(X,0x63);modrm(X,3,d,X_RAX); }
+    if (d==X_RAX) st_val(X,X_RAX,ix);
+    return 1;
+}
+
+static int pp_gep(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix){
+    int sz=pointee_sz(X,I->type), sc=sz==1?0:sz==2?1:sz==4?2:sz==8?3:-1, d=gdst(X,ix), b;
+    uint32_t fo=0; int32_t k;
+    if (BIR_VAL_IS_CONST(I->operands[0])) return 0;
+    if (bir_fgep(X->M,I,8,&fo)){
+        if (fo>0x7FFFFFFFu) return 0;
+        lea_d(X,1,d,gsrc(X,X_RAX,I->operands[0]),(int32_t)fo);
+    } else if (sc<0) return 0;
+    else if (BIR_VAL_IS_CONST(I->operands[1])){
+        if (!gimm(X,I->operands[1],&k) || k>0x0FFFFFFF || k<-0x0FFFFFFF) return 0;
+        lea_d(X,1,d,gsrc(X,X_RAX,I->operands[0]),k*sz);
+    } else {
+        b=gsrc(X,X_RAX,I->operands[0]);
+        lea_x(X,1,d,b,gsrc(X,X_RCX,I->operands[1]),sc);
+    }
+    if (d==X_RAX) st_val(X,X_RAX,ix);
+    return 1;
+}
+
+static int pp_ld(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix){
+    const bir_type_t *t; int b, d, w;
+    if (I->type>=X->M->num_types || ty_agg(X,I->type) || ty_half(X,I->type)) return 0;
+    if (BIR_VAL_IS_CONST(I->operands[0])) return 0;
+    t=&X->M->types[I->type]; w=t->kind==BIR_TYPE_PTR?64:(int)t->width;
+    b=gsrc(X,X_RAX,I->operands[0]);
+    if (t->kind==BIR_TYPE_FLOAT){
+        d=hxm(X,ix)>=0?hxm(X,ix):X_XMM0;
+        ss_m(X,w==64,0x10,d,b);
+        if (hxm(X,ix)<0) st_fval(X,X_XMM0,ix);
+        return 1;
+    }
+    d=gdst(X,ix); rexw(X,d,b);
+    if (w==64) eb(X,0x8B);
+    else if (w==16){ eb(X,0x0F);eb(X,0xBF); }
+    else if (w==8||w==1){ eb(X,0x0F);eb(X,0xBE); }
+    else eb(X,0x63);
+    m_at(X,d,b);
+    if (d==X_RAX) st_val(X,X_RAX,ix);
+    return 1;
+}
+
+static int pp_st(cpu_mod_t *X,const bir_inst_t *I){
+    uint32_t v=I->operands[0], vt=val_type(X,v); int w, b, r;
+    if (vt>=X->M->num_types || ty_agg(X,vt) || ty_half(X,vt)) return 0;
+    if (BIR_VAL_IS_CONST(v) || BIR_VAL_IS_CONST(I->operands[1])) return 0;
+    w=st_wid(X,I->operands[1],vt);
+    r=hxm(X,v);
+    if (r>=0){
+        if (X->M->types[vt].kind!=BIR_TYPE_FLOAT || X->M->types[vt].width!=w) return 0;
+        ss_m(X,w==64,0x11,r,gsrc(X,X_RCX,I->operands[1]));
+        return 1;
+    }
+    r=gsrc(X,X_RAX,v); b=gsrc(X,X_RCX,I->operands[1]);
+    if (w==16) eb(X,0x66);
+    if (w==64) rexw(X,r,b);
+    else if ((w==8||w==1) && r>=4 && r<8) eb(X,(uint8_t)(0x40|(b>=8)));   /* sil and dil want one */
+    else rexo(X,r,b);
+    eb(X,(w==8||w==1)?0x88:0x89); m_at(X,r,b);
+    return 1;
+}
+
+static int pp_flt(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix){
+    uint8_t op=(I->op==BIR_FADD)?0x58:(I->op==BIR_FSUB)?0x5C:(I->op==BIR_FMUL)?0x59:0x5E;
+    uint32_t a=I->operands[0], b=I->operands[1]; int w64=ty_f64(X,I->type), h=hxm(X,ix), d, s;
+    if (ty_half(X,I->type) || val_type(X,a)!=I->type || val_type(X,b)!=I->type) return 0;
+    s=hxm(X,b);
+    if (s<0){ s=X_XMM1; ld_fval(X,s,b,w64); }
+    d=(h<0 || (h==s && hxm(X,a)!=h))?X_XMM0:h;
+    ld_fval(X,d,a,w64);
+    eb(X,w64?0xF2:0xF3);rexo(X,d,s);eb(X,0x0F);eb(X,op);modrm(X,3,d,s);
+    if (d!=h) st_fval(X,d,ix);
+    return 1;
+}
+
+static int pp_op(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix){
+    if (!X->peep) return 0;
+    if (I->op==BIR_ADD || I->op==BIR_SUB || I->op==BIR_MUL) return pp_int(X,I,ix);
+    if (I->op==BIR_GEP) return pp_gep(X,I,ix);
+    if (I->op==BIR_LOAD) return pp_ld(X,I,ix);
+    if (I->op==BIR_STORE) return pp_st(X,I);
+    if (I->op==BIR_FADD || I->op==BIR_FSUB || I->op==BIR_FMUL || I->op==BIR_FDIV) return pp_flt(X,I,ix);
+    return 0;
+}
+
+static int icc(uint8_t p){
+    static const uint8_t t[]={
+        [BIR_ICMP_EQ]=XCC_E,[BIR_ICMP_NE]=XCC_NE,[BIR_ICMP_SLT]=XCC_L,[BIR_ICMP_SLE]=XCC_LE,
+        [BIR_ICMP_SGT]=XCC_G,[BIR_ICMP_SGE]=XCC_GE,[BIR_ICMP_ULT]=XCC_B,[BIR_ICMP_ULE]=XCC_BE,
+        [BIR_ICMP_UGT]=XCC_A,[BIR_ICMP_UGE]=XCC_AE };
+    return p<sizeof t?t[p]:XCC_NE;
+}
+
+/* An integer compare whose only reader is the branch right after it. The
+ * branch does the compare, so the 0 or 1 is never made. */
+static int pp_fuse(const cpu_mod_t *X,uint32_t ix,uint32_t end){
+    const bir_inst_t *I=&X->M->insts[ix];
+    return X->peep && I->op==BIR_ICMP && !(X->home[ix]&RA_HOIST) && ix+1u<end
+        && I[1].op==BIR_BR_COND && I[1].operands[0]==ix && X->use[ix]==1;
+}
+
+static void pp_uses(cpu_mod_t *X){
+    for (uint32_t i=0;i<X->M->num_insts;i++){
+        const bir_inst_t *I=&X->M->insts[i];
+        uint32_t n=(I->num_operands==BIR_OPERANDS_OVERFLOW)?I->operands[1]:I->num_operands;
+        for (uint32_t j=0;j<n;j++){
+            uint32_t v=bir_oper(X->M,I,j);
+            if (!BIR_VAL_IS_CONST(v) && v<X->M->num_insts && X->use[v]<2) X->use[v]++;
+        }
+    }
+}
+
+static int has_phi(const cpu_mod_t *X,uint32_t b){
+    const bir_block_t *B=&X->M->blocks[b];
+    return B->num_insts>0 && X->M->insts[B->first_inst].op==BIR_PHI;
+}
+static void jcc(cpu_mod_t *X,int cc,uint32_t to){ eb(X,0x0F);eb(X,(uint8_t)(0x80+cc)); bfix(X,to); }
+
+/* nxt is the block emitted after this one, which needs no jump to reach. */
+static void pp_br(cpu_mod_t *X,const bir_inst_t *I,uint32_t ix,uint32_t b0,uint32_t cur,uint32_t nxt){
+    uint32_t T=I->operands[1], E=I->operands[2], pad; int cc=XCC_NE; int32_t k;
+    if (ix>b0 && pp_fuse(X,ix-1u,ix+1u)){
+        const bir_inst_t *C=I-1; int a=gsrc(X,X_RAX,C->operands[0]), c;
+        cc=icc(C->subop);
+        if (gimm(X,C->operands[1],&k)){ rexw(X,0,a);eb(X,0x81);modrm(X,3,7,a);ei32(X,k); }
+        else { c=gsrc(X,X_RCX,C->operands[1]); rexw(X,c,a);eb(X,0x39);modrm(X,3,c,a); }
+    } else { int a=gsrc(X,X_RAX,I->operands[0]); rexw(X,a,a);eb(X,0x85);modrm(X,3,a,a); }
+    if (!has_phi(X,T) && (has_phi(X,E) || E==nxt)){
+        jcc(X,cc,T);
+        emit_phi_copies(X,E,cur); if (E!=nxt){ eb(X,0xE9); bfix(X,E); }
+    } else if (!has_phi(X,E)){
+        jcc(X,cc^1,E);
+        emit_phi_copies(X,T,cur); if (T!=nxt){ eb(X,0xE9); bfix(X,T); }
+    } else {
+        eb(X,0x0F);eb(X,(uint8_t)(0x80+(cc^1))); pad=X->codelen; ei32(X,0);
+        emit_phi_copies(X,T,cur); eb(X,0xE9); bfix(X,T);
+        pat32(X,pad,(int32_t)X->codelen-(int32_t)(pad+4u));
+        emit_phi_copies(X,E,cur); if (E!=nxt){ eb(X,0xE9); bfix(X,E); }
+    }
+}
+
 /* ---- A whole dot-product loop in one call ----
  * The routine adds up in a different order from the loop, so this needs
  * -ffast-math. */
@@ -1130,6 +1357,9 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
         for (uint32_t i=0;i<(ph?B->num_insts:rr.nhst);i++){ uint32_t ix=ph?B->first_inst+i:X->hst[i]; const bir_inst_t*I=&X->M->insts[ix];
         if (ph && (X->home[ix]&RA_HOIST)) continue;
         if (ty_bad(X,I)) continue;
+        if (pp_op(X,I,ix)) continue;
+        if (ph && pp_fuse(X,ix,B->first_inst+B->num_insts)) continue;
+        uint32_t nxt=(b+1<F->num_blocks)?(uint32_t)F->first_block+b+1u:BIR_VAL_NONE;
         switch(I->op){
         case BIR_GLOBAL_REF: x86_gref(X,I,ix); break;
         case BIR_PARAM: break; /* materialized once in the prologue (ld_arg), outside the thread loop */
@@ -1490,8 +1720,9 @@ static void cpu_func(cpu_mod_t *X,const bir_func_t *F){
             load_val(X,X_RAX,I->operands[1]); st_val(X,X_RAX,ix); break;
         case BIR_LANE_ID: mov_imm(X,X_RAX,0); st_val(X,X_RAX,ix); break;
         case BIR_ICMP: { load_val(X,X_RAX,I->operands[0]);load_val(X,X_RCX,I->operands[1]); rexw(X,X_RCX,X_RAX);eb(X,0x39);modrm(X,3,X_RCX,X_RAX); int cc; switch(I->subop){ case BIR_ICMP_EQ:cc=XCC_E;break; case BIR_ICMP_NE:cc=XCC_NE;break; case BIR_ICMP_SLT:cc=XCC_L;break; case BIR_ICMP_SLE:cc=XCC_LE;break; case BIR_ICMP_SGT:cc=XCC_G;break; case BIR_ICMP_SGE:cc=XCC_GE;break; case BIR_ICMP_ULT:cc=XCC_B;break; case BIR_ICMP_ULE:cc=XCC_BE;break; case BIR_ICMP_UGT:cc=XCC_A;break; case BIR_ICMP_UGE:cc=XCC_AE;break; default:cc=XCC_NE;break; } eb(X,0x0F);eb(X,(uint8_t)(0x90+cc));modrm(X,3,0,X_RAX); rexw(X,0,X_RAX);eb(X,0x0F);eb(X,0xB6);modrm(X,3,X_RAX,X_RAX); st_val(X,X_RAX,ix); break; }
-        case BIR_BR: { uint32_t cur=F->first_block+b; emit_phi_copies(X,I->operands[0],cur); eb(X,0xE9); bfix(X,I->operands[0]); break; }
+        case BIR_BR: { uint32_t cur=F->first_block+b; emit_phi_copies(X,I->operands[0],cur); if (X->peep && I->operands[0]==nxt) break; eb(X,0xE9); bfix(X,I->operands[0]); break; }
         case BIR_BR_COND: { uint32_t cur=F->first_block+b;
+            if (X->peep){ pp_br(X,I,ix,B->first_inst,cur,nxt); break; }
             load_val(X,X_RAX,I->operands[0]); rexw(X,0,X_RAX);eb(X,0x85);modrm(X,3,X_RAX,X_RAX); /* test cond */
             eb(X,0x0F);eb(X,0x84); uint32_t jefix=X->codelen; ei32(X,0); /* je -> false_pad (patched below) */
             emit_phi_copies(X,I->operands[1],cur); /* true edge */
@@ -1631,6 +1862,7 @@ void cpu_init(cpu_mod_t *X,const bir_module_t *M){ memset(X,0,sizeof(*X)); X->M=
 int cpu_emit(cpu_mod_t *X){
     if (cpu_ro(X)!=0) return -1;
     cpu_mark(X);
+    if (X->peep) pp_uses(X);
     for(uint32_t f=0;f<X->M->num_funcs;f++){
         if (X->live[f]) cpu_func(X,&X->M->funcs[f]);
         else X->func_off[f]=X->codelen;
