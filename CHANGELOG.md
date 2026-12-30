@@ -156,6 +156,9 @@ Booth — Changelog
   loads become 350
   (trxphxle, 2026-12-26)
 
+- #354: every kernel of a file can be called by name in an `--rv64` object,
+  not just the first (Kaan, 2026-12-27)
+
 ### Tenstorrent
 
 - #306: Tensix kernel stream fixes: `SEMWAIT` blocks the SFPU, the Dst offset

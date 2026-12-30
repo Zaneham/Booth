@@ -12,10 +12,22 @@ static void p32(FILE*f,uint32_t v){fputc((int)(v&0xff),f);fputc((int)((v>>8)&0xf
 static void p64(FILE*f,uint64_t v){p32(f,(uint32_t)v);p32(f,(uint32_t)(v>>32));}
 static void p16(FILE*f,unsigned v){fputc((int)(v&0xff),f);fputc((int)((v>>8)&0xff),f);}
 
-static const char *elf_nm(const cpu_mod_t *X, uint32_t i)
+static const char *elf_nm(const bir_module_t *M, uint32_t i)
 {
-    uint32_t o = X->M->funcs[i].name;
-    return o < X->M->string_len ? &X->M->strings[o] : "kernel";
+    uint32_t o = M->funcs[i].name;
+    return o < M->string_len ? &M->strings[o] : "kernel";
+}
+
+/* The name function i is exported under, or NULL if it gets no symbol.
+ * Overloaded kernels share a name, which only the first can have. */
+const char *cpu_ksym(const bir_module_t *M, uint32_t i)
+{
+    const char *n;
+    if (!cpu_expo(M, i)) return NULL;
+    n = elf_nm(M, i);
+    for (uint32_t k = 0; k < i; k++)
+        if (cpu_expo(M, k) && strcmp(elf_nm(M, k), n) == 0) return NULL;
+    return n;
 }
 
 static void elf_ro(const cpu_mod_t *X, FILE *f)
@@ -38,8 +50,10 @@ int cpu_elf(const cpu_mod_t *X, const char *path)
     FILE *f = fopen(path,"wb"); if(!f) return -1;
 
     uint32_t nk=0, st=1;
-    for (uint32_t i=0;i<nf;i++) if (cpu_expo(X->M,i)) nk++;
-    for (uint32_t i=0;i<nf;i++) if (cpu_expo(X->M,i)) st+=(uint32_t)strlen(elf_nm(X,i))+1u;
+    for (uint32_t i=0;i<nf;i++){
+        const char *kn=cpu_ksym(X->M,i);
+        if (kn){ nk++; st+=(uint32_t)strlen(kn)+1u; }
+    }
     for (int i=0;i<X->n_extsym;i++) st+=(uint32_t)strlen(X->extsym[i])+1u;
 
     /* ---- section-header string table ---- */
@@ -88,10 +102,11 @@ int cpu_elf(const cpu_mod_t *X, const char *path)
     p32(f,0);p32(f,0);p64(f,0);p64(f,0);
     p32(f,0);fputc(0x03,f);fputc(0,f);p16(f,6);p64(f,0);p64(f,0);
     for (uint32_t i=0;i<nf;i++){
-        if (!cpu_expo(X->M,i)) continue;
+        const char *kn=cpu_ksym(X->M,i);
+        if (!kn) continue;
         uint32_t end = (i+1<nf) ? X->func_off[i+1] : X->codelen;
         p32(f,sn);fputc(0x12,f);fputc(0,f);p16(f,1);p64(f,X->func_off[i]);p64(f,end-X->func_off[i]);
-        sn+=(uint32_t)strlen(elf_nm(X,i))+1u;
+        sn+=(uint32_t)strlen(kn)+1u;
     }
     for (int i=0;i<X->n_extsym;i++){
         p32(f,sn);fputc(0x10,f);fputc(0,f);p16(f,0);p64(f,0);p64(f,0);
@@ -100,7 +115,10 @@ int cpu_elf(const cpu_mod_t *X, const char *path)
 
     /* ---- .strtab ---- */
     fputc(0,f);
-    for (uint32_t i=0;i<nf;i++) if (cpu_expo(X->M,i)) fwrite(elf_nm(X,i),1,strlen(elf_nm(X,i))+1u,f);
+    for (uint32_t i=0;i<nf;i++){
+        const char *kn=cpu_ksym(X->M,i);
+        if (kn) fwrite(kn,1,strlen(kn)+1u,f);
+    }
     for (int i=0;i<X->n_extsym;i++) fwrite(X->extsym[i],1,strlen(X->extsym[i])+1u,f);
 
     /* ---- .rodata ---- */

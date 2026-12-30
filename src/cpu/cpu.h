@@ -154,5 +154,6 @@ void cpu_init(cpu_mod_t *X, const bir_module_t *M);
 int  cpu_emit(cpu_mod_t *X);
 int  cpu_expo(const bir_module_t *M, uint32_t fi);
 int  cpu_elf(const cpu_mod_t *X, const char *path);
+const char *cpu_ksym(const bir_module_t *M, uint32_t i);
 
 #endif /* BARRACUDA_CPU_H */

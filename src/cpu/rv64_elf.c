@@ -1,10 +1,11 @@
 /* rv64_elf.c -- ELF64 relocatable object for RV64. Same shape as cpu_elf.c:
- * the kernel as a global function symbol, libm calls as undefined globals
+ * each kernel as a global function symbol, libm calls as undefined globals
  * with .rela.text entries. Only the machine (EM_RISCV = 243), the ABI flag,
  * and the relocation type (R_RISCV_CALL_PLT = 19, the auipc/jalr pair) differ
  * from the x86 cousin. */
 
 #include "rv64.h"
+#include "cpu.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -15,8 +16,7 @@ static void p16(FILE*f,unsigned v){fputc((int)(v&0xff),f);fputc((int)((v>>8)&0xf
 int rv64_elf(const rv64_mod_t *V, const char *path)
 {
     FILE *f = fopen(path,"wb"); if(!f) return -1;
-    const char *kn = (V->M->num_funcs && V->M->funcs[0].name < V->M->string_len)
-                     ? &V->M->strings[V->M->funcs[0].name] : "kernel";
+    const bir_module_t *M = V->M;
 
     char shstr[64]={0}; uint32_t sh=1;
     uint32_t o_text=sh; memcpy(shstr+sh,".text",6);      sh+=6;
@@ -25,15 +25,14 @@ int rv64_elf(const rv64_mod_t *V, const char *path)
     uint32_t o_sym =sh; memcpy(shstr+sh,".symtab",8);    sh+=8;
     uint32_t o_str =sh; memcpy(shstr+sh,".strtab",8);    sh+=8;
 
-    char strt[RV_EXTSYM_MAX*RV_EXTSYM_LEN + 64]={0}; uint32_t st=1;
-    uint32_t s_k=st; size_t kl=strlen(kn); memcpy(strt+st,kn,kl+1); st+=(uint32_t)kl+1;
-    uint32_t s_ext[RV_EXTSYM_MAX];
-    for (int i=0;i<V->n_extsym;i++){
-        s_ext[i]=st; size_t l=strlen(V->extsym[i]);
-        memcpy(strt+st,V->extsym[i],l+1); st+=(uint32_t)l+1;
+    uint32_t nk=0, st=1;
+    for (uint32_t i=0;i<M->num_funcs;i++){
+        const char *kn=cpu_ksym(M,i);
+        if (kn){ nk++; st+=(uint32_t)strlen(kn)+1; }
     }
+    for (int i=0;i<V->n_extsym;i++) st+=(uint32_t)strlen(V->extsym[i])+1;
 
-    uint32_t nsym  = 2 + (uint32_t)V->n_extsym;
+    uint32_t nsym  = 1 + nk + (uint32_t)V->n_extsym;
     uint64_t relasz= (uint64_t)V->n_reloc*24;
     uint64_t symsz = (uint64_t)nsym*24;
 
@@ -54,17 +53,31 @@ int rv64_elf(const rv64_mod_t *V, const char *path)
     /* .rela.text: R_RISCV_CALL_PLT on each auipc, addend 0 */
     for (int i=0;i<V->n_reloc;i++){
         p64(f,V->reloc[i].off);
-        p64(f, ((uint64_t)(2+V->reloc[i].sym)<<32) | 19u);
+        p64(f, ((uint64_t)(1+nk+V->reloc[i].sym)<<32) | 19u);
         p64(f,0);
     }
 
     fwrite(shstr,1,(size_t)sh,f);
 
     p32(f,0);p32(f,0);p64(f,0);p64(f,0);
-    p32(f,s_k);fputc(0x12,f);fputc(0,f);p16(f,1);p64(f,0);p64(f,V->codelen);
-    for (int i=0;i<V->n_extsym;i++){ p32(f,s_ext[i]);fputc(0x10,f);fputc(0,f);p16(f,0);p64(f,0);p64(f,0); }
+    uint32_t s=1;
+    for (uint32_t i=0;i<M->num_funcs;i++){
+        const char *kn=cpu_ksym(M,i); if(!kn) continue;
+        uint32_t end=(i+1<M->num_funcs)?V->func_off[i+1]:V->codelen;
+        p32(f,s);fputc(0x12,f);fputc(0,f);p16(f,1);p64(f,V->func_off[i]);p64(f,end-V->func_off[i]);
+        s+=(uint32_t)strlen(kn)+1;
+    }
+    for (int i=0;i<V->n_extsym;i++){
+        p32(f,s);fputc(0x10,f);fputc(0,f);p16(f,0);p64(f,0);p64(f,0);
+        s+=(uint32_t)strlen(V->extsym[i])+1;
+    }
 
-    fwrite(strt,1,(size_t)st,f);
+    fputc(0,f);
+    for (uint32_t i=0;i<M->num_funcs;i++){
+        const char *kn=cpu_ksym(M,i);
+        if (kn) fwrite(kn,1,strlen(kn)+1,f);
+    }
+    for (int i=0;i<V->n_extsym;i++) fwrite(V->extsym[i],1,strlen(V->extsym[i])+1,f);
 
     p32(f,0);p32(f,0);p64(f,0);p64(f,0);p64(f,0);p64(f,0);p32(f,0);p32(f,0);p64(f,0);p64(f,0);                       /* [0] NULL */
     p32(f,o_text);p32(f,1);p64(f,6);p64(f,0);p64(f,text);p64(f,V->codelen);p32(f,0);p32(f,0);p64(f,4);p64(f,0);      /* [1] .text */
