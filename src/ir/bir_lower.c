@@ -13148,6 +13148,19 @@ static uint32_t apointee(lower_t *L, uint32_t base)
     return 0;
 }
 
+static uint32_t ataddr(lower_t *L, uint32_t arg)
+{
+    uint32_t obj = ND(L, arg)->first_child, t = 0;
+
+    if (obj && L->atdp < MAX_CDEP) {
+        L->atdp++;
+        t = arg_type(L, obj);
+        L->atdp--;
+    }
+    return t ? bir_type_ptr(L->M, bir_tunq(L->M, t), BIR_AS_GLOBAL)
+             : sbty(L, arg);
+}
+
 static uint32_t arg_type(lower_t *L, uint32_t arg)
 {
     const ast_node_t *a;
@@ -13182,6 +13195,8 @@ static uint32_t arg_type(lower_t *L, uint32_t arg)
 
         if (et) return et;
     }
+    if (a->type == AST_UNARY_PREFIX && a->d.oper.op == TOK_AMP)
+        return ataddr(L, arg);
     if (a->type == AST_MEMBER && a->first_child && L->atdp < MAX_CDEP) {
         uint32_t obj = a->first_child;
         uint32_t fld = ND(L, obj)->next_sibling;
@@ -13572,13 +13587,11 @@ static int isqb(lower_t *L, uint32_t ts, uint32_t a, binding_t *nb, int ntp)
     return hit;
 }
 
-static int tdopn(const binding_t *nb, int ntp, const char *tname)
+static uint32_t adcay(lower_t *L, uint32_t t)
 {
-    for (int b = 0; b < ntp; b++)
-        if (nb[b].is_type && !nb[b].fixed && nb[b].type == 0
-            && strcmp(nb[b].name, tname) == 0)
-            return 1;
-    return 0;
+    if (!t || t >= L->M->num_types
+        || L->M->types[t].kind != BIR_TYPE_ARRAY) return t;
+    return bir_type_ptr(L->M, L->M->types[t].inner, BIR_AS_GLOBAL);
 }
 
 static void tdty(lower_t *L, binding_t *nb, int ntp, const char *tname,
@@ -14090,14 +14103,10 @@ static int tdpar(lower_t *L, uint32_t pnn, binding_t *nb, int ntp,
         if (r > 0) { *aio = ai + 1; return 1; }
     }
     if (tname[0] && ai < na) {
-        uint32_t at = tpeel(L, arg_type(L, av[ai]), pn->d.oper.flags);
+        uint32_t at = arg_type(L, av[ai]);
 
-        if (at && at < L->M->num_types
-            && L->M->types[at].kind == BIR_TYPE_ARRAY
-            && !(pn->qualifiers & (QUAL_REF | QUAL_RREF))
-            && tdopn(nb, ntp, tname))
-            return 0;
-        tdty(L, nb, ntp, tname, at);
+        if (!(pn->qualifiers & (QUAL_REF | QUAL_RREF))) at = adcay(L, at);
+        tdty(L, nb, ntp, tname, tpeel(L, at, pn->d.oper.flags));
     }
     if (ai < na) *aio = ai + 1;
     return 1;
