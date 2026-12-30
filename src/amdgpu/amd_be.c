@@ -283,7 +283,8 @@ const be_desc_t be_amd = {
                | BE_F_BARRIER | BE_F_SCRATCH
                | BE_F_F16 | BE_F_F64 | BE_F_MFMA | BE_F_NOCALL
                | BE_F_BYTES | BE_F_REACH | BE_F_WIDE,
-    .prims     = BIR_PC_DIV | BIR_PC_TRANSC,
+    .prims     = BIR_PC_DIV | BIR_PC_TRANSC | BIR_PC_TANH
+               | BIR_PC_POW | BIR_PC_EXPM1 | BIR_PC_LOG1P,
     .opts_size = sizeof(amd_opts_t),
     .flags     = amd_flags,
     .parse     = amd_parse,

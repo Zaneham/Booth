@@ -79,6 +79,8 @@ iss308 rdna gfx1010 on emu disagrees with ptx
 iss308 turing sm75 on emu: the emulator: emulated, 2 problems
 iss308 wormhole kath refuses wormhole
 iss308m blackhole kath refuses blackhole
+iss308m cdna gfx90a on cpu: the front end refused dvmath
+iss308m rdna gfx1010 on cpu: the front end refused dvmath
 iss308m turing sm75 on cpu: the front end refused dvmath
 iss308m wormhole kath refuses wormhole
 iss324 ampere sm80 on emu: the emulator: emulated, 2 problems
