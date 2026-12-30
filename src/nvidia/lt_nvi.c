@@ -416,6 +416,13 @@ lt_nvstg(uint64_t *w, uint32_t ra, uint32_t rb, uint32_t off, uint32_t ty,
 }
 
 void
+lt_nvgen(uint64_t *w, int st)
+{
+    lt_nvput(w, 11u, 0u, st ? 0x985u : 0x980u);
+    if (!st) lt_nvput(w, 83u, 81u, 0u);
+}
+
+void
 lt_nvldg(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty,
          uint32_t ord)
 {

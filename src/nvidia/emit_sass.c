@@ -165,6 +165,7 @@ static const char *const saopn[NV_OP_COUNT] = {
     "NV_EXIT", "NV_MOV_F64_LIT", "NV_LEA_LOCAL", "NV_LEA_GLB", "NV_LEA_DSH",
     "NV_MOV_PK16", "NV_MMA", "NV_WLD", "NV_WST", "NV_WMMA",
     "NV_ASM", "NV_BARWARP", "NV_TRAP", "NV_CVTA_GLB", "NV_CVTA_LOC",
+    "NV_CVTA_SHR",
     "NV_CALL", "NV_ST_RETP", "NV_CVT_U32_U16", "NV_SETP_LT_S64", "NV_SETP_LE_S64",
     "NV_SETP_GT_S64", "NV_SETP_GE_S64", "NV_SETP_LT_U64", "NV_SETP_LE_U64", "NV_SETP_GT_U64",
     "NV_SETP_GE_U64", "NV_DIV_U64", "NV_DIV_S64", "NV_REM_U64", "NV_REM_S64",
@@ -2115,7 +2116,7 @@ static void salea(const nv_minst_t *I)
     safire(w, &x, 0u);
 }
 
-static void sacvl(const nv_minst_t *I)
+static void sacvl(const nv_minst_t *I, uint32_t at)
 {
     lt_nrw_t x;
     uint64_t w[2];
@@ -2130,9 +2131,9 @@ static void sacvl(const nv_minst_t *I)
     s = sasrc(I->op, &I->ops[1], SA_IMM0, 2u, &x);
     samsr(&x.wr, SA_TMP0, 2u);
     samsr(&x.rd, SA_TMP0, 2u);
-    lt_nvmovc(w, SA_TMP0, 0u, 0x020u);
+    lt_nvmovc(w, SA_TMP0, 0u, at);
     safire(w, &x, 0u);
-    lt_nvmovc(w, SA_TMP0 + 1u, 0u, 0x024u);
+    lt_nvmovc(w, SA_TMP0 + 1u, 0u, at + 4u);
     safire(w, &x, 0u);
     saad64(d, s, SA_TMP0, &x);
 }
@@ -2573,6 +2574,7 @@ static void samem(const nv_minst_t *I, int sp, int st)
     else if (sp == 2)        lt_nvldl(w, rv, ra, 0u, t);
     else if (st)         lt_nvstg(w, ra, rv, 0u, t, saord(0));
     else                 lt_nvldg(w, rv, ra, 0u, t, saord(0));
+    if (sp == 0 && I->flags != 0u) lt_nvgen(w, st);
     safire(w, &x, st ? 2u : 3u);
 }
 
@@ -2965,8 +2967,12 @@ static void samemc(const nv_minst_t *I)
     case NV_LEA_LOCAL:                  salea(I); return;
     case NV_LEA_GLB:                    saglb(I); return;
     case NV_LEA_DSH:                    sadsh(I); return;
+    case NV_CVTA_SHR:
+        if (I->flags != 0u) { sacvl(I, 0x018u); return; }
+        samov(I);
+        return;
     case NV_CVTA_GLB:                   samov(I); return;
-    case NV_CVTA_LOC:                   sacvl(I); return;
+    case NV_CVTA_LOC:                   sacvl(I, 0x020u); return;
     case NV_TRAP:                       satrap(); return;
     case NV_ATOM_ADD_U32: case NV_ATOM_AND_B32: case NV_ATOM_OR_B32:
     case NV_ATOM_XOR_B32: case NV_ATOM_XCHG_B32: saatom(I); return;

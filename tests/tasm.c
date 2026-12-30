@@ -366,3 +366,11 @@ static void asm23(void)
     PASS();
 }
 TH_REG("asm", 23, "m16n8k8 tf32 reaches SASS as HMMA", asm23)
+
+static void asm24(void)
+{
+    CHEQ(aptx(ldm2), 0);
+    CHNE(strstr(code, "cvta.shared.u64 %rd"), NULL);
+    PASS();
+}
+TH_REG("asm", 24, "asm gets a shared pointer as a generic one", asm24)

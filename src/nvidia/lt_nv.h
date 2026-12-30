@@ -330,6 +330,7 @@ void lt_nvf2i(uint64_t *w, uint32_t d, uint32_t s, uint32_t sgn, uint32_t dsz,
               uint32_t ssz);
 void lt_nvstg(uint64_t *w, uint32_t ra, uint32_t rb, uint32_t off, uint32_t ty,
               uint32_t ord);
+void lt_nvgen(uint64_t *w, int st);
 void lt_nvldg(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty,
               uint32_t ord);
 void lt_nvldl(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty);

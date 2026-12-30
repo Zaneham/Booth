@@ -8071,3 +8071,34 @@ static void rpi402(void)
     PASS();
 }
 TH_REG("rpi", 402, "a kernel that grows spares the next one", rpi402)
+
+static const char *const RPI404 =
+    "__global__ void k(const int *a, int *o, int n){ __shared__ int s[64];\n"
+    "  int t = threadIdx.x; const int z[4] = {7, 8, 9, 10}; s[t] = t; __syncthreads();\n"
+    "  const int *p = t < n ? a + t : t < 9 ? z : s; int x = 0;\n"
+    "  for (int i = 0; i < n; i++) x += p[i & 3];\n"
+    "  o[t] = x; }\n";
+
+static void rpi404(void)
+{
+    const char *p = rpi_ptx(RPI404, "rpi404");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "cvta.local.u64"), 1);
+    CHEQ(rpict(p, "cvta.shared.u64"), 1);
+    CHEQ(rpict(p, "\tld.u32"), 1);
+    CHEQ(rpict(p, "ld.global."), 0);
+    PASS();
+}
+TH_REG("rpi", 404, "a pointer to any memory loads as generic", rpi404)
+
+static void rpi405(void)
+{
+    const char *p = rpi_sass(RPI404, "rpi405");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "NV_LD_GLB_U32"), 1);
+    CHEQ(rpict(p, "7980 "), 1);
+    PASS();
+}
+TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)

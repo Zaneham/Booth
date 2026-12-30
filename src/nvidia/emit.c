@@ -820,7 +820,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "ld.global%s ", tsuf);
+        nv_apnd(nv, "ld%s%s ", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", [");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, "]");
         break;
@@ -840,7 +840,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_ST_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "st.global%s [", tsuf);
+        nv_apnd(nv, "st%s%s [", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, "], ");
         em_opnd(nv, &I->ops[1]);
         break;
@@ -1000,9 +1000,10 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         em_opnd(nv, &I->ops[1]);
         break;
     }
-    case NV_CVTA_GLB: case NV_CVTA_LOC:
+    case NV_CVTA_GLB: case NV_CVTA_LOC: case NV_CVTA_SHR:
         nv_apnd(nv, "cvta.%s.u64 ",
-                I->op == NV_CVTA_GLB ? "global" : "local");
+                I->op == NV_CVTA_GLB ? "global"
+              : I->op == NV_CVTA_LOC ? "local" : "shared");
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]);
         break;

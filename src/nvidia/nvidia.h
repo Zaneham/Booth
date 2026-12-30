@@ -177,6 +177,7 @@ typedef enum {
     NV_TRAP,          /* trap; */
     NV_CVTA_GLB,
     NV_CVTA_LOC,
+    NV_CVTA_SHR,
     NV_CALL,
     NV_ST_RETP,
     NV_CVT_U32_U16,
