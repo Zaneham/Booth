@@ -252,7 +252,7 @@ void lfortran_gpu_launch(lfortran_gpu_ctx *ctx, lfortran_gpu_kernel *k,
     rc = bc_dispatch(&ctx->dev, &k->k,
                      (uint32_t)grid[0],  (uint32_t)grid[1],  (uint32_t)grid[2],
                      (uint32_t)block[0], (uint32_t)block[1], (uint32_t)block[2],
-                     karg, hk + 18u);
+                     0, karg, hk + 18u);
     if (rc != BC_RT_OK) lf_die("bc_dispatch", rc);
 
     /* bc_dispatch is synchronous, so results are ready. Copy each output

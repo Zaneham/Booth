@@ -49,8 +49,8 @@ static void bkd04(void)
 {
     const uint32_t all =
         BE_F_SIMT | BE_F_SCALAR | BE_F_ATOMIC | BE_F_SHARED |
-        BE_F_WARP | BE_F_MFMA | BE_F_BARRIER | BE_F_DIV |
-        BE_F_SCRATCH | BE_F_TRANSC | BE_F_F16 | BE_F_F64 |
+        BE_F_WARP | BE_F_MFMA | BE_F_BARRIER |
+        BE_F_SCRATCH | BE_F_F16 | BE_F_F64 |
         BE_F_BF16 | BE_F_MULTIOUT | BE_F_NOCALL | BE_F_BYTES | BE_F_REACH |
         BE_F_WIDE | BE_F_ANYCFG | BE_F_SIGN;
     for (uint32_t i = 0; be_list[i] != NULL && i < 64; i++) {
@@ -140,11 +140,11 @@ TH_REG("bkd", 8, "flags parse", bkd08)
  * Backends own their flags now, so --help can fall behind without
  * anything in the driver noticing. */
 
-static char be_hbuf[TH_BUFSZ];
+static char be_hbuf[TH_BUFSZ * 2];
 
 static void bkd09(void)
 {
-    th_run(BC_BIN " --help", be_hbuf, TH_BUFSZ);
+    th_run(BC_BIN " --help", be_hbuf, (int)sizeof be_hbuf);
     for (uint32_t i = 0; be_list[i] != NULL && i < 64; i++) {
         if (be_list[i]->flags == NULL) continue;
         for (uint32_t a = 0; be_list[i]->flags[a] != NULL; a++) {

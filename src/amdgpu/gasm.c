@@ -20,6 +20,7 @@ enum { B_NONE, B_DESC, B_ARGS };
 enum { T_OFF, T_S, T_V, T_SPEC, T_IMM, T_FLT, T_SYM };
 enum { X_NONE, X_E32, X_E64 };
 enum { R_NONE, R_LO, R_HI };
+enum { M_NEG = 1, M_ABS = 2 };
 
 typedef struct {
     uint32_t name, len, ix, fn, line;
@@ -34,7 +35,7 @@ typedef struct {
 } yker_t;
 
 typedef struct {
-    uint8_t  k, n, rel;
+    uint8_t  k, n, rel, mod;
     uint16_t reg;
     int32_t  imm;
     uint32_t sym;
@@ -313,6 +314,22 @@ static int tsym(const char *s, uint32_t n, yopn_t *o)
     return o->sym != 0;
 }
 
+static int oper(yopn_t *o);
+
+static int omod(yopn_t *o)
+{
+    uint8_t m = 0;
+
+    if (*G.p == '-') { m |= M_NEG; G.p++; }
+    if (*G.p == '|') { m |= M_ABS; G.p++; }
+    if (!oper(o)) return 0;
+    if ((m & M_ABS) && !lit('|')) return gerr("expected '|' to close the one before the register");
+    if ((o->k != T_V && o->k != T_S) || o->mod != 0)
+        return gerr("only a register can be written -v1 or |v1|");
+    o->mod = m;
+    return 1;
+}
+
 static int oper(yopn_t *o)
 {
     const char *s;
@@ -322,6 +339,8 @@ static int oper(yopn_t *o)
 
     memset(o, 0, sizeof *o);
     sp();
+    if (*G.p == '|' || (*G.p == '-' && (G.p[1] == 'v' || G.p[1] == 's' || G.p[1] == '|')))
+        return omod(o);
     if (*G.p == '-' || (*G.p >= '0' && *G.p <= '9')
         || (*G.p == '.' && G.p[1] >= '0' && G.p[1] <= '9')) {
         if (!numb(&v, &flt)) return 0;
@@ -414,6 +433,7 @@ static int fitk(const yopn_t *o, char c)
 
 static int fitw(const yopn_t *o, uint32_t at, uint8_t w)
 {
+    if (o->k == T_SPEC && o->n == 2 && o->imm == AMD_SPEC_VCC && G.txt != NULL) return 1;
     if (o->k == T_SPEC && o->n != 0 && o->n != w)
         return gerr("operand %u should be %s here", (unsigned)at,
                     o->imm == AMD_SPEC_VCC ? (w == 2 ? "vcc" : "vcc_lo")
@@ -443,6 +463,10 @@ static int bind(minst_t *mi, const char *sig, const yopn_t *o, uint32_t n, const
         if (!fitw(&o[i], i + 1, w[i])) return 0;
         if (o[i].k == T_FLT && !amd_o32(mi->op))
             return gerr("operand %u is not 32 bits wide, so a float cannot be read there", (unsigned)i + 1);
+        if (o[i].mod != 0 && (!amd_fmod(mi->op) || i < mi->num_defs || i - mi->num_defs > 2))
+            return gerr("operand %u is not a float source, so it takes no - or | |", (unsigned)i + 1);
+        if (o[i].mod & M_NEG) mi->flags |= (uint16_t)(AMD_FLAG_NEG0 << (i - mi->num_defs));
+        if (o[i].mod & M_ABS) mi->flags |= (uint16_t)(AMD_FLAG_ABS0 << (i - mi->num_defs));
         m->kind    = kind[o[i].k];
         m->nreg    = o[i].k == T_SPEC ? 0 : o[i].n;
         m->reg_num = o[i].reg;
@@ -513,7 +537,9 @@ static int gflat(minst_t *mi, uint8_t fmt, const yopn_t *o, uint32_t n, const ym
 {
     int atom = mi->op >= AMD_GLOBAL_ATOMIC_ADD && mi->op <= AMD_GLOBAL_ATOMIC_CMPSWAP;
     int stor = mi->op == AMD_GLOBAL_STORE_DWORD || mi->op == AMD_GLOBAL_STORE_DWORDX2
-            || mi->op == AMD_SCRATCH_STORE_DWORD || mi->op == AMD_FLAT_STORE_DWORD;
+            || mi->op == AMD_SCRATCH_STORE_DWORD || mi->op == AMD_FLAT_STORE_DWORD
+            || mi->op == AMD_GLOBAL_STORE_BYTE || mi->op == AMD_GLOBAL_STORE_SHORT
+            || mi->op == AMD_SCRATCH_STORE_BYTE || mi->op == AMD_SCRATCH_STORE_SHORT;
     int rtn = !stor && (!atom || m->glc);
     uint8_t w[4], v[4] = { 0, 0, 0, 0 };
     char sig[5];
@@ -607,11 +633,13 @@ static const char *sigof(uint16_t op, uint8_t fmt, int e64)
         return e64 ? "vxx" : "vxv";
     case AMD_FMT_VOPC: return e64 ? "mxx" : "xv";
     case AMD_FMT_VOP3:
+        if (op == AMD_V_DIV_SCALE_F32) return "vmxxx";
         return op == AMD_V_MUL_LO_U32 || op == AMD_V_MUL_HI_U32 || op == AMD_V_BCNT_U32_B32
              ? "vxx" : "vxxx";
     case AMD_FMT_VOP3P_MAI: return "vxxx";
     case AMD_FMT_DS:
         return op == AMD_DS_READ_B32 || op == AMD_DS_SWIZZLE_B32 || op == AMD_DS_WRITE_B32
+            || (op >= AMD_DS_READ_U8 && op <= AMD_DS_WRITE_B16)
              ? "vv" : "vvv";
     default: return "";
     }
@@ -658,6 +686,7 @@ static int gvop(minst_t *mi, uint8_t fmt, int suf, yopn_t *o, uint32_t n)
     if (fmt == AMD_FMT_VOPC && e64) w[0] = m;
     if (e64) mi->flags |= AMD_FLAG_E64;
     mi->num_defs = fmt != AMD_FMT_VOPC || e64;
+    if (mi->op == AMD_V_DIV_SCALE_F32) mi->num_defs = 2;
     return bind(mi, sigof(mi->op, fmt, e64), o, n, w) && push(mi);
 }
 
@@ -761,7 +790,8 @@ static int ginst(const char *s, uint32_t n)
         || fmt == AMD_FMT_VOP3P_MAI)
         return gvop(&mi, fmt, suf, o, no);
     for (uint32_t i = 0; i < MINST_MAX_OPS; i++) w[i] = amd_opw(G.A, &mi, i);
-    mi.num_defs = fmt != AMD_FMT_SOPC && mi.op != AMD_S_SETPC_B64 && mi.op != AMD_DS_WRITE_B32;
+    mi.num_defs = fmt != AMD_FMT_SOPC && mi.op != AMD_S_SETPC_B64 && mi.op != AMD_DS_WRITE_B32
+               && mi.op != AMD_DS_WRITE_B8 && mi.op != AMD_DS_WRITE_B16;
     if (!bind(&mi, sigof(mi.op, fmt, 0), o, no, w)) return 0;
     if (fmt == AMD_FMT_SMEM && !rangk(fmt, mi.operands[2].imm)) return 0;
     if (fmt == AMD_FMT_DS) {

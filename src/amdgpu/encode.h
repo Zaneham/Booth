@@ -49,6 +49,7 @@ void     amd_kdreg(const mfunc_t *F, amd_kernel_descriptor_t *kd);
 
 extern const uint32_t amd_flt[9];
 int     amd_o32(uint16_t op);
+int     amd_fmod(uint16_t op);
 uint8_t amd_opw(const amd_module_t *A, const minst_t *mi, uint32_t k);
 
 extern const char *const amd_kinds[];
