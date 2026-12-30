@@ -481,3 +481,19 @@ static void asm30(void)
     PASS();
 }
 TH_REG("asm", 30, "a synced shuffle or vote gathers the warp", asm30)
+
+static void asm31(void)
+{
+    CHEQ(asas("__global__ void k(int *o, int n){ int id = threadIdx.x, s = 0, w = 0;\n"
+              "  for (int a = 0; a < 9; a++) { int b = 0;\n"
+              "    while (b < 7) { int h = (id * 31 + a * 17 + b * 5) % n; s += h;\n"
+              "      if (h == 1) { w += 100; break; }\n"
+              "      if (h == 3) { w += 7; goto out; }\n"
+              "      if (h == 4) { w += 9; goto next; }\n"
+              "      b++; }\n"
+              "    s += 11 * b;\n"
+              "next: s = s * 3 + a; }\n"
+              "out: o[id] = s * 2 + w; }\n"), 0);
+    PASS();
+}
+TH_REG("asm", 31, "an inner loop may leave its outer loop too", asm31)

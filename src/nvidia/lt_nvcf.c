@@ -541,7 +541,7 @@ static uint32_t lexit(const lt_ncf_t *c, uint32_t h)
     return j;
 }
 
-static uint32_t flood(lt_ncf_t *c, uint32_t h, uint32_t j)
+static uint32_t flood(lt_ncf_t *c, uint32_t h, uint32_t j, int part)
 {
     assert(c != NULL);
     assert(h < c->nbb && j < c->nbb);
@@ -557,8 +557,10 @@ static uint32_t flood(lt_ncf_t *c, uint32_t h, uint32_t j)
 
                 if (t >= c->nbb || t == j || lone(c, t)) continue;
                 if (bshas(&c->lb[h], t) || bshas(&c->tmp, t)) continue;
-                if (!bshas(&c->dom[t], h) || c->tk[t] == (uint8_t)TEXIT)
+                if (!bshas(&c->dom[t], h) || c->tk[t] == (uint8_t)TEXIT) {
+                    if (part != 0) continue;
                     return LT_NV_NOIX;
+                }
                 bsadd(&c->tmp, t);
                 ch = 1u;
             }
@@ -568,9 +570,19 @@ static uint32_t flood(lt_ncf_t *c, uint32_t h, uint32_t j)
     return bspop(&c->tmp);
 }
 
+static int meets(const lt_ncf_t *c, uint32_t h, uint32_t j)
+{
+    assert(c != NULL);
+    assert(h < c->nbb && j < c->nbb);
+
+    if (!reach(c, j) || bshas(&c->lb[h], j) || !bshas(&c->dom[j], h)) return 0;
+    if (c->idom[j] >= c->nbb || !bshas(&c->lb[h], c->idom[j])) return 0;
+    return nfwd(c, j) >= 2u;
+}
+
 static uint32_t ljoin(lt_ncf_t *c, uint32_t h)
 {
-    uint32_t best = LT_NV_BEXIT, bn = LT_NV_NOIX;
+    uint32_t best = LT_NV_BEXIT, bn = LT_NV_NOIX, bw = 0u;
 
     assert(c != NULL);
     assert(h < c->nbb);
@@ -578,14 +590,22 @@ static uint32_t ljoin(lt_ncf_t *c, uint32_t h)
     for (uint32_t j = 0; j < c->nbb; j++) {
         uint32_t n;
 
-        if (!reach(c, j) || bshas(&c->lb[h], j) || !bshas(&c->dom[j], h))
-            continue;
-        if (c->idom[j] >= c->nbb || !bshas(&c->lb[h], c->idom[j])) continue;
-        if (nfwd(c, j) < 2u) continue;
-        n = flood(c, h, j);
+        if (!meets(c, h, j)) continue;
+        n = flood(c, h, j, 0);
         if (n < bn) { bn = n; best = j; }
     }
-    if (best < c->nbb) (void)flood(c, h, best);
+    if (best < c->nbb) {
+        (void)flood(c, h, best, 0);
+        return best;
+    }
+    for (uint32_t j = 0; j < c->nbb; j++) {
+        uint32_t w;
+
+        if (!meets(c, h, j)) continue;
+        w = nfwd(c, j);
+        if (w > bw) { bw = w; best = j; }
+    }
+    if (best < c->nbb) (void)flood(c, h, best, 1);
     return best;
 }
 
