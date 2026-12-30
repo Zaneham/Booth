@@ -2225,3 +2225,28 @@ static void iss308(void)
     PASS();
 }
 TH_REG("iss", 308, "#308 plain bodies give the right answers", iss308)
+
+static void iss459(void)
+{
+    static const char *const want[] = {
+        "= p2 == -2;", "= p2 > -5;", "= p2 / -2;", "= -9 >> v", " + (-1);",
+        "as_type<float>(-1082130432)", "as_type<float>((-2147483647 - 1))",
+        "= p1 < 4294967280;", "= p1 / 4026531840;", "= p1 % 4026531840;",
+        "= 4026531840 >> v", "= p1 * 4026531841;", "= p1 / 4294967280;",
+        "= p1 < 2147483648;", " + (4294967295);", " + (255);", "= p1 < -3;",
+        "as_type<float>(255)"
+    };
+    FILE *f;
+    size_t n;
+
+    CHEQ(th_run(BC_BIN " --metal tests/iss459.cu -o build/iss459.metal", obuf, TH_BUFSZ), 0);
+    f = fopen("build/iss459.metal", "rb");
+    CHECK(f != NULL);
+    n = fread(obuf, 1, TH_BUFSZ - 1, f);
+    fclose(f);
+    obuf[n] = '\0';
+    for (int i = 0; i < 18; i++)
+        CHECK(strstr(obuf, want[i]) != NULL);
+    PASS();
+}
+TH_REG("iss", 459, "Metal constants keep their sign", iss459)

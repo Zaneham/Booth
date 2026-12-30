@@ -139,6 +139,8 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         }
     }
 
+    const int sign = be_active() != NULL
+                  && (be_active()->feats & BE_F_SIGN) != 0;
     {
         const be_desc_t *pb = be_active();
         if (bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
@@ -152,14 +154,14 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
     if (!cfg->no_sroa)    bir_sroa(bir);
     if (!cfg->no_mem2reg) bir_mem2reg(bir);
     (void)bir_asfix(bir);
-    if (!cfg->no_cfold)   bir_cfold(bir);
+    if (!cfg->no_cfold)   bir_cfold(bir, sign);
     if (!cfg->no_dce)     bir_dce(bir);
     if (cfg->wide >= 0 ? cfg->wide
         : (be_active() != NULL && (be_active()->feats & BE_F_WIDE) != 0)) {
         rc = bir_wide(bir, be_active() != NULL
                            && (be_active()->feats & BE_F_WIDE) != 0);
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
-        if (!cfg->no_cfold) bir_cfold(bir);
+        if (!cfg->no_cfold) bir_cfold(bir, sign);
         if (!cfg->no_dce)   bir_dce(bir);
     }
     {
@@ -171,7 +173,7 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
             return rc != BC_OK ? rc : BC_ERR_VERIFY;
         }
         if (pn > 0) {
-            if (!cfg->no_cfold) bir_cfold(bir);
+            if (!cfg->no_cfold) bir_cfold(bir, sign);
             if (!cfg->no_dce)   bir_dce(bir);
         }
     }

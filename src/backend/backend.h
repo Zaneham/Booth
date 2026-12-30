@@ -63,6 +63,7 @@ typedef enum {
 #define BE_F_REACH      (1u << 16)
 #define BE_F_WIDE       (1u << 17)
 #define BE_F_ANYCFG     (1u << 18)
+#define BE_F_SIGN       (1u << 19)  /* a folded constant keeps its sign */
 
 /* ---- Options storage ----
  * Each backend gets one fixed slot for whatever its flags set. Sized at
