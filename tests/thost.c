@@ -421,3 +421,23 @@ static void hst26(void)
     PASS();
 }
 TH_REG("hst", 26, "a functor's operator() registers its kernel", hst26)
+
+static void hst27(void)
+{
+    FILE *f = fopen("tests/hst27.cu", "wb");
+
+    CHECK(f != NULL);
+    fputs("#include <cuda_runtime.h>\n"
+          "__global__ void quiet(int *o) { o[0] = 1; }\n"
+          "__global__ void loud(int *o) { o[0] = 2; }\n"
+          "const void *who(void) { return (const void *)quiet; }\n"
+          "void go(int *o) { loud<<<1, 1>>>(o); }\n", f);
+    fclose(f);
+    CHECK(emit("tests/hst27.cu", "tests/hst27.cpp"));
+    CHECK(strstr(hbuf, "\"quiet\"") != NULL);
+    CHECK(strstr(hbuf, "\"loud\"") != NULL);
+    remove("tests/hst27.cpp");
+    remove("tests/hst27.cu");
+    PASS();
+}
+TH_REG("hst", 27, "a kernel launched by address is registered", hst27)

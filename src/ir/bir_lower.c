@@ -2295,6 +2295,7 @@ static int tguess(const binding_t *nb, int ntp);
 static int tmang(lower_t *L, const char *cname, int slot,
                  char *out, size_t oz);
 static uint32_t tpeel(const lower_t *L, uint32_t t, int dep);
+static uint32_t adcay(lower_t *L, uint32_t t);
 static int cfold(lower_t *L, uint32_t node, cval_t *out);
 static uint32_t pdfn(const lower_t *L, uint32_t p);
 static int cfrun(lower_t *L, uint32_t st, cval_t *out, int *don);
@@ -12384,8 +12385,11 @@ static void lfbody(lower_t *L, uint32_t func_def,
                 snprintf(t->name, sizeof(t->name), "%s", tn);
                 t->is_type = 1;
                 t->type = b->pk_t[k];
-                param_types[np] = rtype(L, pt_type_n, pdepth, p_cuda);
-                pbase[np] = param_types[np];
+                pbase[np] = adcay(L, rtype(L, pt_type_n, pdepth, p_cuda));
+                param_types[np] = pbase[np];
+                if (aggt(L, pbase[np]) && !(cuda_flags & CUDA_GLOBAL))
+                    param_types[np] = bir_type_ptr(L->M, pbase[np],
+                                                   BIR_AS_PRIVATE);
                 L->nbindings = svb;
                 pk_nm(L->pnms[np], sizeof(L->pnms[0]), base, k);
                 np++;
@@ -13997,6 +14001,7 @@ static int tdpk(lower_t *L, const ast_node_t *pn, const char *tname,
 
     while (ai < na && nb[b].npk < MAX_PKELM) {
         uint32_t at = tpeel(L, arg_type(L, av[ai]), pn->d.oper.flags);
+        if (!(pn->qualifiers & (QUAL_REF | QUAL_RREF))) at = adcay(L, at);
         if (!at) return 0;
         nb[b].pk_t[nb[b].npk++] = at;
         ai++;
@@ -15754,7 +15759,7 @@ static int sfval(lower_t *L, uint32_t node, uint32_t tt)
     char     cname[128];
     int      hit = 0;
 
-    if (!ta || ND(L, ta)->type != AST_TEMPLATE_ARGS) return 0;
+    if (ta ? ND(L, ta)->type != AST_TEMPLATE_ARGS : !tt) return 0;
     if (L->fdep >= MAX_FWD) return 0;
     get_text(L, node, cname, sizeof cname);
     if (!find_template(L, cname)) return 0;

@@ -1133,6 +1133,19 @@ static void obody(const hg_in_t *in)
     if (cur < in->slen) ogap(in, cur, in->slen);
 }
 
+static int kdup(const hg_in_t *in, const char *nm)
+{
+    uint32_t n = 0u;
+
+    for (uint32_t i = 0; i < NK; i++) {
+        uint32_t l = in->toks[KS[i].nmt].len;
+
+        if (KS[i].decl || (size_t)l != strlen(nm)) continue;
+        if (memcmp(ttx(in, KS[i].nmt), nm, l) == 0) n++;
+    }
+    return n > 1u;
+}
+
 static int hgmap(const hg_in_t *in)
 {
     uint32_t n = bir_nlnch();
@@ -1142,6 +1155,19 @@ static int hgmap(const hg_in_t *in)
 
         if (!bir_lnch(i, &base, &sym, &targ)) continue;
         if (smget(sym, base, targ) >= HG_MAXK) {
+            (void)be_fail(BC_E622, in->file, (unsigned)HG_MAXK);
+            return 1;
+        }
+    }
+    for (uint32_t i = 0; i < NK; i++) {
+        const token_t *t = &in->toks[KS[i].nmt];
+        char           nm[HG_NAME];
+
+        if (KS[i].tmpl || KS[i].decl || t->len >= sizeof nm) continue;
+        memcpy(nm, ttx(in, KS[i].nmt), t->len);
+        nm[t->len] = '\0';
+        if (kdup(in, nm)) continue;
+        if (smget(nm, nm, "") >= HG_MAXK) {
             (void)be_fail(BC_E622, in->file, (unsigned)HG_MAXK);
             return 1;
         }

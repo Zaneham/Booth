@@ -8274,3 +8274,34 @@ static void rpi414(void)
     PASS();
 }
 TH_REG("rpi", 414, "an int against a float compares as floats", rpi414)
+
+static void rpi415(void)
+{
+    const char *p = rpi_ptx(
+        "template <typename T> static __global__ void kern(const void *v, T *o){ o[threadIdx.x] = (T)1; }\n"
+        "template <typename T> static void row(const void *v, T *o, int n){ kern<<<n, 32>>>(v, o); }\n"
+        "template <typename T> using fn_t = void (*)(const void *, T *, int);\n"
+        "typedef fn_t<float> ff_t; typedef fn_t<__half> fh_t;\n"
+        "ff_t getf(int t){ switch (t) { case 1: return row; default: return nullptr; } }\n"
+        "fh_t geth(int t){ switch (t) { case 1: return row; default: return nullptr; } }\n", "rpi415");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, ".entry kern"), 2);
+    PASS();
+}
+TH_REG("rpi", 415, "a returned template launches its kernel", rpi415)
+
+static void rpi416(void)
+{
+    const char *p = rpi_ptx(
+        "template <typename... A> __device__ float first(A... a){ return get(a...); }\n"
+        "__device__ float get(float *p, int n){ return p[n]; }\n"
+        "template <typename... A> __device__ void sink(A&&...) {}\n"
+        "__global__ void m(float *o){ float t[2] = {5, 7}; double d[1]; float s[1];\n"
+        "  sink(o, s, t, d); o[0] = first(t, 1); }\n", "rpi416");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.local.u64"), 0);
+    PASS();
+}
+TH_REG("rpi", 416, "an array goes into a pack as a pointer", rpi416)
