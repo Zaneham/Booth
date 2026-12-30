@@ -7965,6 +7965,39 @@ static void rpi396(void)
 }
 TH_REG("rpi", 396, "a loop with two breaks meets again after both", rpi396)
 
+static void rpi397(void)
+{
+    const char *p = rpi_ptx(
+        "constexpr int N = 4242;\n"
+        "template<int I> struct T { int v = I * 2; int x[2] = {0}; };\n"
+        "struct S { int p = N; int q, r = 1717; float f{2.5f}; T<3131> t; };\n"
+        "__global__ void k(int *o){ int i = threadIdx.x; S a, b[2], c = {5}; T<9> z;\n"
+        "  z.x[i & 1] += i;\n"
+        "  o[i] = a.p; o[i + 1] = b[1].r; o[i + 2] = c.t.v; o[i + 3] = z.x[0];\n"
+        "  o[i + 4] = (int)sizeof(S); }\n", "rpi397");
+
+    CHNE(p, NULL);
+    CHNE(strstr(p, ", 4242;"), NULL);
+    CHNE(strstr(p, ", 1717;"), NULL);
+    CHNE(strstr(p, ", 6262;"), NULL);
+    CHNE(strstr(p, ", 28;"), NULL);
+    CHECK(rpict(p, "st.local.u32") >= 2);
+    PASS();
+}
+TH_REG("rpi", 397, "a struct's default member values are written", rpi397)
+
+static void rpi398(void)
+{
+    const char *p = rpi_ptx("int g(int);\n"
+        "struct S { int v = g(3); };\n"
+        "__global__ void k(int *o){ S s; o[0] = s.v; }\n", "rpi398");
+
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "a member default Booth cannot fold"), NULL);
+    PASS();
+}
+TH_REG("rpi", 398, "a default Booth cannot fold is refused", rpi398)
+
 static void rpi399(void)
 {
     static char src[1 << 15];

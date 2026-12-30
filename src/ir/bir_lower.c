@@ -94,6 +94,7 @@
 #define MAX_LCX         1024
 
 enum { MT_OFF, MT_SIG, MT_BODY };
+enum { FD_NONE, FD_NODE, FD_CON, FD_BAD };
 
 /* ---- Internal Types ---- */
 
@@ -125,6 +126,8 @@ typedef struct {
     uint8_t     nbase;
     uint8_t     bopq;
     uint8_t     fwd;
+    uint8_t     fdk[MAX_FIELDS];
+    uint32_t    fdv[MAX_FIELDS];
 } struct_def_t;
 
 typedef struct {
@@ -10844,6 +10847,9 @@ static uint32_t azero(lower_t *L, uint32_t ty)
     return BIR_MAKE_CONST(bir_const_int(L->M, ty, 0));
 }
 
+static int fdput(lower_t *L, uint32_t node, uint32_t base,
+                 const struct_def_t *sd, int f, int depth);
+
 static int zfill(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
                  int depth)
 {
@@ -10872,9 +10878,13 @@ static int zfill(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
         }
         sd = &L->structs[si];
         nf = sd->uni ? (sd->num_fields > 0) : sd->num_fields;
-        for (int f = 0; f < nf; f++)
-            if (!zfill(L, node, agep(L, base, sd->field_types[f], f),
-                       sd->field_types[f], depth + 1)) return 0;
+        for (int f = 0; f < nf; f++) {
+            uint32_t g = agep(L, base, sd->field_types[f], f);
+
+            if (!(sd->fdk[f] ? fdput(L, node, g, sd, f, depth)
+                             : zfill(L, node, g, sd->field_types[f],
+                                     depth + 1))) return 0;
+        }
         return 1;
     }
     if (!scalr(L, ty) && !is_ptr_type(L, ty)) {
@@ -10929,9 +10939,14 @@ static int amemb(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
         }
         sd = &L->structs[si];
         nf = sd->uni ? (sd->num_fields > 0) : sd->num_fields;
-        for (int f = 0; f < nf; f++)
-            if (!awalk(L, node, agep(L, base, sd->field_types[f], f),
-                       sd->field_types[f], cur, depth + 1, nm)) return 0;
+        for (int f = 0; f < nf; f++) {
+            uint32_t g = agep(L, base, sd->field_types[f], f);
+
+            if (!(!*cur && sd->fdk[f]
+                  ? fdput(L, node, g, sd, f, depth)
+                  : awalk(L, node, g, sd->field_types[f], cur,
+                          depth + 1, nm))) return 0;
+        }
         return 1;
     }
     lower_error(L, node, BC_E661, "an aggregate Booth cannot take apart");
@@ -10977,6 +10992,68 @@ static int ainit(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
     if (cur) {
         lower_error(L, node, BC_E660, nm);
         return 0;
+    }
+    return 1;
+}
+
+static int fdput(lower_t *L, uint32_t node, uint32_t base,
+                 const struct_def_t *sd, int f, int depth)
+{
+    uint32_t v = sd->fdv[f], ty = sd->field_types[f];
+
+    if (sd->fdk[f] == FD_BAD) {
+        lower_error(L, node, BC_E661,
+                    "a member default Booth cannot fold to a constant");
+        return 0;
+    }
+    if (sd->fdk[f] == FD_NODE && ND(L, v)->type == AST_INIT_LIST)
+        return ainit(L, node, base, ty, v, depth + 1, sd->field_names[f]);
+    if (sd->fdk[f] == FD_NODE) v = stfit(L, lower_expr(L, v), ty, v);
+    astor(L, v, base);
+    return 1;
+}
+
+static int fdhas(const lower_t *L, uint32_t ty, int depth)
+{
+    int si;
+
+    KA_GUARD(g, AI_NEST);
+    while (g-- && ty < L->M->num_types
+           && L->M->types[ty].kind == BIR_TYPE_ARRAY)
+        ty = L->M->types[ty].inner;
+    if (depth > AI_NEST || ty >= L->M->num_types) return 0;
+    if (L->M->types[ty].kind != BIR_TYPE_STRUCT) return 0;
+    si = sfind(L, ty);
+    if (si < 0) return 0;
+    for (int f = 0; f < L->structs[si].num_fields; f++)
+        if (L->structs[si].fdk[f]
+            || fdhas(L, L->structs[si].field_types[f], depth + 1)) return 1;
+    return 0;
+}
+
+static int fdini(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
+                 int depth)
+{
+    const struct_def_t *sd;
+
+    if (!fdhas(L, ty, depth)) return 1;
+    if (L->M->types[ty].kind == BIR_TYPE_ARRAY) {
+        uint32_t et = L->M->types[ty].inner, n = L->M->types[ty].count;
+
+        for (uint32_t i = 0; i < n; i++)
+            if (!fdini(L, node, agep(L, base, et, (int64_t)i), et, depth + 1))
+                return 0;
+        return 1;
+    }
+    sd = &L->structs[sfind(L, ty)];
+    for (int f = 0; f < sd->num_fields; f++) {
+        uint32_t ft = sd->field_types[f];
+
+        if (!sd->fdk[f] && !fdhas(L, ft, depth + 1)) continue;
+        if (!(sd->fdk[f]
+              ? fdput(L, node, agep(L, base, ft, f), sd, f, depth)
+              : fdini(L, node, agep(L, base, ft, f), ft, depth + 1)))
+            return 0;
     }
     return 1;
 }
@@ -11162,6 +11239,9 @@ static void lower_var_decl(lower_t *L, uint32_t node)
         if (next && ND(L, next)->type == AST_INIT_LIST) {
             L->nzst = 0;
             ainit(L, node, BIR_MAKE_VAL(alloca), arr_t, next, 0, name);
+        } else if (!next || ND(L, next)->type == AST_NONE) {
+            L->nzst = 0;
+            fdini(L, node, BIR_MAKE_VAL(alloca), arr_t, 0);
         }
         return;
     }
@@ -11213,6 +11293,9 @@ static void lower_var_decl(lower_t *L, uint32_t node)
             set_op(L, st, 0, init_v);
             set_op(L, st, 1, BIR_MAKE_VAL(alloca));
         }
+    } else {
+        L->nzst = 0;
+        fdini(L, node, BIR_MAKE_VAL(alloca), elem_t, 0);
     }
 }
 
@@ -12524,6 +12607,44 @@ static void sdbas(lower_t *L, struct_def_t *sd, uint32_t name_n)
     }
 }
 
+static int litok(const lower_t *L, uint32_t n, int depth)
+{
+    uint32_t c;
+
+    if (depth > AI_NEST) return 0;
+    switch (ND(L, n)->type) {
+    case AST_INT_LIT: case AST_FLOAT_LIT: case AST_CHAR_LIT:
+    case AST_BOOL_LIT: case AST_NULL_LIT:
+        return 1;
+    case AST_INIT_LIST: case AST_UNARY_PREFIX: case AST_BINARY:
+    case AST_PAREN:
+        break;
+    default:
+        return 0;
+    }
+    for (c = ND(L, n)->first_child; c; c = ND(L, c)->next_sibling)
+        if (!litok(L, c, depth + 1)) return 0;
+    return 1;
+}
+
+static void fdset(lower_t *L, struct_def_t *sd, int f, uint32_t n)
+{
+    uint32_t e = n, ty = sd->field_types[f];
+    cval_t v;
+
+    if (!n || ND(L, n)->type == AST_NONE) return;
+    sd->fdk[f] = FD_NODE;
+    sd->fdv[f] = n;
+    if (litok(L, n, 0)) return;
+    if (ND(L, e)->type == AST_INIT_LIST && scalr(L, ty)
+        && ND(L, e)->first_child && !ND(L, ND(L, e)->first_child)->next_sibling)
+        e = ND(L, e)->first_child;
+    sd->fdk[f] = FD_BAD;
+    if (!scalr(L, ty) || !cfsc(L, e, &v) || v.fnd || !ccvt(L, &v, ty)) return;
+    sd->fdk[f] = FD_CON;
+    sd->fdv[f] = sdemv(L, &v, ty);
+}
+
 static void collect_struct(lower_t *L, uint32_t node)
 {
     if (L->nstructs >= MAX_STRUCTS) {
@@ -12675,16 +12796,7 @@ static void collect_struct(lower_t *L, uint32_t node)
                          sizeof(sd->field_names[0]));
                 sd->num_fields++;
 
-                /* Additional idents in the same var_decl */
-                while (extra && ND(L, extra)->type == AST_IDENT) {
-                    if (sd->num_fields >= MAX_FIELDS) { over = 1; break; }
-                    sd->field_types[sd->num_fields] = ft;
-                    sd->falgn[sd->num_fields] = (uint16_t)fa;
-                    get_text(L, extra, sd->field_names[sd->num_fields],
-                             sizeof(sd->field_names[0]));
-                    sd->num_fields++;
-                    extra = ND(L, extra)->next_sibling;
-                }
+                fdset(L, sd, sd->num_fields - 1, extra);
 
                 /* Check for chained var_decl siblings (different types).
                  * Each has its own type_spec — resolve it, or we'd
@@ -12720,6 +12832,7 @@ static void collect_struct(lower_t *L, uint32_t node)
                         get_text(L, cfn, sd->field_names[sd->num_fields],
                                  sizeof(sd->field_names[0]));
                         sd->num_fields++;
+                        fdset(L, sd, sd->num_fields - 1, caft);
                     }
                     member = chain; /* advance past chained */
                     chain = ND(L, chain)->next_sibling;
