@@ -3405,8 +3405,8 @@ static int saone(nv_module_t *nv, uint32_t fi, int text)
     sawhy = 0u;
     rc = lt_nvcf(&sast.cf);
     if (rc != LT_OK) {
-        (void)be_fail(BC_E605, "nvptx", sast.name, (unsigned)sawa,
-                      (unsigned)sawb);
+        (void)be_fail(BC_E605, "nvptx", sast.name, (unsigned)sawb,
+                      (unsigned)sawa);
         return 1;
     }
     sast.k.lmem = (safrm() + 8u * sast.nspl + 15u) & ~15u;

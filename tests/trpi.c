@@ -7948,3 +7948,19 @@ static void rpi395(void)
     PASS();
 }
 TH_REG("rpi", 395, "bar.red in SASS waits for the whole block", rpi395)
+
+static void rpi396(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(const int *a, int *o, int n){ int t = threadIdx.x, r = 0, s = 0;\n"
+        "  for (int i = 0; i < n; i++) { int v = a[t + i]; s += v;\n"
+        "    if (v == 7) { r = 1000 + i; break; }\n"
+        "    if (v > 90) { r = 2000 + i; s ^= v; break; } }\n"
+        "  o[t] = s * 3 + r; }\n", "rpi396");
+
+    CHNE(p, NULL);
+    CHECK(rpict(p, "7945 ") > 0);
+    CHECK(rpict(p, "7941 ") > 0);
+    PASS();
+}
+TH_REG("rpi", 396, "a loop with two breaks meets again after both", rpi396)
