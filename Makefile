@@ -122,6 +122,10 @@ TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
           tests/tordr.c \
           tests/trpi.c \
           tests/tiss.c \
+          tests/tiss_ptx.c tests/tiss_sass.c tests/tiss_amd.c tests/tiss_metal.c \
+          tests/tiss_tensix.c tests/tiss_cpu.c tests/tiss_ir.c tests/tiss_tri.c \
+          tests/tiss_cuda.c tests/tiss_hip.c tests/tiss_ocaml.c \
+          tests/tiss_intel.c \
           tests/tdif.c \
           tests/tbir.c \
           tests/tocm.c \
