@@ -7964,3 +7964,27 @@ static void rpi396(void)
     PASS();
 }
 TH_REG("rpi", 396, "a loop with two breaks meets again after both", rpi396)
+
+static void rpi400(void)
+{
+    static char src[1 << 15];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n, "__device__ int g(int n, float f){ int a = n;\n");
+    for (int i = 0; i < 130; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  if (a > %d) a += %d; else a -= 1;\n", i, i + 2);
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "  return a + (int)f; }\n__global__ void k(const int *a, int *o){ int t = threadIdx.x;\n");
+    for (int i = 0; i < 230; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  int v%d = a[t + %d] + t * %d;\n", i, i, i);
+    n += (size_t)snprintf(src + n, sizeof src - n, "  int r = g(t, 1.5f);\n");
+    for (int i = 0; i < 230; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  r = r * 31 + v%d;\n", i);
+    snprintf(src + n, sizeof src - n, "  o[t] = r; }\n");
+
+    p = rpi_sass(src, "rpi400");
+    CHNE(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 400, "a call saves registers when there's no room", rpi400)
