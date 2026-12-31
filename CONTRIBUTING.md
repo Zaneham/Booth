@@ -131,6 +131,8 @@ make test
 python tests/emu/run_emu.py
 ```
 
+`make mutate` puts old bugs back into the parts you changed and checks that the tests catch them. If you added tests, it also checks that at least one fails without your fix. If you fixed a bug, please add a row for it to `tests/mutants.tbl`.
+
 ### You don't need a GPU
 
 [Latimer](https://github.com/Zaneham/Latimer) is Booth's sister project and it's there for exactly this. It takes what Booth emits for NVIDIA (PTX and SASS), AMD and Tensix and runs it on your CPU, so you can work on any backend from a laptop. There are prebuilt binaries on its releases page.

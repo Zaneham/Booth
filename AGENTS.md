@@ -20,6 +20,8 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     make test
     ./trunner --fam iss      # one family, --families lists them
     make rules               # CI does not run this for you
+    make mutate              # please make sure your tests work and actually test
+                             # what they test and aren't missing anything
     kath --ir kernel.cu      # print the IR
 
 - The IR never depends on a backend, and a backend never reaches into the IR.
