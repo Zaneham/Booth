@@ -115,7 +115,6 @@ static void rp_alloc(mfunc_t *MF, amd_target_t tgt, const rp_stat_t *st)
     MF->exec_w   = cdna ? 1 : 0;
     MF->smem_hz  = cdna ? 1 : 0;
     MF->scr_afs  = cdna ? 1 : 0;
-    MF->rp_pad   = 0;
     MF->imp_sgp  = cdna ? 6 : 0;
     MF->sgp_min  = cdna ? 2 : 0;
     MF->wavefront_size = cdna ? AMD_WAVE64 : AMD_WAVE_SIZE;

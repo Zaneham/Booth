@@ -99,3 +99,29 @@ static void str04(void)
     PASS();
 }
 TH_REG("str", 4, "while with break structurises", str04)
+
+static int mtlof(const char *src)
+{
+    FILE *f = fopen("build/str.cu", "wb");
+
+    if (f == NULL) return 0;
+    fputs(src, f);
+    fclose(f);
+    if (th_run(BC_BIN " --metal build/str.cu -o build/str.metal", obuf, TH_BUFSZ) != 0) return 0;
+    return slurp("build/str.metal", msl, (int)sizeof msl) > 0;
+}
+
+static void str05(void)
+{
+    CHECK(mtlof("__global__ void m(int *o, int a, int b) {\n"
+                "  __shared__ int s[4];\n"
+                "  s[threadIdx.x & 3] = a - b;\n"
+                "  __syncthreads();\n"
+                "  if (a <= b) o[threadIdx.x] = s[0]; }\n"));
+    CHECK(strstr(msl, "threadgroup int g") != NULL);
+    CHECK(strstr(msl, "threadgroup int *") != NULL);
+    CHECK(strstr(msl, "= p1 - p2;") != NULL);
+    CHECK(strstr(msl, "= p1 <= p2;") != NULL);
+    PASS();
+}
+TH_REG("str", 5, "Metal keeps its operators and shared memory", str05)

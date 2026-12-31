@@ -28,15 +28,17 @@
 #define WAIT_SMEM  1
 #define WAIT_DS    2
 
-/* Special register tracking: stored at top of last_def/last_use arrays.
- * We reserve 4 slots for VCC, EXEC, SCC, M0. */
-#define SPEC_KEY(sid) ((uint32_t)(AMD_MAX_VREGS - 4 + (uint32_t)(sid)))
+/* Special register tracking: stored below the vregs in last_def/last_use.
+ * We reserve 8 slots for VCC, EXEC, SCC, M0 and the private base. */
+#define SPEC_KEY(sid) ((uint32_t)(512 + (uint32_t)(sid)))
 
 /* Physical register tracking: offset into last_def/last_use arrays.
  * Physical SGPRs/VGPRs in the pre-regalloc IR (kernel params, saddr
  * pairs, etc.) need dependency tracking just like virtual registers. */
-#define PHYS_SGPR_KEY(r) ((uint32_t)(AMD_MAX_VREGS - 4 - 512 + (uint32_t)(r)))
-#define PHYS_VGPR_KEY(r) ((uint32_t)(AMD_MAX_VREGS - 4 - 256 + (uint32_t)(r)))
+#define PHYS_SGPR_KEY(r) ((uint32_t)(r))
+#define PHYS_VGPR_KEY(r) ((uint32_t)(256 + (uint32_t)(r)))
+#define SCHED_PHYS       520u
+#define SCHED_MAX_KEYS   (SCHED_PHYS + AMD_MAX_VREGS)
 
 /* ---- DAG node ---- */
 
@@ -61,13 +63,15 @@ typedef struct {
 static sched_node_t  s_nodes[SCHED_MAX_BLOCK];
 static minst_t       s_scheduled[SCHED_MAX_BLOCK];
 static uint16_t      s_order[SCHED_MAX_BLOCK];
-static uint16_t      s_last_def[AMD_MAX_VREGS];
-static uint16_t      s_last_use[AMD_MAX_VREGS];
-static uint16_t      s_vreg_load[AMD_MAX_VREGS];
+static uint16_t      s_last_def[SCHED_MAX_KEYS];
+static uint16_t      s_last_use[SCHED_MAX_KEYS];
+static uint16_t      s_vreg_load[SCHED_MAX_KEYS];
+static uint32_t      s_nkey;
 static minst_t       s_stripped[SCHED_MAX_BLOCK];
 static minst_t       s_final[SCHED_MAX_BLOCK * 2];
 static uint16_t      s_ready[SCHED_MAX_BLOCK];
 static uint8_t       s_load_waited[SCHED_MAX_BLOCK];
+static uint8_t       s_load_out[SCHED_MAX_BLOCK];
 static uint16_t      s_barrier_pos[SCHED_MAX_BARRIERS];
 static uint16_t      s_num_barriers;
 static minst_t       s_output[AMD_MAX_MINSTS];
@@ -76,8 +80,9 @@ static minst_t       s_output[AMD_MAX_MINSTS];
  * a load" is the wrong question when 200 of them are in the
  * post simultaneously.  The right question is "has this
  * particular register arrived yet."  Wisdom is retrospective. */
-static uint8_t       s_vmem_pending[AMD_MAX_VREGS];
+static uint8_t       s_vmem_pending[SCHED_MAX_KEYS];
 static uint8_t       s_has_vmem_store;  /* VMEM store in flight */
+static uint8_t       s_vread[AMD_MAX_VREGS];  /* somebody reads this vreg */
 
 /* ---- Instruction classification ---- */
 
@@ -122,6 +127,10 @@ static int is_vmem_write(uint16_t op)
         return 1;
     if (op == AMD_SCRATCH_LOAD_DWORD || op == AMD_FLAT_LOAD_DWORD)
         return 1;
+    if (op >= AMD_GLOBAL_LOAD_UBYTE && op <= AMD_GLOBAL_LOAD_SSHORT)
+        return 1;
+    if (op >= AMD_SCRATCH_LOAD_UBYTE && op <= AMD_SCRATCH_LOAD_SSHORT)
+        return 1;
     /* Atomic-with-return: contiguous range (guarded above) */
     if (op >= AMD_GLOBAL_ATOMIC_ADD && op <= AMD_GLOBAL_ATOMIC_CMPSWAP)
         return 1;
@@ -134,6 +143,8 @@ static int is_vmem_store(uint16_t op)
      * A load that arrives before the store commits reads whatever
      * was there previously, which is never what you wanted. */
     return op == AMD_GLOBAL_STORE_DWORD || op == AMD_GLOBAL_STORE_DWORDX2 ||
+           op == AMD_GLOBAL_STORE_BYTE || op == AMD_GLOBAL_STORE_SHORT ||
+           op == AMD_SCRATCH_STORE_BYTE || op == AMD_SCRATCH_STORE_SHORT ||
            op == AMD_SCRATCH_STORE_DWORD || op == AMD_FLAT_STORE_DWORD;
 }
 
@@ -146,6 +157,7 @@ static int is_scalar_load(uint16_t op)
 static int is_ds_load(uint16_t op)
 {
     return op == AMD_DS_READ_B32 || op == AMD_DS_ADD_RTN_U32 ||
+           (op >= AMD_DS_READ_U8 && op <= AMD_DS_READ_I16) ||
            op == AMD_DS_SUB_RTN_U32 || op == AMD_DS_AND_RTN_B32 ||
            op == AMD_DS_OR_RTN_B32 || op == AMD_DS_XOR_RTN_B32 ||
            op == AMD_DS_MIN_RTN_I32 || op == AMD_DS_MAX_RTN_I32 ||
@@ -155,7 +167,10 @@ static int is_ds_load(uint16_t op)
 static int is_store(uint16_t op)
 {
     return op == AMD_GLOBAL_STORE_DWORD || op == AMD_GLOBAL_STORE_DWORDX2 ||
+           op == AMD_GLOBAL_STORE_BYTE || op == AMD_GLOBAL_STORE_SHORT ||
+           op == AMD_SCRATCH_STORE_BYTE || op == AMD_SCRATCH_STORE_SHORT ||
            op == AMD_SCRATCH_STORE_DWORD || op == AMD_DS_WRITE_B32 ||
+           op == AMD_DS_WRITE_B8 || op == AMD_DS_WRITE_B16 ||
            op == AMD_FLAT_STORE_DWORD;
 }
 
@@ -215,7 +230,7 @@ static int is_trackable(const moperand_t *op)
 static uint32_t op_key(const moperand_t *op)
 {
     switch (op->kind) {
-    case MOP_VREG_S: case MOP_VREG_V: return (uint32_t)op->reg_num;
+    case MOP_VREG_S: case MOP_VREG_V: return SCHED_PHYS + op->reg_num;
     case MOP_SGPR:   return PHYS_SGPR_KEY(op->reg_num);
     case MOP_VGPR:   return PHYS_VGPR_KEY(op->reg_num);
     case MOP_SPECIAL: return SPEC_KEY(op->imm);
@@ -256,6 +271,11 @@ static void track_use(uint32_t key, uint16_t i)
 {
     if (s_last_def[key] != 0xFFFF)
         add_edge(s_last_def[key], i);
+    /* A physical VGPR or VCC is written again and again, and the next write
+     * only looks at the last use, so the uses before it stay in order. */
+    if (key >= PHYS_VGPR_KEY(0) && key < SCHED_PHYS &&
+        s_last_use[key] != 0xFFFF && s_last_use[key] != i)
+        add_edge(s_last_use[key], i);
     s_last_use[key] = i;
 }
 
@@ -263,8 +283,8 @@ static void track_use(uint32_t key, uint16_t i)
 
 static int build_dag(uint16_t n)
 {
-    memset(s_last_def, 0xFF, sizeof(s_last_def));
-    memset(s_last_use, 0xFF, sizeof(s_last_use));
+    memset(s_last_def, 0xFF, s_nkey * sizeof(s_last_def[0]));
+    memset(s_last_use, 0xFF, s_nkey * sizeof(s_last_use[0]));
     uint16_t last_store = 0xFFFF;
     uint16_t cur_epoch = 0;
     int tail = 0;
@@ -325,8 +345,8 @@ static int build_dag(uint16_t n)
             s_barrier_pos[s_num_barriers++] = i;
             cur_epoch++;
             last_store = 0xFFFF;
-            memset(s_last_def, 0xFF, sizeof(s_last_def));
-            memset(s_last_use, 0xFF, sizeof(s_last_use));
+            memset(s_last_def, 0xFF, s_nkey * sizeof(s_last_def[0]));
+            memset(s_last_use, 0xFF, s_nkey * sizeof(s_last_use[0]));
             continue;
         }
 
@@ -340,6 +360,8 @@ static int build_dag(uint16_t n)
                  * conservatively track the second register too. */
                 if (mop->kind == MOP_SGPR)
                     track_use(PHYS_SGPR_KEY(mop->reg_num + 1), i);
+                for (uint32_t h = 1; mop->kind == MOP_VGPR && h < mop->nreg; h++)
+                    track_use(PHYS_VGPR_KEY(mop->reg_num + h), i);
             }
         }
 
@@ -348,6 +370,8 @@ static int build_dag(uint16_t n)
             const moperand_t *mop = &mi->operands[d];
             if (is_trackable(mop))
                 track_def(op_key(mop), i);
+            for (uint32_t h = 1; mop->kind == MOP_VGPR && h < mop->nreg; h++)
+                track_def(PHYS_VGPR_KEY(mop->reg_num + h), i);
         }
 
         /* 64-bit scalar ops define consecutive physical SGPRs */
@@ -371,6 +395,10 @@ static int build_dag(uint16_t n)
 
         /* v_cndmask_b32 implicitly reads VCC */
         if (op == AMD_V_CNDMASK_B32)
+            track_use(SPEC_KEY(AMD_SPEC_VCC), i);
+
+        /* per CDNA3 12.11 V_DIV_FMAS_F32: scales by 2**32 if VCC is set */
+        if (op == AMD_V_DIV_FMAS_F32)
             track_use(SPEC_KEY(AMD_SPEC_VCC), i);
 
         /* SOPC implicitly writes SCC */
@@ -470,6 +498,50 @@ static uint16_t emit_wait(uint16_t pos, int kind, amd_target_t target)
 }
 
 /* ---- Schedule one basic block ---- */
+
+static void note_reads(const amd_module_t *A)
+{
+    memset(s_vread, 0, sizeof s_vread);
+    for (uint32_t i = 0; i < A->num_minsts; i++) {
+        const minst_t *mi = &A->minsts[i];
+        for (uint32_t u = mi->num_defs; u < (uint32_t)mi->num_defs + mi->num_uses && u < MINST_MAX_OPS; u++) {
+            const moperand_t *o = &mi->operands[u];
+            if ((o->kind == MOP_VREG_S || o->kind == MOP_VREG_V) && o->reg_num < AMD_MAX_VREGS)
+                s_vread[o->reg_num] = 1;
+        }
+    }
+}
+
+/* Nobody waits for a load that nobody reads, and its register goes straight
+ * to someone else, so it has to be waited for where it stands. */
+static int dead_load(uint16_t i)
+{
+    const moperand_t *d = &s_stripped[i].operands[0];
+
+    return s_nodes[i].is_load && s_stripped[i].num_defs > 0
+        && (d->kind == MOP_VREG_S || d->kind == MOP_VREG_V)
+        && d->reg_num < AMD_MAX_VREGS && !s_vread[d->reg_num];
+}
+
+/* A physical pair can be loaded more than once in a block, so a register
+ * answers to the last load issued and not to the last one in the block. */
+static void note_load(uint16_t i)
+{
+    const minst_t *mi = &s_stripped[i];
+    int np;
+
+    if (!s_nodes[i].is_load) return;
+    for (uint8_t d = 0; d < mi->num_defs; d++) {
+        if (is_trackable(&mi->operands[d])) {
+            uint32_t k = op_key(&mi->operands[d]);
+            if (k < s_nkey) s_vreg_load[k] = i;
+        }
+    }
+    if (mi->num_defs == 0 || mi->operands[0].kind != MOP_SGPR) return;
+    np = mi->op == AMD_S_LOAD_DWORDX2 ? 2 : mi->op == AMD_S_LOAD_DWORDX4 ? 4 : 1;
+    for (int k = 1; k < np; k++)
+        s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + (uint32_t)k)] = i;
+}
 
 /* Takes input instructions and count, writes scheduled output to s_final.
  * Returns number of output instructions. Returns 0 if the block was
@@ -599,33 +671,10 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
     }
 
     /* Step 4: Re-insert waits */
-    memset(s_vreg_load, 0xFF, sizeof(s_vreg_load));
-    for (uint16_t i = 0; i < sn; i++) {
-        if (s_nodes[i].is_load) {
-            const minst_t *mi = &s_stripped[i];
-            for (uint8_t d = 0; d < mi->num_defs; d++) {
-                if (is_trackable(&mi->operands[d])) {
-                    uint32_t k = op_key(&mi->operands[d]);
-                    if (k < AMD_MAX_VREGS)
-                        s_vreg_load[k] = i;
-                }
-            }
-            /* Multi-dword loads define consecutive physical SGPRs */
-            uint16_t lop = mi->op;
-            if (lop == AMD_S_LOAD_DWORDX2 && mi->num_defs > 0 &&
-                mi->operands[0].kind == MOP_SGPR)
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 1)] = i;
-            if (lop == AMD_S_LOAD_DWORDX4 && mi->num_defs > 0 &&
-                mi->operands[0].kind == MOP_SGPR) {
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 1)] = i;
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 2)] = i;
-                s_vreg_load[PHYS_SGPR_KEY(mi->operands[0].reg_num + 3)] = i;
-            }
-        }
-    }
-
+    memset(s_vreg_load, 0xFF, s_nkey * sizeof(s_vreg_load[0]));
     memset(s_load_waited, 0, (size_t)sn);
-    memset(s_vmem_pending, 0, sizeof(s_vmem_pending));
+    memset(s_load_out, 0, (size_t)sn);
+    memset(s_vmem_pending, 0, s_nkey);
     s_has_vmem_store = 0;
     uint16_t fn = 0;
     uint16_t smem_fly = 0;
@@ -643,7 +692,8 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
          * arriving before Monday's.  Royal Mail would be proud.
          * Only wait when there's actually a store outstanding. */
         if ((mi->op == AMD_FLAT_LOAD_DWORD ||
-             mi->op == AMD_SCRATCH_LOAD_DWORD) && s_has_vmem_store)
+             mi->op == AMD_SCRATCH_LOAD_DWORD ||
+             (mi->op >= AMD_SCRATCH_LOAD_UBYTE && mi->op <= AMD_SCRATCH_LOAD_SSHORT)) && s_has_vmem_store)
             needs_wait[WAIT_VMEM] = 1;
 
         /* ---- Per-VGPR RAW hazard check ----
@@ -654,13 +704,13 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             const moperand_t *mop = &mi->operands[u];
             if (!is_trackable(mop)) continue;
             uint32_t k = op_key(mop);
-            if (k < AMD_MAX_VREGS) {
+            if (k < s_nkey) {
                 /* Has this register's post arrived yet? */
                 if (s_vmem_pending[k])
                     needs_wait[WAIT_VMEM] = 1;
                 /* Also check the per-load tracker for good measure */
                 uint16_t li = s_vreg_load[k];
-                if (li != 0xFFFF && !s_load_waited[li]) {
+                if (li != 0xFFFF && s_load_out[li] && !s_load_waited[li]) {
                     needs_wait[s_nodes[li].wait_kind] = 1;
                     s_load_waited[li] = 1;
                 }
@@ -668,11 +718,11 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             /* SGPR pair: also check the second register */
             if (mop->kind == MOP_SGPR) {
                 uint32_t k2 = PHYS_SGPR_KEY(mop->reg_num + 1);
-                if (k2 < AMD_MAX_VREGS) {
+                if (k2 < s_nkey) {
                     if (s_vmem_pending[k2])
                         needs_wait[WAIT_VMEM] = 1;
                     uint16_t li2 = s_vreg_load[k2];
-                    if (li2 != 0xFFFF && !s_load_waited[li2]) {
+                    if (li2 != 0xFFFF && s_load_out[li2] && !s_load_waited[li2]) {
                         needs_wait[s_nodes[li2].wait_kind] = 1;
                         s_load_waited[li2] = 1;
                     }
@@ -700,7 +750,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
                 /* vmcnt(0): everything in the VMEM pipe retires.
                  * Clean slate.  Almost therapeutic. */
                 if (k == WAIT_VMEM) {
-                    memset(s_vmem_pending, 0, sizeof(s_vmem_pending));
+                    memset(s_vmem_pending, 0, s_nkey);
                     s_has_vmem_store = 0;
                 }
                 /* Mark loads already emitted as waited */
@@ -715,6 +765,7 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
 
         if (fn >= SCHED_MAX_BLOCK * 2) return 0;
         s_final[fn++] = *mi;
+        if (orig < sn) { s_load_out[orig] = 1; note_load(orig); }
 
         /* Note which VGPRs this instruction owes us.
          * We'll collect when someone tries to read them. */
@@ -722,13 +773,29 @@ static uint32_t schedule_block(const minst_t *insts, uint32_t n,
             for (uint8_t d = 0; d < mi->num_defs; d++) {
                 if (is_trackable(&mi->operands[d])) {
                     uint32_t k = op_key(&mi->operands[d]);
-                    if (k < AMD_MAX_VREGS)
+                    if (k < s_nkey)
                         s_vmem_pending[k] = 1;
                 }
             }
         }
         if (is_vmem_store(mi->op))
             s_has_vmem_store = 1;
+
+        if (orig < sn && dead_load(orig)) {
+            uint8_t wk = s_nodes[orig].wait_kind;
+            fn = emit_wait(fn, wk, target);
+            if (wk == WAIT_SMEM) smem_fly = 0;
+            if (wk == WAIT_VMEM) {
+                memset(s_vmem_pending, 0, s_nkey);
+                s_has_vmem_store = 0;
+            }
+            for (uint16_t p = 0; p <= i; p++) {
+                uint16_t oi = s_order[p];
+                if (oi < sn && s_nodes[oi].is_load && s_nodes[oi].wait_kind == wk)
+                    s_load_waited[oi] = 1;
+            }
+            continue;
+        }
 
         /* GFX942 errata: >11 outstanding SMEM loads causes
          * MEMORY_APERTURE_VIOLATION. Drain periodically. */
@@ -786,6 +853,8 @@ void amdgpu_sched(amd_module_t *A)
 {
     uint32_t out_pos = 0;
 
+    note_reads(A);
+    s_nkey = SCHED_PHYS + (A->vreg_count < AMD_MAX_VREGS ? A->vreg_count : AMD_MAX_VREGS);
     for (uint32_t bi = 0; bi < A->num_mblocks; bi++) {
         mblock_t *blk = &A->mblocks[bi];
         uint32_t orig_base = blk->first_inst;

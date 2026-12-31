@@ -131,13 +131,14 @@ static const tfam_t fam_order[] = {
     { "bkd", "tbackend.c",  "backend registry",         2 },
     { "cmp", "tcomp.c",     "compile matrix",           2 },
     { "wsz", "twarpsize.c", "warp size",                2 },
+    { "cpu", "tcpu.c",      "CPU routines",             2 },
     { "hst", "thost.c",     "host side",                2 },
 
     { "ord", "tordr.c",     "harness ordering",         2 },
     { "ocm", "tocm.c",      "OCaml frontend",           2 },
     { "mtu", "tmtu.c",      "multiple translation units", 2 },
     { "rpi", "trpi.c",      "shipped-bug regressions",  2 },
-    { "iss", "tiss.c",      "named after an issue",     2 },
+    { "iss", "tiss*.c",     "named after an issue",     2 },
     { "dif", "tdif.c",      "built several ways",       2 },
 };
 

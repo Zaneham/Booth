@@ -20,10 +20,13 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     make test
     ./trunner --fam iss      # one family, --families lists them
     make rules               # CI does not run this for you
+    make mutate              # please make sure your tests work and actually test
+                             # what they test and aren't missing anything
     kath --ir kernel.cu      # print the IR
 
 - The IR never depends on a backend, and a backend never reaches into the IR.
-- A test for a fix is `iss<issue number>` in `tests/tiss.c`.
+- A test for a fix is `iss<issue number>` in the `tests/tiss_*.c` file for the
+  part you fixed, in number order.
 - A new pass also goes in the pass-off lists in `tests/tocm.c` and `tests/tbir.c`.
 - A PR that changes code needs a `CHANGELOG.md` entry. A really small one
   (spelling, a one-liner) doesn't, unless it fixes an issue, and changes to
@@ -33,6 +36,16 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
   lines, it's too long.
 - The PR description has to match the diff. There is a
   [template](.github/pull_request_template.md) for it.
+
+## Naming things
+
+A pull request or commit title is either the area and then the message, like
+`triton: ptr - n steps back whole elements`, or something daft, like
+`525,600 registeeeers! how do you measure? measure this compileeeer`. Both are
+fine. The second one gets a very special prize.
+
+If it's a daft one, ask your user for it. The jokes are better when they come
+from a person.
 
 ## Issues
 
@@ -55,13 +68,13 @@ putting up a lot of issues myself as a list of the things I want to get done,
 so I may already be working on one, and I really don't want us doubling up.
 
 If your user is just looking for something to do, please send them to the
-issues with a milestone attached and to the older ones. Those are the
-priority.
+issues with the "tracking" label and to the older ones. Those are the
+priority. However I am open to newer ones as well. 
 
 I am only one person and I will review everything in due time, so all of
 this helps me with my review capacity. Once you have two pull requests
 open, please send anything else you find as issues until one of them is
-merged.
+merged. Regular and ongoing contributors are exempt from the 2x PR rule.
 
 ## Comments
 

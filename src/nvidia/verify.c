@@ -51,6 +51,7 @@ static const nv_sig_t nv_sig[NV_OP_COUNT] = {
     [NV_MUL_F64]     = { "mul.rn.f64",  { VC_F64, VC_F64, VC_F64 } },
     [NV_DIV_F32]     = { "div.rn.f32",  { VC_F32, VC_F32, VC_F32 } },
     [NV_DIV_F64]     = { "div.rn.f64",  { VC_F64, VC_F64, VC_F64 } },
+    [NV_REM_F32]     = { "fmodf",       { VC_F32, VC_F32, VC_F32 } },
     [NV_FMA_F32]     = { "fma.rn.f32",  { VC_F32, VC_F32, VC_F32, VC_F32 } },
     [NV_FMA_F64]     = { "fma.rn.f64",  { VC_F64, VC_F64, VC_F64, VC_F64 } },
     [NV_NEG_F32]     = { "neg.f32",     { VC_F32, VC_F32 } },

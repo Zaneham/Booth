@@ -1,47 +1,100 @@
-# mutants.tbl -- one row per deliberate defect
+# mutants.tbl -- one row per bug, put back on purpose
 #
-# id | file | find | replace | expected killer families | note
+# id | file | find | replace | tests that catch it | note
 #
-# The expected column lists families, not test names, so adding a test inside
-# a family does not churn the table. More families than declared means a new
-# coupling appeared; fewer means a test stopped noticing. Both are worth a
-# look, neither is automatically wrong.
-#
-# EQUIV in the expected column marks a mutation with no observable effect.
-# Every mutation tool grows this list eventually and it is far easier to
-# annotate as you go than to work out years later which survivors were
-# deliberate. A row marked EQUIV that starts killing tests is reported, since
-# that means the claim was wrong.
-#
-# Matching is literal, not regex, and the pattern has to appear exactly once
-# in the file or the row reports NOMATCH.
+# Every test named has to fail. Name a cheap one if there is a choice.
+# Matching is literal, not regex, find has to appear exactly once in the
+# file, and no field can hold a | of its own.
 
-# ---- Triton lowering ----
 
-tri01 | src/triton/lower.c | M->blocks[idx].name = bir_add_string(M, name, (uint32_t)strlen(name)); | M->blocks[idx].name = 0; (void)name; | tri | blocks go back to being nameless
-tri02 | src/triton/lower.c | uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t cond = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri | loop bound becomes inclusive
+# ---- Front end ----
 
-# ---- Constant folding ----
+psr02 | src/fe/parser.c | if (inner) add_child(P, deep, inner); | if (inner) add_child(P, ns, inner); | cpp53 | a::b::c hangs its contents off a
+ppr01 | src/fe/preproc.c | return pp->nhard > 0 ? BC_ERR_PREPROC : BC_OK; | return pp->num_errors > 0 ? BC_ERR_PREPROC : BC_OK; | pha01,err03 | a preprocessor warning stops the compile
+ppr02 | src/fe/preproc.c | if (pp->cond_depth > 0 && !pp->ovflw) { | if (pp->cond_depth > 99 && !pp->ovflw) { | cpp54 | an #if with no #endif goes unmentioned
+sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (nargs == (int)vec_ctors[vi].lanes && !argvar) | cmp04 | make_float4 only takes the wrong number of arguments
+sem02 | src/fe/sema.c | while (arg && nargs < BC_MAX_ARGS) { | while (arg && nargs < 16) { | err05 | a call stops counting at sixteen arguments
+sem03 | src/fe/sema.c | S->warp_size = warp_size; | S->warp_size = warp_size > 32 ? 32 : warp_size; | wsz01 | a wave64 card is told its warps are 32 wide
+err01 | src/fe/bc_err.c | while (i < 5 && isdigit((unsigned char)line[i])) { | while (i < 4 && isdigit((unsigned char)line[i])) { | err09 | a five digit message number is cut to four
 
-cfd01 | src/ir/bir_cfold.c | case BIR_SUB:  r = a - b; break; | case BIR_SUB:  r = b - a; break; | cfd | subtraction folds with its operands the wrong way round
-cfd02 | src/ir/bir_cfold.c | case BIR_MUL:  r = a * b; break; | case BIR_MUL:  r = a + b; break; | cfd | multiply folds as add
+# ---- Lowering ----
 
-# ---- RISC-V encoding ----
+low01 | src/ir/bir_lower.c | case TOK_NE: return BIR_FCMP_UNE; | case TOK_NE: return BIR_FCMP_ONE; | dif14 | NaN != NaN comes out false
+low02 | src/ir/bir_lower.c | int opc = bin_op_code(op, fp, uns); | int opc = bin_op_code(op, fp, 0 * uns); | dif01 | compound assignment forgets it was unsigned
+low03 | src/ir/bir_lower.c | uint32_t cnd = cndv(L, cnd_n); | uint32_t cnd = lower_expr(L, cnd_n); | tyc24 | a condition is taken from one bit instead of compared with zero
+low04 | src/ir/bir_lower.c | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t); | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, bir_type_int(L->M, 8)); | tyc26 | case labels keep their own type instead of the switch's
+low05 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | dif04 | a constant above 2^63 is clamped
+low06 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | tyc25 | two big case labels collapse into one
 
-rve01 | src/tensix/rv_enc.c | uint32_t rv_sub (uint8_t rd, uint8_t rs1, uint8_t rs2) { return enc_r(0x20, rs2, rs1, 0x0, rd, 0x33); } | uint32_t rv_sub (uint8_t rd, uint8_t rs1, uint8_t rs2) { return enc_r(0x00, rs2, rs1, 0x0, rd, 0x33); } | rve | sub encodes as add, funct7 dropped
+# ---- Triton ----
 
-# ---- AMD encoding ----
-# The encoder is the last place a wrong number stops looking like a number.
-# Every row here still assembles, still disassembles, and means something else.
+tri01 | src/triton/lower.c | M->blocks[idx].name = bir_add_string(M, name, (uint32_t)strlen(name)); | M->blocks[idx].name = 0; (void)name; | tri28 | blocks go back to being nameless
+tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri28 | loop bound becomes inclusive
+tri03 | src/triton/lower.c | case TN_CMP_NE: pred = BIR_FCMP_UNE; break; | case TN_CMP_NE: pred = BIR_FCMP_ONE; break; | iss191 | NaN != NaN comes out false in Triton
+tri04 | src/triton/lower.c | z=l_fill_val(L,node,isf?L->t_f32:L->t_i32); | z=l_fill_val(L,node,L->t_i32); | tri29 | a float tile is filled with integers
 
-enc01 | src/amdgpu/enc_tab.c | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x22, "s_andn2_b32"       }, | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x12, "s_andn2_b32"       }, | enc | GFX11 takes GFX10's opcode for the same mnemonic
-enc02 | src/amdgpu/encode.c | ((uint32_t)(hw_op & 0x7F) << 23) | ((uint32_t)(hw_op & 0x7F) << 22) | enc | SOP2 opcode field shifted one bit low
-enc03 | src/amdgpu/encode.c | (1u << 17) | (0u << 17) | enc | SMEM immediate-offset bit cleared, so the offset reads as a register
+# ---- Passes ----
 
-# ---- AMD scheduling ----
+mtr01 | src/ir/bir_mem2reg.c | if (s < S->num_blocks) { | if (s < S->num_blocks && S->npreds[s] < 4u) { | sro03 | a block with many ways in forgets some of them
+sro01 | src/ir/bir_sroa.c | if (S.field[q] == f) { seen = 1; break; } | if (S.field[q] == f) { seen = 0; break; } | sro01 | one struct field gets two registers
+inl01 | src/ir/bir_inline.c | if (rc == BC_OK) cmpct(X, 2); | (void)rc; | inl01,inl03 | inlined functions are left lying about
+cfd01 | src/ir/bir_cfold.c | case BIR_SUB:  r = a - b; break; | case BIR_SUB:  r = b - a; break; | cfd01,cfd07 | subtraction folds with its operands the wrong way round
+cfd02 | src/ir/bir_cfold.c | case BIR_MUL:  r = a * b; break; | case BIR_MUL:  r = a + b; break; | cfd02 | multiply folds as add
+cfd03 | src/ir/bir_cfold.c | case BIR_ADD:  r = a + b; break; | case BIR_ADD:  r = a - b; break; | cfd01 | add folds as subtract
+dce01 | src/ir/bir_dce.c | int pure = is_pure_op(inst->op) && bir_ppur(inst); | int pure = is_pure_op(inst->op); | tri15,tri17 | a primitive with a side effect is thrown away as dead
+dce02 | src/ir/bir_dce.c | uint32_t new_total = wr - S->base_inst; | uint32_t new_total = wr - S->base_inst + 1u; | dce08 | dead code removal miscounts what is left
+lic01 | src/ir/bir_licm.c | if (S->inl[xb]) return 0; | if (S->inl[xb]) return 1; | tpl26 | a value that changes in the loop is moved out of it
 
-sch01 | src/amdgpu/sched.c | if (kind == WAIT_VMEM) w->flags = AMD_WAIT_VMCNT0; | if (kind == WAIT_VMEM) w->flags = AMD_WAIT_LGKMCNT0; | sch | a memory wait waits on the wrong counter
+# ---- Tensix ----
 
-# ---- AMD SSA register allocation ----
+tdf01 | src/tdf/tdf_fission.c | if (I->op == BIR_LOAD && !isloc(bir, I->operands[0])) { | if (I->op == BIR_LOAD) { | tdf40 | a local variable becomes a data channel
+tns02 | src/tensix/isel.c | emit_fmtB(TT_SFPSETCC, dst, t, 0, cc); | emit_fmtB(TT_SFPSETCC, dst, t, 0, cc ^ 4); | rpi43 | a Tensix compare tests its own answer
+rvi01 | src/tensix/rv_isel.c | return bir_gstr(M, ti, 4); | return bir_gsz(M, ti, 4); | rvi66 | an array with no size never gets past its first element
+rve01 | src/tensix/rv_enc.c | uint32_t rv_sub (uint8_t rd, uint8_t rs1, uint8_t rs2) { return enc_r(0x20, rs2, rs1, 0x0, rd, 0x33); } | uint32_t rv_sub (uint8_t rd, uint8_t rs1, uint8_t rs2) { return enc_r(0x00, rs2, rs1, 0x0, rd, 0x33); } | rve03 | sub encodes as add, funct7 dropped
 
-rss01 | src/amdgpu/ra_ssa.c | #define RS_VGPR_CEIL  250 | #define RS_VGPR_CEIL  1 | rss | the VGPR ceiling collapses
+# ---- AMD ----
+
+gcn01 | src/amdgpu/isel.c | S.kpsz = amd_koff(M, F, F->num_params); | S.kpsz = F->num_params * 8u; | bkd10 | a kernel's argument block is the wrong size
+gcn02 | src/amdgpu/isel.c | emit_minst(mw_gst[mw], 0, 3, ops, 0); | emit_minst(AMD_GLOBAL_STORE_DWORD, 0, 3, ops, 0); | rpi347 | a masked byte store writes all four bytes
+gcn03 | src/amdgpu/isel.c | for (uint32_t k = 0; k + 1 < nops; k += 2) { | for (uint32_t k = 0; k + 1 < nops && k < 4; k += 2) { | iss322 | a phi only copies its first two values
+gcn04 | src/amdgpu/isel.c | if (!I->subop) emit0_0(AMD_S_BARRIER, 0); | (void)I; | bkd16 | __syncthreads waits for nobody
+enc01 | src/amdgpu/enc_tab.c | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x22, "s_and_not1_b32"    }, | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x14, "s_and_not1_b32"    }, | enc10 | GFX11 takes GFX10's opcode for the same mnemonic
+enc02 | src/amdgpu/encode.c | ((uint32_t)(hw_op & 0x7F) << 23) | ((uint32_t)(hw_op & 0x7F) << 22) | enc10,enc11 | SOP2 opcode field shifted one bit low
+enc03 | src/amdgpu/encode.c | (1u << 17) | (0u << 17) | enc12,asy01 | SMEM immediate-offset bit cleared, so the offset reads as a register
+enc04 | src/amdgpu/encode.c | uint32_t off_lo = (uint32_t)offset & 0xFFF; | uint32_t off_lo = (uint32_t)offset & 0x1FFF; | enc18 | a flat offset spills into the bit above it
+enc05 | src/amdgpu/encode.c | uint8_t sve = (is_scratch && got_addr) ? 1 : 0; | uint8_t sve = is_scratch ? 1 : 0; | enc19 | gfx12 scratch claims an address register it has not got
+sch01 | src/amdgpu/sched.c | if (kind == WAIT_VMEM) w->flags = AMD_WAIT_VMCNT0; | if (kind == WAIT_VMEM) w->flags = AMD_WAIT_LGKMCNT0; | sch05 | a memory wait waits on the wrong counter
+sch02 | src/amdgpu/sched.c | if (li != 0xFFFF && s_load_out[li] && !s_load_waited[li]) { | if (li != 0xFFFF && s_load_out[li] && s_load_waited[li]) { | sch01 | a load is waited for only once it has been waited for
+rss01 | src/amdgpu/ra_ssa.c | #define RS_VGPR_CEIL  250 | #define RS_VGPR_CEIL  1 | rss01,rss02 | the VGPR ceiling collapses
+
+# ---- NVIDIA ----
+
+nvi01 | src/nvidia/isel.c | s = ex8(v0, s, I->op == BIR_SITOFP); | s = ex8(v0, s, 1); | tyc27 | an unsigned byte turns into a negative float
+nvi02 | src/nvidia/isel.c | case BIR_ASHR: op = is64 ? NV_SHR_S64 : NV_SHR_S32; break; | case BIR_ASHR: op = NV_SHR_S32; break; | iss325 | a 64-bit signed shift only shifts 32 of them
+nvi03 | src/nvidia/isel.c | return kwide(val) ? k64(C->d.ival) : mop_imm((int32_t)C->d.ival); | return (kwide(val) && 0) ? k64(C->d.ival) : mop_imm((int32_t)C->d.ival); | rpi319 | a 64-bit constant loses its top half
+nvi04 | src/nvidia/isel.c | case BIR_SQRT:   op = (wrf == NV_RF_F64) ? NV_SQRT_F64 : NV_SQRT_F32; break; | case BIR_SQRT:   op = NV_SQRT_F32; break; | rpi85 | a double square root is done in single
+nve01 | src/nvidia/emit.c | case NV_LD_GLB_U8:  case NV_LD_GLB_U16: case NV_LD_GLB_B16: { | case NV_LD_GLB_U8:  case NV_LD_GLB_U16: { | cpp24 | a half load from global memory has no PTX
+nvs01 | src/nvidia/emit_sass.c | lt_nvatg(w, d, ra, rv, 0u, aop, 0u, saord(1)); | lt_nvatg(w, d, ra, rv, 0u, aop, 0u, 0x7u); | rpi342 | a SASS atomic loses its memory ordering
+nvs02 | src/nvidia/emit_sass.c | uint32_t b = sast.mbas, ab = b, bb = b + 8u, cb = b + 4u; | uint32_t b = sast.mbas, ab = b, bb = b + 4u, cb = b + 6u; | iss411 | matrix registers overlap in SASS
+nvs03 | src/nvidia/emit_sass.c | if (sast.isfn != 0u) lt_nvret(w, LT_NV_R20); else lt_nvexit(w); | lt_nvexit(w); | bkd17 | a SASS function ends the thread instead of returning
+nvs05 | src/nvidia/lt_nvi.c | lt_nvput(w, 75u, 75u, k32); | lt_nvput(w, 75u, 75u, k32 ? 0u : 1u); | iss411 | matrix multiply gets its accumulator width backwards
+nvs07 | src/nvidia/lt_nv.c | if (npro(L) == 0u) return; | if (npro(L) != 0u) return; | bkd14 | the cubin leaves out its prototype section
+
+# ---- Metal ----
+
+mtl01 | src/metal/emit.c | case BIR_AS_SHARED:    return "threadgroup"; | case BIR_AS_SHARED:    return "device"; | str05 | Metal shared memory is no longer shared
+mtl02 | src/metal/emit.c | case BIR_SUB: case BIR_FSUB: bop = "-";  goto bin; | case BIR_SUB: case BIR_FSUB: bop = "+";  goto bin; | str05 | Metal subtracts by adding
+mtl03 | src/metal/emit.c | case BIR_ICMP_SLE: case BIR_ICMP_ULE: | case BIR_ICMP_SLE: case BIR_ICMP_ULE: return "<"; | str05 | Metal's less than or equal forgets the equal
+
+# ---- CPU and RISC-V ----
+
+cpu01 | src/cpu/cpu_emit.c | else if (dk==PK_XMM) ld_fval(X,d,s,ty_f64(X,val_type(X,s))); | else if (dk==PK_XMM) ld_fval(X,d,s,0); | iss384 | a double argument is loaded as a float
+cpu02 | src/cpu/cpu_elf.c | p16(f,64);p16(f,7);p16(f,3); | p16(f,64);p16(f,6);p16(f,3); | bkd11 | the object file miscounts its sections
+cpu03 | src/cpu/rv64_emit.c | sz=(sz+7)&~7; if(sz<8)sz=8; off-=sz; off&=-aln; | sz=(sz+7)&~7; if(sz<8)sz=8; off-=8; off&=-aln; | bkd12 | RV64 stack arrays sit on top of each other
+cpu04 | src/cpu/rv64_emit.c | e_addw(V,V_SP,V_SP,-frame); | e_addi(V,V_SP,V_SP,-frame); | bkd13 | a big RV64 stack frame wraps round
+exe01 | src/exec/cpu_exec.c | if (machine != CE_MACH) { free(b); return RT_EUNSUP; } | (void)machine; | bkd15 | an object for another machine is run anyway
+
+# ---- Host ----
+
+hst01 | src/host/hgen.c | k->decl = in->toks[e].type == TOK_SEMI; | k->decl = 0; | hst27 | a kernel declared before it is defined loses the declaration
+hst02 | src/host/hgen.c | k->tmpl = teq(in, t0, "template"); | k->tmpl = 0; | hst07,hst08 | a template kernel is registered as a plain one

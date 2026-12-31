@@ -421,3 +421,23 @@ static void hst26(void)
     PASS();
 }
 TH_REG("hst", 26, "a functor's operator() registers its kernel", hst26)
+
+static void hst27(void)
+{
+    const char *d, *b;
+    FILE       *f = fopen("build/hst27.cu", "wb");
+
+    CHECK(f != NULL);
+    fputs("__global__ void add(int *o, int n);\n"
+          "void go(int *o) { add<<<1, 4>>>(o, 3); }\n"
+          "__global__ void add(int *o, int n) { o[threadIdx.x] = n; }\n", f);
+    fclose(f);
+    CHECK(emit("build/hst27.cu", "build/hst27.cpp"));
+    d = strstr(hbuf, "void add(int *o, int n);");
+    b = strstr(hbuf, "void go(int *o)");
+    CHECK(d != NULL);
+    CHECK(b != NULL);
+    CHECK(d < b);
+    PASS();
+}
+TH_REG("hst", 27, "a kernel declared first stays declared", hst27)
