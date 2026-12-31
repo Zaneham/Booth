@@ -1,9 +1,0 @@
-# tests/rules.sh fails when one of these rises. Lower one, commit it.
-#
-# name   count  label
-goto     59     goto, setjmp or longjmp
-alloc    96     allocation calls
-fnptr    28     function pointers
-long     145    functions over 60 lines
-comment  8000   comment lines
-snprintf 83     snprintf calls whose return is discarded

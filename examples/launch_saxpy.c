@@ -3,7 +3,7 @@
  * Build:  gcc -std=c99 -O2 -I src/runtime
  *             examples/launch_saxpy.c src/runtime/bc_runtime.c
  *             -ldl -lm -o launch_saxpy
- * Run:    ./kath --amdgpu-bin -o test.hsaco tests/canonical.cu
+ * Run:    ./kath --amdgpu-bin -o test.hsaco tests/shared/kernels/canonical.cu
  *         ./launch_saxpy test.hsaco
  */
 
