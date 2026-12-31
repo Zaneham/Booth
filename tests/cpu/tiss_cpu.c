@@ -19,7 +19,7 @@ static void iss318(void)
         for (int m = 0; m < 4; m++) {
             char arg[16];
             snprintf(arg, sizeof arg, "i32:%d", w);
-            CHECK(is_obj("tests/iss318.cu", "k", flg[m], arg, o));
+            CHECK(is_obj("tests/cpu/kernels/iss318.cu", "k", flg[m], arg, o));
             for (int i = 0; i < 8; i++) CHEQ(o[i], want[w][i]);
         }
 
@@ -37,7 +37,7 @@ static void iss318(void)
         for (int i = 0; i < 8; i++) CHEQ(o[i], i < 5 ? 2180 + 4 * i : 295 + i);
     }
 
-    CHEQ(th_run(BC_BIN " --rv64 tests/iss318.cu -o build/iss.o", obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(BC_BIN " --rv64 tests/cpu/kernels/iss318.cu -o build/iss.o", obuf, TH_BUFSZ), 0);
     PASS();
 }
 TH_REG("iss", 318, "a switch runs on the CPU", iss318)
