@@ -76,7 +76,7 @@ TARGET  = kath
 # The examples and the NVIDIA harness: compiled, never linked, so they meet the
 # strict flags without libhsa or libcuda.
 EXAMPLE_SRC = $(wildcard examples/*.c)
-HOSTCHK     = $(OBJDIR)/tests/tnv_rt.o $(OBJDIR)/tests/tnv_sass.o $(OBJDIR)/tests/tnv_i1.o $(OBJDIR)/tests/tnv_bstr.o $(OBJDIR)/tests/tnv_sret.o $(OBJDIR)/tests/tnv_call.o $(OBJDIR)/tests/tnv_grid.o $(OBJDIR)/tests/gpu_tid.o $(OBJDIR)/tests/gpu_mma.o $(OBJDIR)/tests/gpu_wmma.o $(OBJDIR)/tests/gpu_hcvt.o $(patsubst examples/%.c,$(OBJDIR)/examples/%.o,$(EXAMPLE_SRC))
+HOSTCHK     = $(OBJDIR)/tests/nvidia/tnv_rt.o $(OBJDIR)/tests/nvidia/tnv_sass.o $(OBJDIR)/tests/nvidia/tnv_i1.o $(OBJDIR)/tests/nvidia/tnv_bstr.o $(OBJDIR)/tests/nvidia/tnv_sret.o $(OBJDIR)/tests/nvidia/tnv_call.o $(OBJDIR)/tests/nvidia/tnv_grid.o $(OBJDIR)/tests/nvidia/gpu_tid.o $(OBJDIR)/tests/nvidia/gpu_mma.o $(OBJDIR)/tests/nvidia/gpu_wmma.o $(OBJDIR)/tests/nvidia/gpu_hcvt.o $(patsubst examples/%.c,$(OBJDIR)/examples/%.o,$(EXAMPLE_SRC))
 all: $(TARGET) $(ALT_RT) $(HOSTCHK)
 
 $(TARGET): $(OBJECTS)
@@ -91,51 +91,51 @@ $(OBJDIR)/%.o: %.S
 	$(CC) -c $< -o $@
 
 # ---- Test Suite ----
-TCFLAGS = -std=c99 -MMD -MP -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O0 -g \
+TCFLAGS = -std=c99 -MMD -MP -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O0 -g -Itests/harness \
           -Isrc -Isrc/fe -Isrc/ir -Isrc/tdf -Isrc/backend -Isrc/amdgpu -Isrc/tensix -Isrc/nvidia -Isrc/metal -Isrc/intel -Isrc/triton -Isrc/cpu -Isrc/build -Isrc/exec \
           -Iruntime/include $(COVFLAGS)
-TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
-          tests/tasy.c \
-          tests/ttabs.c tests/ttypes.c tests/terrs.c tests/tphase.c \
-          tests/tdce.c \
-          tests/tcfold.c \
-          tests/tcse.c \
-          tests/tstruct.c \
-          tests/tinsert.c \
-          tests/tsroa.c \
-          tests/tinline.c \
-          tests/tsched.c \
-          tests/twarpsize.c \
-          tests/tabend.c \
-          tests/tregalloc.c \
-          tests/tra_ssa.c \
-          tests/tguard.c \
-          tests/ttriton.c \
-          tests/tmma.c \
-          tests/ttdf.c \
-          tests/ttmc.c \
-          tests/trv_enc.c tests/trv_buf.c tests/trv_elf.c tests/trv_isel.c \
-          tests/tcbsync.c \
-          tests/tsoft_fp.c \
-          tests/tsysprint.c \
-          tests/tbackend.c \
-          tests/tordr.c \
-          tests/trpi.c \
-          tests/tiss.c \
-          tests/tiss_ptx.c tests/tiss_sass.c tests/tiss_amd.c tests/tiss_metal.c \
-          tests/tiss_tensix.c tests/tiss_cpu.c tests/tiss_ir.c tests/tiss_tri.c \
-          tests/tiss_cuda.c tests/tiss_hip.c tests/tiss_ocaml.c \
-          tests/tiss_intel.c \
-          tests/tdif.c \
-          tests/tbir.c \
-          tests/tocm.c \
-          tests/tpack.c \
-          tests/tmtu.c \
-          tests/tcxp.c \
-          tests/ttpl.c \
-          tests/tvec.c \
-          tests/tref.c tests/ttyc.c tests/tcpp.c \
-          tests/tmof.c tests/tasm.c tests/thost.c tests/tcpu.c
+TSRC    = tests/harness/tmain.c tests/shared/tsmoke.c tests/shared/tcomp.c tests/amdgpu/tenc.c \
+          tests/amdgpu/tasy.c \
+          tests/fe/ttabs.c tests/fe/ttypes.c tests/fe/terrs.c tests/fe/tphase.c \
+          tests/ir/tdce.c \
+          tests/ir/tcfold.c \
+          tests/ir/tcse.c \
+          tests/ir/tstruct.c \
+          tests/amdgpu/tinsert.c \
+          tests/ir/tsroa.c \
+          tests/ir/tinline.c \
+          tests/amdgpu/tsched.c \
+          tests/amdgpu/twarpsize.c \
+          tests/exec/tabend.c \
+          tests/amdgpu/tregalloc.c \
+          tests/amdgpu/tra_ssa.c \
+          tests/amdgpu/tguard.c \
+          tests/triton/ttriton.c \
+          tests/shared/tmma.c \
+          tests/tdf/ttdf.c \
+          tests/tensix/ttmc.c \
+          tests/tensix/trv_enc.c tests/tensix/trv_buf.c tests/tensix/trv_elf.c tests/tensix/trv_isel.c \
+          tests/nvidia/tcbsync.c \
+          tests/exec/tsoft_fp.c \
+          tests/exec/tsysprint.c \
+          tests/shared/tbackend.c \
+          tests/harness/tordr.c \
+          tests/nvidia/trpi.c \
+          tests/shared/tiss.c \
+          tests/nvidia/tiss_ptx.c tests/nvidia/tiss_sass.c tests/amdgpu/tiss_amd.c tests/metal/tiss_metal.c \
+          tests/tensix/tiss_tensix.c tests/cpu/tiss_cpu.c tests/ir/tiss_ir.c tests/triton/tiss_tri.c \
+          tests/host/tiss_cuda.c tests/host/tiss_hip.c tests/ocaml/tiss_ocaml.c \
+          tests/intel/tiss_intel.c \
+          tests/cpu/tdif.c \
+          tests/ir/tbir.c \
+          tests/ocaml/tocm.c \
+          tests/fe/tpack.c \
+          tests/fe/tmtu.c \
+          tests/nvidia/tcxp.c \
+          tests/fe/ttpl.c \
+          tests/fe/tvec.c \
+          tests/fe/tref.c tests/fe/ttyc.c tests/fe/tcpp.c \
+          tests/fe/tmof.c tests/fe/tasm.c tests/host/thost.c tests/cpu/tcpu.c
 
 TOBJS   = $(TSRC:%.c=$(OBJDIR)/%.o)
 COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o $(OBJDIR)/src/ir/bir_prim.o \
@@ -159,7 +159,7 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
           $(OBJDIR)/src/metal/emit.o $(OBJDIR)/src/intel/emit.o
 
 rules:
-	@sh tests/rules.sh ratchet
+	@sh tests/tools/rules.sh ratchet
 
 LTAS ?= ltas
 SASRC = udiv32 urem32 sdiv32 srem32 fdiv32 frem32
@@ -190,30 +190,30 @@ gcntab:
 	echo 'const uint32_t amd_nrtn = sizeof amd_rtns / sizeof amd_rtns[0];'; } > gcntab.tmp && mv gcntab.tmp src/amdgpu/gcntab.c
 
 test: $(TARGET) trunner
-	@sh tests/rules.sh
+	@sh tests/tools/rules.sh
 	./trunner --all
-	@sh tests/mutate.sh --last
+	@sh tests/tools/mutate.sh --last
 
 # Bends one line at a time in a scratch copy and checks the suite notices.
-# See tests/mutants.tbl. mutate is only what changed since MUTBASE.
+# See tests/tools/mutants.tbl. mutate is only what changed since MUTBASE.
 MUTBASE ?= $(shell git merge-base HEAD origin/master 2>/dev/null)
 
 mutate:
 	@test -n "$(MUTBASE)" || { echo "no origin/master here, try make mutate MUTBASE=<commit>"; exit 1; }
-	@was=$$(sh tests/mutate.sh --sum); \
-	sh tests/mutate.sh --proof $(MUTBASE) && \
-	sh tests/mutate.sh --since $(MUTBASE) && \
+	@was=$$(sh tests/tools/mutate.sh --sum); \
+	sh tests/tools/mutate.sh --proof $(MUTBASE) && \
+	sh tests/tools/mutate.sh --since $(MUTBASE) && \
 	echo "$$(date +%s) $$was" > .mutlast
 
 mutate-all:
-	@was=$$(sh tests/mutate.sh --sum); \
-	sh tests/mutate.sh && echo "$$(date +%s) $$was" > .mutlast
+	@was=$$(sh tests/tools/mutate.sh --sum); \
+	sh tests/tools/mutate.sh && echo "$$(date +%s) $$was" > .mutlast
 
 mutate-discover:
-	sh tests/mutate.sh --discover
+	sh tests/tools/mutate.sh --discover
 
 repro: $(TARGET)
-	tests/reprocheck.sh
+	tests/tools/reprocheck.sh
 
 trunner: $(TOBJS) $(COBJS)
 	$(CC) $(TCFLAGS) -o $@ $^ $(LIBS) $(DL_LIB)
