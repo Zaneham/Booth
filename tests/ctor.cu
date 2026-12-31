@@ -16,5 +16,5 @@ struct outer {
 
 __global__ void k(float *out)
 {
-    out[0] = 1.0f;
+    out[threadIdx.x] = 1.0f;
 }

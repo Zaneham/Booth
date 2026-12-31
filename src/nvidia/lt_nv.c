@@ -9,7 +9,9 @@
 #define NV_MACH     190u
 #define NV_OSABI    65u
 #define NV_ABIVER   8u
-#define NV_FLAGS    0x06005904u
+#define NV_FLAGS    0x06000004u
+#define NV_CUVER    1u
+#define NV_CVSM     26u
 
 #define NV_NSYM     3u
 
@@ -23,6 +25,7 @@
 #define SH_NVCG     0x70000001u
 #define SH_NVPRO    0x70000002u
 
+#define NV_EXTRN    0x0Fu
 #define NV_FRAME    0x11u
 #define NV_STACK    0x12u
 
@@ -138,7 +141,8 @@ static uint32_t pblock(const lt_nvk_t *k)
     return o;
 }
 
-static uint32_t nvinfo(uint8_t *p, const lt_nvk_t *k, uint32_t symi)
+static uint32_t nvinfo(uint8_t *p, const lt_nvk_t *k, uint32_t symi,
+                       uint32_t vsym)
 {
     uint32_t n = 0, o = 0;
 
@@ -149,6 +153,10 @@ static uint32_t nvinfo(uint8_t *p, const lt_nvk_t *k, uint32_t symi)
         return (uint32_t)sizeof FNINF;
     }
 
+    if (vsym != 0u) {
+        p[n++] = 0x04u; p[n++] = NV_EXTRN; w16(p + n, 4u); n += 2u;
+        w32(p + n, vsym); n += 4u;
+    }
     for (uint32_t i = 0; i < k->np; i++) {
         uint32_t w = k->psz[i];
         uint32_t a = k->palg[i] != 0u ? k->palg[i] : (w != 0u ? w : 1u);
@@ -179,7 +187,7 @@ typedef struct {
     uint32_t text, con, ikr, kern, shr;
     uint32_t otext, ocon, oikr, zcon, zikr, ishr;
     uint32_t itext, icon, iikr, fsym;
-    uint32_t nrl, nrla, irel, irla, orel, orla, rnm, anm;
+    uint32_t nrl, nrla, irel, irla, orel, orla, rnm, anm, nvp;
     uint8_t  isfn;
 } lkrn_t;
 
@@ -192,6 +200,7 @@ typedef struct {
     uint32_t zinf, total, iinf, isym, istr, issh, nsect;
     uint32_t ng, ig, gsyi, og, gtot, gnm;
     uint32_t icg, ocg, zcg, ipro, opro, zpro, nedge, nfn;
+    uint32_t nvp, vsym, vnm;
     uint32_t gsym[LT_MAX_NVGLB];
 } lay_t;
 
@@ -227,9 +236,22 @@ static void plrel(lay_t *L, const lt_nvk_t *k, uint32_t nk)
         for (uint32_t j = 0; j < k[i].nrel; j++) {
             if (k[i].rel[j].kind == (uint8_t)LT_NV_RRET) K->nrla++;
             else                                         K->nrl++;
-            if (k[i].rel[j].kind == (uint8_t)LT_NV_RTGT) L->nedge++;
+            if (k[i].rel[j].kind == (uint8_t)LT_NV_RTGT
+                || k[i].rel[j].kind == (uint8_t)LT_NV_RVPF) L->nedge++;
         }
     }
+}
+
+static uint32_t cvprt(const lt_nvk_t *k)
+{
+    uint32_t n = 0u;
+
+    assert(k != NULL);
+    assert(k->nrel == 0u || k->rel != NULL);
+
+    for (uint32_t j = 0; j < k->nrel; j++)
+        if (k->rel[j].kind == (uint8_t)LT_NV_RVPF) n++;
+    return n;
 }
 
 static lt_res_t plkrn(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
@@ -243,6 +265,8 @@ static lt_res_t plkrn(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
         lkrn_t *K = &L->k[i];
 
         K->isfn = k[i].isfn;
+        K->nvp  = cvprt(&k[i]);
+        L->nvp += K->nvp;
         K->text = sadd(sst, ".text.", k[i].name);
         K->ikr  = sadd(sst, ".nv.info.", k[i].name);
         K->kern = sadd(st, k[i].name, NULL);
@@ -256,7 +280,8 @@ static lt_res_t plkrn(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
         if (K->text == 0u || K->ikr == 0u || K->kern == 0u) return LT_EFULL;
         K->zcon  = LT_NV_PBASE + pblock(&k[i]);
         K->zikr  = (K->isfn != 0u) ? (uint32_t)sizeof FNINF
-                                   : k[i].np * 16u + 16u;
+                                   : k[i].np * 16u + 16u
+                                     + (K->nvp != 0u ? 8u : 0u);
         K->otext = align(o, 128u);
         K->ocon  = align(K->otext + k[i].clen, 4u);
         K->oikr  = align(K->ocon + (K->isfn != 0u ? 0u : K->zcon), 4u);
@@ -296,6 +321,14 @@ static lt_res_t plglb(lay_t *L, str_t *sst, str_t *st, const lt_nvgd_t *gd,
     return LT_OK;
 }
 
+static uint32_t npro(const lay_t *L)
+{
+    assert(L != NULL);
+    assert(L->nfn <= LT_MAX_NVKRN);
+
+    return L->nfn + (L->nvp != 0u ? 1u : 0u);
+}
+
 static lt_res_t plsec(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
                       uint32_t nk, const lt_nvgd_t *gd)
 {
@@ -306,6 +339,11 @@ static lt_res_t plsec(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
 
     rc = plglb(L, sst, st, gd, &next);
     if (rc != LT_OK) return rc;
+    if (L->nvp != 0u) {
+        L->vsym = L->nsym++;
+        L->vnm  = sadd(st, "vprintf", NULL);
+        if (L->vnm == 0u) return LT_EFULL;
+    }
     for (uint32_t i = 0; i < nk; i++) {
         if (L->k[i].nrl != 0u) {
             L->k[i].irel = next++;
@@ -324,10 +362,10 @@ static lt_res_t plsec(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
         L->zcg  = CG_SZ * (L->nedge + 4u);
         if (L->cgnm == 0u) return LT_EFULL;
     }
-    if (L->nfn != 0u) {
+    if (npro(L) != 0u) {
         L->ipro = next++;
         L->prnm = sadd(sst, ".nv.prototype", NULL);
-        L->zpro = CG_SZ * L->nfn;
+        L->zpro = CG_SZ * npro(L);
         if (L->prnm == 0u) return LT_EFULL;
     }
     L->nsect = next;
@@ -365,7 +403,7 @@ static void plofs(lay_t *L, const str_t *sst, const str_t *st,
         }
     }
     if (L->nedge != 0u) { L->ocg = p; p = align(p + L->zcg, 8u); }
-    if (L->nfn != 0u)   { L->opro = p; p = align(p + L->zpro, 8u); }
+    if (npro(L) != 0u)  { L->opro = p; p = align(p + L->zpro, 8u); }
     L->osh   = p;
     L->total = L->osh + L->nsect * SHDR_SZ;
 }
@@ -403,7 +441,7 @@ static lt_res_t plan(lay_t *L, str_t *sst, str_t *st, const lt_nvk_t *k,
 
 /* ---- Headers ---- */
 
-static void nvehdr(uint8_t *out, const lay_t *L)
+static void nvehdr(uint8_t *out, const lay_t *L, uint32_t sm)
 {
     assert(out != NULL && L != NULL);
 
@@ -415,7 +453,7 @@ static void nvehdr(uint8_t *out, const lay_t *L)
     w16(out + 18, NV_MACH);
     w32(out + 20, 1u);
     w64(out + 40, L->osh);
-    w32(out + 48, NV_FLAGS);
+    w32(out + 48, NV_FLAGS | (sm << 8));
     w16(out + 52, EHDR_SZ);
     w16(out + 58, SHDR_SZ);
     w16(out + 60, L->nsect);
@@ -437,7 +475,7 @@ static void hxtra(uint8_t *sh, const lay_t *L, uint32_t nk)
     if (L->nedge != 0u)
         shdr(sh + L->icg * SHDR_SZ, L->cgnm, SH_NVCG, 0u, L->ocg, L->zcg,
              L->isym, 0u, 4u, CG_SZ);
-    if (L->nfn != 0u)
+    if (npro(L) != 0u)
         shdr(sh + L->ipro * SHDR_SZ, L->prnm, SH_NVPRO, 0u, L->opro, L->zpro,
              L->isym, 0u, 4u, CG_SZ);
     if (L->ng > 0u)
@@ -446,14 +484,14 @@ static void hxtra(uint8_t *sh, const lay_t *L, uint32_t nk)
 }
 
 static void heads(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
-                  uint32_t nk, uint32_t zst, uint32_t zss)
+                  uint32_t nk, uint32_t zst, uint32_t zss, uint32_t sm)
 {
     uint8_t *sh = out + L->osh;
 
     assert(out != NULL && L != NULL);
     assert(k != NULL || nk == 0u);
 
-    nvehdr(out, L);
+    nvehdr(out, L, sm);
     shdr(sh, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     for (uint32_t i = 0; i < nk; i++) {
         const lkrn_t *K = &L->k[i];
@@ -484,7 +522,8 @@ static void heads(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
                  L->osym, k[i].smem, 0u, L->k[i].itext, 4u, 0u);
 
     shdr(sh + L->isym * SHDR_SZ, L->sym, SH_SYMTAB, 0u, L->osym,
-         L->nsym * SYM_SZ, L->istr, L->nsym, 8u, SYM_SZ);
+         L->nsym * SYM_SZ, L->istr, L->nvp != 0u ? L->vsym : L->nsym, 8u,
+         SYM_SZ);
     shdr(sh + L->istr * SHDR_SZ, L->str, SH_STRTAB, 0u, L->ostr, zst, 0u, 0u,
          1u, 0u);
     shdr(sh + L->issh * SHDR_SZ, L->ssh, SH_STRTAB, 0u, L->ossh, zss, 0u, 0u,
@@ -499,6 +538,7 @@ static uint32_t rsymof(const lay_t *L, const lt_nvk_t *k, uint32_t i,
 {
     const lt_nvrl_t *r = &k[i].rel[j];
 
+    if (r->kind == (uint8_t)LT_NV_RVPF) return L->vsym;
     if (r->kind == (uint8_t)LT_NV_RTGT)
         return (r->gi < LT_MAX_NVKRN) ? L->k[r->gi].fsym : 0u;
     if (r->kind == (uint8_t)LT_NV_RRET) return L->k[i].fsym;
@@ -528,7 +568,8 @@ static void grel(uint8_t *out, const lay_t *L, const lt_nvk_t *k, uint32_t nk)
                 na++;
                 continue;
             }
-            ty = (e->kind == (uint8_t)LT_NV_RTGT)
+            ty = (e->kind == (uint8_t)LT_NV_RTGT
+                  || e->kind == (uint8_t)LT_NV_RVPF)
                ? 0x3Au : ((e->hi != 0u) ? 0x39u : 0x38u);
             w64(r + nr * REL_SZ, e->at);
             w64(r + nr * REL_SZ + 8u, ((uint64_t)s << 32) | ty);
@@ -547,7 +588,8 @@ static void gcgph(uint8_t *out, const lay_t *L, const lt_nvk_t *k, uint32_t nk)
     w32(p + 4, 0xFFFFFFFFu);
     for (uint32_t i = 0; i < nk; i++)
         for (uint32_t j = 0; j < k[i].nrel; j++) {
-            if (k[i].rel[j].kind != (uint8_t)LT_NV_RTGT) continue;
+            if (k[i].rel[j].kind != (uint8_t)LT_NV_RTGT
+                && k[i].rel[j].kind != (uint8_t)LT_NV_RVPF) continue;
             w32(p + n * CG_SZ, L->k[i].fsym);
             w32(p + n * CG_SZ + 4u, rsymof(L, k, i, j));
             n++;
@@ -563,13 +605,16 @@ static void gproto(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
     uint8_t *p = out + L->opro;
     uint32_t n = 0u;
 
-    if (L->nfn == 0u) return;
+    if (npro(L) == 0u) return;
     for (uint32_t i = 0; i < nk; i++) {
         if (k[i].isfn == 0u) continue;
         w32(p + n * CG_SZ, L->k[i].fsym);
         w32(p + n * CG_SZ + 4u, 1u);
         n++;
     }
+    if (L->nvp == 0u) return;
+    w32(p + n * CG_SZ, L->vsym);
+    w32(p + n * CG_SZ + 4u, 1u);
 }
 
 /* per probe obj/corpus */
@@ -593,7 +638,7 @@ static void gsyms(uint8_t *out, const lay_t *L, const lt_nvk_t *k,
 
 lt_res_t
 lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
-         uint32_t nk, const lt_nvgd_t *gd)
+         uint32_t nk, const lt_nvgd_t *gd, uint32_t sm)
 {
     static str_t sst, st;
     static lay_t L;
@@ -602,6 +647,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     assert(k != NULL || nk == 0u);
 
     if (nk > LT_MAX_NVKRN) return LT_EFULL;
+    if (sm != 75u && sm != 80u && sm != 86u && sm != 89u) return LT_EBAD;
     for (uint32_t i = 0; i < nk; i++) {
         if (k[i].name == NULL || k[i].code == NULL) return LT_EBAD;
         if (k[i].clen == 0u || (k[i].clen & 15u) != 0u) return LT_EBAD;
@@ -615,12 +661,14 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     memset(out, 0, L.total);
     for (uint32_t i = 0; i < nk; i++) {
         memcpy(out + L.k[i].otext, k[i].code, k[i].clen);
-        (void)nvinfo(out + L.k[i].oikr, &k[i], L.k[i].fsym - 1u);
+        (void)nvinfo(out + L.k[i].oikr, &k[i], L.k[i].fsym - 1u,
+                     L.k[i].nvp != 0u ? L.vsym : 0u);
     }
     (void)ginfo(out + L.oinf, &L, k, nk);
 
     for (uint32_t i = 0; i < lt_nv_noten; i++)
         memcpy(out + L.off[i], lt_nv_note[i].data, lt_nv_note[i].len);
+    w16(out + L.off[NV_CUVER] + NV_CVSM, sm);
 
     gsyms(out, &L, k, nk);
 
@@ -630,6 +678,8 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
             sym(out + L.osym + (L.gsyi + i) * SYM_SZ, L.gsym[i], 0x01u, 0u,
                 (uint16_t)L.ig, gd->g[i].off, gd->g[i].size);
     }
+    if (L.nvp != 0u)
+        sym(out + L.osym + L.vsym * SYM_SZ, L.vnm, 0x12u, 0u, 0u, 0u, 0u);
     grel(out, &L, k, nk);
     gcgph(out, &L, k, nk);
     gproto(out, &L, k, nk);
@@ -637,7 +687,7 @@ lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len, const lt_nvk_t *k,
     memcpy(out + L.ostr, st.s, st.n);
     memcpy(out + L.ossh, sst.s, sst.n);
 
-    heads(out, &L, k, nk, st.n, sst.n);
+    heads(out, &L, k, nk, st.n, sst.n, sm);
     *len = L.total;
     return LT_OK;
 }

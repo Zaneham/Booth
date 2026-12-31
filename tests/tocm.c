@@ -102,7 +102,7 @@ static void ocm05(void)
     for (int i = 0; ks[i] != NULL; i++) {
         CHNE(lower(ks[i]), 0);
         snprintf(cmd, sizeof cmd,
-                 "%s --bir-in --ir --no-mem2reg --no-cfold --no-cse --no-dce --no-sroa "
+                 "%s --bir-in --ir --no-mem2reg --no-cfold --no-cse --no-dce --no-sroa --no-licm "
                  "build/ocm_%s.bir", BC_BIN, ks[i]);
         CHEQ(th_run(cmd, want, (int)sizeof want), 0);
         strip_cr(want);

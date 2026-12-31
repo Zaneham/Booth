@@ -92,6 +92,7 @@ static const char *op_names[BIR_OP_COUNT] = {
     [BIR_BALLOT]        = "ballot",
     [BIR_VOTE_ANY]      = "vote_any",
     [BIR_VOTE_ALL]      = "vote_all",
+    [BIR_LANE_ID]       = "lane_id",
 
     [BIR_SQRT]          = "sqrt",
     [BIR_RSQ]           = "rsq",
@@ -125,6 +126,7 @@ static const char *op_names[BIR_OP_COUNT] = {
 
     [BIR_FENCE]         = "fence",
     [BIR_GRIDBAR]       = "gridbar",
+    [BIR_PRIM]          = "prim",
     [BIR_NANOSLP]       = "nanosleep",
     [BIR_BARRED]        = "barrier_red",
 };

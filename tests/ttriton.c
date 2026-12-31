@@ -286,6 +286,94 @@ static void tri47(void)
 }
 TH_REG("tri", 47, "a ten-parameter kernel runs on the CPU", tri47)
 
+static void tri51(void)
+{
+    /* range(4, 0, step) with a run-time step of -1 must count down:
+     * 4, 3, 2, 1. The loop test used to be k < stop for every step,
+     * so a negative step never entered the body and nothing was stored. */
+    float c[8];
+    FILE *f;
+    int i, n = 0, rc;
+
+    for (i = 0; i < 8; i++) c[i] = 0.0f;
+    f = fopen("build/tri51.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 8, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
+                "io:build/tri51.bin i32:4 i32:0 i32:-1");
+    f = fopen("build/tri51.bin", "rb");
+    CHECK(f != NULL);
+    CHEQ((int)fread(c, sizeof(float), 8, f), 8);
+    fclose(f);
+    for (i = 0; i < 8; i++) if (c[i] == 1.0f) n++;
+    /* Check the stored values before the exit code, so a base build that
+     * stops early reports the missing stores rather than just rc. */
+    CHEQX(n, 4);
+    for (i = 1; i <= 4; i++) CHECK(c[i] == 1.0f);
+    CHEQ(rc, 0);
+    PASS();
+}
+TH_REG("tri", 51, "a run-time negative step counts down", tri51)
+
+static void tri52(void)
+{
+    /* range(0, 4, step) with a run-time step of 1 must still count up:
+     * 0, 1, 2, 3. The sign-aware test must not break the usual case. */
+    float c[8];
+    FILE *f;
+    int i, n = 0, rc;
+
+    for (i = 0; i < 8; i++) c[i] = 0.0f;
+    f = fopen("build/tri52.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 8, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
+                "io:build/tri52.bin i32:0 i32:4 i32:1");
+    f = fopen("build/tri52.bin", "rb");
+    CHECK(f != NULL);
+    CHEQ((int)fread(c, sizeof(float), 8, f), 8);
+    fclose(f);
+    for (i = 0; i < 8; i++) if (c[i] == 1.0f) n++;
+    CHEQX(n, 4);
+    for (i = 0; i < 4; i++) CHECK(c[i] == 1.0f);
+    CHEQ(rc, 0);
+    PASS();
+}
+TH_REG("tri", 52, "a run-time positive step counts up", tri52)
+
+static void tri53(void)
+{
+    /* A run-time step of 0 has no direction, so the loop must run zero
+     * times and return. Both start < stop and start > stop are checked:
+     * before this rule, the first spun forever and the second took the
+     * k > stop branch and spun too. */
+    float c[8];
+    FILE *f;
+    int i, n = 0, rc;
+
+    for (i = 0; i < 8; i++) c[i] = 0.0f;
+    f = fopen("build/tri53.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 8, f);
+    fclose(f);
+    rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
+                "io:build/tri53.bin i32:0 i32:4 i32:0");
+    CHEQ(rc, 0);
+    rc = tt_run("run tests/tri_range_step.py fill_range --cpu --grid 1 --block 1 "
+                "io:build/tri53.bin i32:4 i32:0 i32:0");
+    CHEQ(rc, 0);
+    f = fopen("build/tri53.bin", "rb");
+    CHECK(f != NULL);
+    CHEQ((int)fread(c, sizeof(float), 8, f), 8);
+    fclose(f);
+    for (i = 0; i < 8; i++) if (c[i] == 1.0f) n++;
+    CHEQX(n, 0);
+    PASS();
+}
+TH_REG("tri", 53, "a run-time zero step runs zero times", tri53)
+
 /* ============================================================
  * BIR Lowering
  * ============================================================ */
@@ -329,9 +417,9 @@ static void tri17(void)
     CHECK(strstr(obuf, "add i32") != NULL);
     CHECK(strstr(obuf, "mul i32") != NULL);
     CHECK(strstr(obuf, "gep ") != NULL);
-    CHECK(strstr(obuf, "load f32") != NULL);
+    CHECK(strstr(obuf, "prim mld f32") != NULL);
     CHECK(strstr(obuf, "fadd f32") != NULL);
-    CHECK(strstr(obuf, "store f32") != NULL);
+    CHECK(strstr(obuf, "prim mst f32") != NULL);
     PASS();
 }
 TH_REG("tri", 17, "lower arithmetic", tri17)
@@ -568,9 +656,7 @@ static void tri30(void)
 TH_REG("tri", 30, "1D zeros and full are their value", tri30)
 
 
-/* sema only reads a dtype given as dtype= and a shape given as a tuple, so a
- * positional dtype or a list shape used to lower quietly as an int32 or a lone
- * scalar. They have to be refused. */
+/* A [BLOCK, 2] tile cannot be stored through a [BLOCK] vector of pointers. */
 
 static void tri31(void)
 {
@@ -581,8 +667,8 @@ static void tri31(void)
 
     rc = tt_run("--triton --ir tests/tri_zeros_list_shape.py");
     CHNE(rc, 0);
-    CHECK(strstr(obuf, "E095") != NULL);
-    CHECK(strstr(obuf, "shape must be a tuple") != NULL);
+    CHECK(strstr(obuf, "E138") != NULL);
+    CHECK(strstr(obuf, "does not broadcast to the address shape") != NULL);
 
     rc = tt_run("--triton --ir tests/tri_full_tile_pos_dtype.py");
     CHNE(rc, 0);
@@ -860,6 +946,12 @@ static void tri48(void)
 {
     int rc = tt_run("--triton --ir tests/tri_vadd.py");
     CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim mld f32"), 2);
+    CHEQ(tt_cnt(obuf, "prim mst f32"), 1);
+    CHEQ(tt_cnt(obuf, "\nmask.load:"), 0);
+    rc = tt_run("--triton --ir --plain mld --plain mst tests/tri_vadd.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim m"), 0);
     CHEQ(tt_cnt(obuf, "\nmask.load:"), 2);
     CHEQ(tt_cnt(obuf, "\nmask.store:"), 1);
     CHEQ(tt_cnt(obuf, "phi f32"), 2);
@@ -901,6 +993,10 @@ TH_REG("tri", 49, "masked-off lanes read other= or zero", tri49)
 static void tri50(void)
 {
     int rc = tt_run("--triton --ir tests/tri_mmask.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "prim mld"), 16);
+    CHEQ(tt_cnt(obuf, "prim mst"), 16);
+    rc = tt_run("--triton --ir --plain mld --plain mst tests/tri_mmask.py");
     CHEQ(rc, 0);
     CHEQ(tt_cnt(obuf, "\nmask.load:"), 16);
     CHEQ(tt_cnt(obuf, "\nmask.store:"), 16);

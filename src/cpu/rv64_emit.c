@@ -692,6 +692,7 @@ static void rv64_func(rv64_mod_t *V,const bir_func_t *F){
         case BIR_SHFL: case BIR_SHFL_UP: case BIR_SHFL_DOWN: case BIR_SHFL_XOR:
         case BIR_BALLOT: case BIR_VOTE_ANY: case BIR_VOTE_ALL:
             load_val(V,V_T0,I->operands[1]); st_slot(V,V_T0,s); break;
+        case BIR_LANE_ID: e_li(V,V_T0,0); st_slot(V,V_T0,s); break;
         case BIR_GEP: { int sz=pointee_sz(V,I->type); uint32_t fo=0;
             if (bir_fgep(V->M,I,8,&fo)) { e_li(V,V_T0,(int32_t)fo); }
             else {

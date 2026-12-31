@@ -297,14 +297,20 @@ TH_REG("asm", 19, "mma m16n8k16 into f16 reaches SASS as HMMA", asm19)
 static void asm20(void)
 {
     CHNE(acub(
+        "__device__ int down(int n) {\n"
+        "    if (n < 1) return printf(\"%d\", n);\n"
+        "    return down(n - 1);\n"
+        "}\n"
+        "__global__ void k(int *o) { o[0] = down(o[1]); }\n"), 0);
+    CHNE(strstr(obuf, "a recursive device call"), NULL);
+    CHEQ(acub(
         "__global__ void k(int *o) {\n"
         "    printf(\"%d\", (int)threadIdx.x);\n"
         "    o[threadIdx.x] = 1;\n"
         "}\n"), 0);
-    CHNE(strstr(obuf, "vprintf"), NULL);
     PASS();
 }
-TH_REG("asm", 20, "a device printf refuses by name in SASS", asm20)
+TH_REG("asm", 20, "a SASS printf builds, a recursive one refuses", asm20)
 
 static const char *const mmaf =
     "__global__ void k(const int *a, const int *b, int *d) {\n"

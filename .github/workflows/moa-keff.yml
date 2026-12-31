@@ -9,7 +9,7 @@ name: Moa k_eff (physics guard)
 
 on:
   push:
-    branches: [master, cpu-backend-scalar-isa]
+    branches: [master]
     paths:
       - 'src/**'
       - 'Makefile'
@@ -18,9 +18,16 @@ on:
     branches: [master]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   godiva:
     runs-on: ubuntu-latest
+    env:
+      LT_VER: 0.1.5
+      LT_SHA: 2de57872d91890050fa34c404bf2780d111bbc986f3e7ec12ac324f537c92133
     steps:
       - name: Check out Booth
         uses: actions/checkout@v4
@@ -64,4 +71,30 @@ jobs:
             d = k - 1; if (d < 0) d = -d;
             if (d < 0.03) { printf "k_eff = %s, within 0.03 of critical -- physics intact\n", k; exit 0 }
             printf "k_eff = %s, off by %.4f -- a codegen change has bent the physics\n", k, d; exit 1
+          }'
+
+      - name: Fetch Latimer
+        run: |
+          tar="latimer-$LT_VER-linux-x86_64.tar.gz"
+          curl -fsSL -O "https://github.com/Zaneham/Latimer/releases/download/v$LT_VER/$tar"
+          echo "$LT_SHA  $tar" | sha256sum -c -
+          tar xzf "$tar"
+          echo "$PWD/latimer-$LT_VER-linux-x86_64" >> "$GITHUB_PATH"
+
+      - name: Run Godiva again through PTX, on Latimer
+        run: |
+          cp -r moa moa-ptx
+          make -C moa-ptx clean
+          make -C moa-ptx GPU=NV BCSRC="$GITHUB_WORKSPACE" KAURI="$GITHUB_WORKSPACE/kauri" all gpu
+          cd moa-ptx
+          out=$(LT_HOST=cpu latimer ./moa.exe bench/godiva_cpu.inp 2>&1) || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out" | grep -E 'Final k_eff|translated'
+          if printf '%s\n' "$out" | grep -q 'falling back to CPU'; then echo "the launch failed and Moa used the CPU instead"; exit 1; fi
+          if ! printf '%s\n' "$out" | grep -q 'translated 1 kernel, .* 1 from PTX'; then echo "Latimer never ran the kernel"; exit 1; fi
+          k=$(printf '%s\n' "$out" | grep -oE 'Final k_eff = [0-9.]+' | grep -oE '[0-9.]+$')
+          if [ -z "$k" ]; then echo "no k_eff in output -- the run did not finish"; exit 1; fi
+          awk -v k="$k" 'BEGIN {
+            d = k - 1; if (d < 0) d = -d;
+            if (d < 0.03) { printf "k_eff = %s through PTX, within 0.03 of critical\n", k; exit 0 }
+            printf "k_eff = %s through PTX, off by %.4f\n", k, d; exit 1
           }'
