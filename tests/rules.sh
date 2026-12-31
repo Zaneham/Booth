@@ -43,6 +43,9 @@ miss=$(awk -F'[ *]+' '/\/\* E[0-9]{3} \*\/[[:space:]]*"/{print $3}' src/fe/bc_er
          done)
 if [ -n "$miss" ]; then echo "$miss"; bad=1; else echo "  clean"; fi
 
+echo "[rules] every mutant still matches one line"
+if sh tests/mutate.sh --rows; then echo "  clean"; else bad=1; fi
+
 echo "[rules] 7  a function that can fail says so"
 py=$(command -v python3 || command -v python) || py=
 if [ -n "$py" ]; then

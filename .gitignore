@@ -185,6 +185,7 @@ tdf_flag_out.txt
 # Mutation harness scratch copy. Removed on exit, but an interrupted run
 # can leave it behind.
 /.mutscratch/
+/.mutlast
 
 src/mlir/
 tests/mlir/
