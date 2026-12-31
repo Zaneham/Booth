@@ -25,9 +25,9 @@ The full guide is [CONTRIBUTING.md](CONTRIBUTING.md).
     kath --ir kernel.cu      # print the IR
 
 - The IR never depends on a backend, and a backend never reaches into the IR.
-- A test for a fix is `iss<issue number>` in the `tests/tiss_*.c` file for the
+- A test for a fix is `iss<issue number>` in the `tests/*/tiss_*.c` file for the
   part you fixed, in number order.
-- A new pass also goes in the pass-off lists in `tests/tocm.c` and `tests/tbir.c`.
+- A new pass also goes in the pass-off lists in `tests/ocaml/tocm.c` and `tests/ir/tbir.c`.
 - A PR that changes code needs a `CHANGELOG.md` entry. A really small one
   (spelling, a one-liner) doesn't, unless it fixes an issue, and changes to
   documentation very rarely do.
@@ -99,7 +99,7 @@ so you do not need a GPU. Using it only as the emulator is fine.
     latimer emu k.cubin              # emulator
     sh tests/emu/run_lt.sh nvidia    # what CI runs, also ampere, rdna and cdna
 
-A new `tests/*.cu` file is run by these jobs too, so it has to pass there
+A new `tests/*/kernels/*.cu` file is run by these jobs too, so it has to pass there
 or have a line in `tests/emu/lt_skip.txt`. If your change makes a held-out
 kernel pass, take its line out.
 

@@ -131,7 +131,7 @@ make test
 python tests/emu/run_emu.py
 ```
 
-`make mutate` puts old bugs back into the parts you changed and checks that the tests catch them. If you added tests, it also checks that at least one fails without your fix. If you fixed a bug, please add a row for it to `tests/mutants.tbl`.
+`make mutate` puts old bugs back into the parts you changed and checks that the tests catch them. If you added tests, it also checks that at least one fails without your fix. If you fixed a bug, please add a row for it to `tests/tools/mutants.tbl`.
 
 ### You don't need a GPU
 
@@ -172,7 +172,7 @@ TH_REG("rvi", 66, "what it checks, in a phrase", rvi66)
 
 The name says nothing on its own, so the description carries it and shows up in
 `--list` and in the run. Keep it inside `TH_DESCW`. Every family has to appear
-in `fam_order` in `tests/tmain.c`, which is also where the running order lives,
+in `fam_order` in `tests/harness/tmain.c`, which is also where the running order lives,
 and `th_check` refuses to run if a name, number or family does not line up.
 That check exists because 278 of the tests used to register under families the
 runner had never heard of, where `--list` could not see them and `--cat` could
@@ -180,7 +180,7 @@ not reach them.
 
 From the 30th of the 12th, 2026 a test for a fix is named after the issue it
 fixes, so the fix for #212 is `iss212`. Each part of the compiler has its own
-file for these, like `tests/tiss_metal.c` for Metal or `tests/tiss_ir.c` for the
+file for these, like `tests/metal/tiss_metal.c` for Metal or `tests/ir/tiss_ir.c` for the
 IR, so please put your test in the one for the part you fixed. If your fix has
 to touch more than one part and there's really only one test for it, put it in
 the file where the bulk of the work was done. Please keep the tests in number
@@ -190,9 +190,9 @@ file.
 If there's no issue, or the issue already has a test, use your PR's number.
 Nobody has to look up the next free number any more, and two PRs can't pick the
 same one. Tests written before this keep their names, and the older `iss` ones
-stay in `tests/tiss.c`.
+stay in `tests/shared/tiss.c`.
 
-`.cu` fixtures may carry a sidecar `tests/NAME.opt` declaring modes they are
+`.cu` fixtures may carry a sidecar `NAME.opt` beside them declaring modes they are
 known not to survive, one `xfail MODE reason` per line. `make repro` requires
 every other mode to compile twice to identical bytes, and it reports an `xfail`
 that starts passing as well, so a stale exception does not hide a fix.
