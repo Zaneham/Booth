@@ -31,8 +31,10 @@ static void cfd01(void)
     CHECK(fn_end != NULL);
     /* The constant add (3+4) must be folded — add with param survives */
     CHECK(strnstr_range(body, fn_end, "= add") != NULL);
-    /* The constant 7 (= 3+4) should appear as an operand */
-    CHECK(strnstr_range(body, fn_end, " 7") != NULL);
+    const char *sev = strnstr_range(body, fn_end, "add i32 %1, 7 ");
+    CHECK(sev != NULL);
+    CHECK(strnstr_range(body, sev, "add i32 %1, ") == NULL);
+    CHECK(strnstr_range(sev + 1, fn_end, "add i32 %1, ") == NULL);
     PASS();
 }
 TH_REG("cfd", 1, "integer arithmetic folds", cfd01)

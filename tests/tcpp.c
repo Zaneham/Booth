@@ -676,3 +676,26 @@ static void cpp43(void)
     PASS();
 }
 TH_REG("cpp", 43, "a pack keeps its elements past param typing", cpp43)
+
+static void cpp53(void)
+{
+    const char *p;
+
+    CHEQ(cprun("namespace a { constexpr int v = 3; }\n"
+               "namespace a::b::c { constexpr int v = 9; }\n"
+               "__global__ void k(int *o) { o[0] = a::v; o[1] = a::b::c::v; }\n",
+               "--ir"), 0);
+    p = strstr(obuf, "store i32 3, ");
+    CHECK(p != NULL);
+    CHECK(strstr(p, "store i32 9, ") != NULL);
+    PASS();
+}
+TH_REG("cpp", 53, "a::b::c keeps its own names", cpp53)
+
+static void cpp54(void)
+{
+    CHNE(cprun("#if 1\n__global__ void k(int *o) { o[0] = 1; }\n", "--ir"), 0);
+    CHECK(strstr(obuf, "E052") != NULL);
+    PASS();
+}
+TH_REG("cpp", 54, "an #if with no #endif is an error", cpp54)

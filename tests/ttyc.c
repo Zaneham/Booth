@@ -2,6 +2,7 @@
  * Every check reads a constant out of the PTX. */
 
 #include "tharns.h"
+#include <stdint.h>
 
 static char obuf[1 << 16];
 static char code[1 << 16];
@@ -344,3 +345,61 @@ static void tyc23(void)
     PASS();
 }
 TH_REG("tyc", 23, "a returned int literal converts to float", tyc23)
+
+static void tyc24(void)
+{
+    CHEQ(ty_run("__global__ void k(int *o, float f) {\n"
+                "  o[threadIdx.x] = f ? o[1] : o[2]; }\n", "--ir"), 0);
+    CHECK(strstr(obuf, "fcmp une f32 %1, 0") != NULL);
+    CHECK(strstr(obuf, "br_cond %1,") == NULL);
+    PASS();
+}
+TH_REG("tyc", 24, "a float picks its arm by comparing with zero", tyc24)
+
+static void tyc25(void)
+{
+    CHEQ(ty_run("__global__ void k(unsigned long long *o) {\n"
+                "  switch (o[0]) {\n"
+                "  case 0xFFFFFFFFFFFFFFFFull: o[1] = 5; break;\n"
+                "  case 0x7FFFFFFFFFFFFFFFull: o[1] = 6; } }\n", "--ir"), 0);
+    CHECK(strstr(obuf, "[-1: ") != NULL);
+    CHECK(strstr(obuf, "[9223372036854775807: ") != NULL);
+    PASS();
+}
+TH_REG("tyc", 25, "the biggest case label is not clamped", tyc25)
+
+static void tyc26(void)
+{
+    int32_t o[2] = {0, 0};
+    FILE   *f;
+
+    CHEQ(ty_run("__global__ void k(int *o, int n) {\n"
+                "  switch ((long long)n * 1000000000LL) {\n"
+                "  case 5000000000LL: o[0] = 1; break;\n"
+                "  case -5000000000LL: o[0] = 2; break;\n"
+                "  default: o[0] = 3; } }\n", "--cpu -o build/tyc26.o"), 0);
+    for (int i = 0; i < 3; i++) {
+        static const char *arg[] = {"5", "-5", "1"};
+        char cmd[256];
+
+        snprintf(cmd, sizeof cmd, BC_BIN " run build/tyc26.o k --cpu "
+                 "out:build/tyc26.bin:4 i32:%s", arg[i]);
+        CHEQ(th_run(cmd, obuf, (int)sizeof obuf), 0);
+        f = fopen("build/tyc26.bin", "rb");
+        CHECK(f != NULL);
+        CHEQ(fread(o, 4u, 1u, f), 1u);
+        fclose(f);
+        CHEQ(o[0], i + 1);
+    }
+    PASS();
+}
+TH_REG("tyc", 26, "a 64-bit case label matches in full", tyc26)
+
+static void tyc27(void)
+{
+    CHEQ(ty_ptx("__global__ void k(float *o, unsigned char c) { o[0] = (float)c; }\n"), 0);
+    CHECK(strstr(code, ", 255;") != NULL);
+    CHECK(strstr(code, "shr.s32") == NULL);
+    PASS();
+}
+TH_REG("tyc", 27, "an unsigned char becomes a positive float", tyc27)

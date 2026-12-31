@@ -844,3 +844,18 @@ static void tdf39(void)
     PASS();
 }
 TH_REG("tdf", 39, "fission flag reaches pass", tdf39);
+
+static void tdf40(void)
+{
+    static char buf[TH_BUFSZ];
+    FILE *f = fopen("build/tdf40.cu", "wb");
+
+    CHECK(f != NULL);
+    fputs("__global__ void k(int *o, int n) { o[threadIdx.x] = n; }\n", f);
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --tdf-fission -O0 build/tdf40.cu", buf, TH_BUFSZ), 0);
+    CHECK(strstr(buf, "channels: 1") != NULL);
+    CHECK(strstr(buf, "rgn0 -> rgn1") == NULL);
+    PASS();
+}
+TH_REG("tdf", 40, "a pointer kept on the stack opens no channel", tdf40);

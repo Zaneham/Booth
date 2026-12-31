@@ -151,3 +151,33 @@ static void sro02(void)
     PASS();
 }
 TH_REG("sro", 2, "an escaping struct pointer is untouched", sro02)
+
+static void sro03(void)
+{
+    static char ir[TH_BUFSZ];
+    const char *p;
+    FILE       *f = fopen("build/sro03.cu", "wb");
+    char        w[16];
+
+    CHECK(f != NULL);
+    fputs("__global__ void k(int *o, int n) { int v;\n"
+          "  switch (n) { case 0: v = 11; break; case 1: v = 12; break;\n"
+          "  case 2: v = 13; break; case 3: v = 14; break;\n"
+          "  case 4: v = 15; break; case 5: v = 16; break;\n"
+          "  default: v = 17; }\n"
+          "  o[threadIdx.x] = v; }\n", f);
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --ir build/sro03.cu", ir, TH_BUFSZ), 0);
+    p = strstr(ir, "= phi i32 ");
+    CHECK(p != NULL);
+    for (int v = 11; v <= 17; v++) {
+        const char *q;
+
+        snprintf(w, sizeof w, ": %d]", v);
+        q = strstr(p, w);
+        CHECK(q != NULL);
+        CHECK(q < strchr(p, '\n'));
+    }
+    PASS();
+}
+TH_REG("sro", 3, "a seven-way join keeps all seven values", sro03)
