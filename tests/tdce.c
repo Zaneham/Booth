@@ -181,3 +181,17 @@ static void dce07(void)
     PASS();
 }
 TH_REG("dce", 7, "instruction count actually drops", dce07)
+
+static void dce08(void)
+{
+    FILE *f = fopen("build/dce08.cu", "wb");
+
+    CHECK(f != NULL);
+    fputs("__global__ void k(int *o, int n) { int d = n * n; o[0] = n; }\n"
+          "__global__ void m(int *o, int n) { int d = n * n; o[1] = n; }\n", f);
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --ir build/dce08.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, " 10 instructions") != NULL);
+    PASS();
+}
+TH_REG("dce", 8, "what is left is counted exactly", dce08)

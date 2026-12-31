@@ -192,13 +192,24 @@ gcntab:
 test: $(TARGET) trunner
 	@sh tests/rules.sh
 	./trunner --all
+	@sh tests/mutate.sh --last
 
 # Bends one line at a time in a scratch copy and checks the suite notices.
-# See tests/mutants.tbl.
-mutate: $(TARGET) trunner
-	sh tests/mutate.sh
+# See tests/mutants.tbl. mutate is only what changed since MUTBASE.
+MUTBASE ?= $(shell git merge-base HEAD origin/master 2>/dev/null)
 
-mutate-discover: $(TARGET) trunner
+mutate:
+	@test -n "$(MUTBASE)" || { echo "no origin/master here, try make mutate MUTBASE=<commit>"; exit 1; }
+	@was=$$(sh tests/mutate.sh --sum); \
+	sh tests/mutate.sh --proof $(MUTBASE) && \
+	sh tests/mutate.sh --since $(MUTBASE) && \
+	echo "$$(date +%s) $$was" > .mutlast
+
+mutate-all:
+	@was=$$(sh tests/mutate.sh --sum); \
+	sh tests/mutate.sh && echo "$$(date +%s) $$was" > .mutlast
+
+mutate-discover:
 	sh tests/mutate.sh --discover
 
 repro: $(TARGET)
@@ -300,4 +311,4 @@ clean:
 # Header deps from -MMD, so a header edit rebuilds what includes it.
 -include $(OBJECTS:.o=.d) $(TOBJS:.o=.d) $(HOSTRT:.o=.d)
 
-.PHONY: all clean test rules sastab gcntab repro mutate mutate-discover install uninstall coverage hostchk
+.PHONY: all clean test rules sastab gcntab repro mutate mutate-all mutate-discover install uninstall coverage hostchk

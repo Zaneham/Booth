@@ -1,0 +1,37 @@
+name: Mutation tests
+
+on:
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: New tests fail without the change
+        run: sh tests/mutate.sh --proof HEAD^1
+      - name: Mutants this PR could have changed
+        if: success() || failure()
+        run: sh tests/mutate.sh --since HEAD^1
+
+  all:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/mutate.sh --shard ${{ matrix.shard }}/4

@@ -1855,3 +1855,48 @@ static void rvi65(void)
     PASS();
 }
 TH_REG("rvi", 65, "refuses i64 arith", rvi65);
+
+static void rvi66(void)
+{
+    fbrst();
+    fake_bir.num_types = 5;
+    fake_bir.types[0].kind  = BIR_TYPE_INT;
+    fake_bir.types[0].width = 32;
+    fake_bir.types[1].kind  = BIR_TYPE_ARRAY;
+    fake_bir.types[1].inner = 0;
+    fake_bir.types[1].count = 0;
+    fake_bir.types[2].kind      = BIR_TYPE_PTR;
+    fake_bir.types[2].addrspace = BIR_AS_GLOBAL;
+    fake_bir.types[2].inner     = 1;
+    fake_bir.types[3].kind = BIR_TYPE_VOID;
+
+    fake_bir.num_consts = 1;
+    fake_bir.consts[0].kind   = BIR_CONST_INT;
+    fake_bir.consts[0].type   = 0;
+    fake_bir.consts[0].d.ival = 3;
+
+    fake_bir.num_funcs = 1;
+    fake_bir.num_blocks = 1;
+    fake_bir.num_insts = 3;
+    fake_bir.funcs[0].num_blocks = 1;
+    fake_bir.funcs[0].num_params = 1;
+    fake_bir.funcs[0].total_insts = 3;
+    fake_bir.funcs[0].cuda_flags = CUDA_GLOBAL;
+    fake_bir.blocks[0].num_insts = 3;
+
+    fake_bir.insts[0].op = BIR_PARAM;
+    fake_bir.insts[0].type = 2;
+    fake_bir.insts[1].op = BIR_GEP;
+    fake_bir.insts[1].type = 2;
+    fake_bir.insts[1].num_operands = 2;
+    fake_bir.insts[1].operands[0] = BIR_MAKE_VAL(0);
+    fake_bir.insts[1].operands[1] = BIR_MAKE_CONST(0);
+    fake_bir.insts[2].op = BIR_RET;
+    fake_bir.insts[2].type = 3;
+
+    rv_buf_init(&code);
+    CHEQ(rv_isel_func(&fake_bir, 0, &code), BC_OK);
+    CHECK(buf_contains(rv_addi(RV_T0, RV_T0, 12)));
+    PASS();
+}
+TH_REG("rvi", 66, "an array with no size still steps along", rvi66);

@@ -453,3 +453,40 @@ static void enc17(void)
     PASS();
 }
 TH_REG("enc", 17, "inline -1 to -16 start one past 64", enc17)
+
+static void enc18(void)
+{
+    enc_setup(AMD_TARGET_GFX1030);
+    minst_t *mi     = &A->minsts[0];
+    mi->op          = AMD_GLOBAL_LOAD_DWORD;
+    mi->num_defs    = 1;
+    mi->num_uses    = 2;
+    mi->operands[0] = vgpr(1);
+    mi->operands[1] = vgpr(2);
+    mi->operands[2] = imm(-4);
+
+    encode_function(A, 0);
+    CHEQX(dw(0), 0xDC308FFCu);
+    CHEQX(dw(1), 0x017D0002u);
+    PASS();
+}
+TH_REG("enc", 18, "a negative offset stays in its field on GFX10", enc18)
+
+static void enc19(void)
+{
+    enc_setup(AMD_TARGET_GFX1200);
+    minst_t *mi     = &A->minsts[0];
+    mi->op          = AMD_SCRATCH_LOAD_DWORD;
+    mi->num_defs    = 1;
+    mi->num_uses    = 2;
+    mi->operands[0] = vgpr(1);
+    mi->operands[1] = sgpr(3);
+    mi->operands[2] = imm(8);
+
+    encode_function(A, 0);
+    CHEQX(dw(0), 0xED050003u);
+    CHEQX(dw(1), 0x00000001u);
+    CHEQX(dw(2), 0x00000800u);
+    PASS();
+}
+TH_REG("enc", 19, "GFX12 scratch without a VGPR leaves SVE clear", enc19)
