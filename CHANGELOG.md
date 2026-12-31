@@ -102,6 +102,10 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #318: a `case` with no `break` runs on into the next one on every target, and
+  RV64 compiles `switch`. RV64 constants wider than 32 bits come out right too
+  (Dan, 2026-12-27)
+
 - #332: AMDGPU backend targets RDNA 1 (`gfx1010`, `gfx1011`, `gfx1012`)
   (Torch4084, 2026-12-24)
 
