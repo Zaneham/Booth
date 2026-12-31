@@ -48,7 +48,7 @@ build() {
     k=$1 tag=$2
     case $tag in
     blackhole|wormhole)
-        timeout "$SECS" "$KATH" --tensix --tt-chip "$tag" "tests/$k.cu" \
+        timeout "$SECS" "$KATH" --tensix --tt-chip "$tag" "$src" \
             -o "$OUT/$k.${tag}_compute.cpp" >/dev/null 2>&1 \
             && [ -s "$OUT/$k.${tag}_compute.bin" ] \
             && cp "$OUT/$k.${tag}_compute.bin" "$OUT/$k.$tag" && return 0
@@ -59,7 +59,7 @@ build() {
     sm*)   fl="--nvidia-cubin --$tag" ;;
     *)     fl="--amdgpu-bin --$tag" ;;
     esac
-    timeout "$SECS" "$KATH" $fl "tests/$k.cu" -o "$OUT/$k.$tag" >/dev/null 2>&1 && return 0
+    timeout "$SECS" "$KATH" $fl "$src" -o "$OUT/$k.$tag" >/dev/null 2>&1 && return 0
     note "kath refuses $tag"
     return 1
 }
@@ -84,7 +84,7 @@ run() {
     [ "$d" = "$ref" ] || note "$tag on $mode disagrees with $REFN"
 }
 
-for src in tests/*.cu; do
+for src in tests/*/kernels/*.cu; do
     k=$(basename "$src" .cu)
     ref=
     why=
