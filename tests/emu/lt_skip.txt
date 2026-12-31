@@ -99,6 +99,7 @@ iss324 turing sm75 on emu: the emulator: emulated, 2 problems
 iss324 wormhole kath refuses wormhole
 iss325 blackhole kath refuses blackhole
 iss325 wormhole kath refuses wormhole
+iss327 wormhole wormhole on emu: the emulator: emulated, 2 problems
 iss341 blackhole kath refuses blackhole
 iss341 wormhole kath refuses wormhole
 iss343 blackhole kath refuses blackhole
