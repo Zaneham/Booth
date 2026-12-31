@@ -776,8 +776,8 @@ static void iss256(void)
 TH_REG("iss", 256, "#256 keep late switch cases and default", iss256)
 
 /* Host code uses C++ the parser is not asked to understand, such as try and
- * std::cout. Its body is skipped by brace matching and kept as source, while
- * the kernels and a launch inside it still get compiled. */
+ * std::cout. Its body is skipped by brace matching, braces inside strings
+ * included, while the kernels and a launch inside it still get compiled. */
 static void iss327(void)
 {
     static char hbuf[1 << 16];
@@ -785,14 +785,19 @@ static void iss327(void)
     size_t n;
 
     CHEQ(th_run(BC_BIN " --parse tests/iss327.cu", obuf, TH_BUFSZ), 0);
-    CHECK(strstr(obuf, "host_body") != NULL);
-    CHECK(strstr(obuf, "std::cout") != NULL);
+    CHECK(strstr(obuf, "launch") != NULL);
 
     CHEQ(th_run(BC_BIN " --ir tests/iss327.cu", obuf, TH_BUFSZ), 0);
     CHECK(strstr(obuf, "func @fill(") != NULL);
     CHECK(strstr(obuf, "func @twice(") != NULL);
     CHECK(strstr(obuf, "func @mark(") != NULL);
     CHECK(strstr(obuf, "store f32 7, ") != NULL);
+    CHECK(strstr(obuf, "@main") == NULL);
+
+    CHEQ(th_run(BC_BIN " --nvidia-ptx tests/iss327.cu -o build/iss327.ptx",
+                obuf, TH_BUFSZ), 0);
+    remove("build/iss327.ptx");
+    CHECK(strstr(obuf, "2 kernels") != NULL);
 
     CHEQ(th_run(BC_BIN " --cuda-host tests/iss327.cu -o build/iss327.cpp",
                 obuf, TH_BUFSZ), 0);
@@ -804,6 +809,9 @@ static void iss327(void)
     remove("build/iss327.cpp");
     CHECK(strstr(hbuf, "std::cout << \"host marker\"") != NULL);
     CHECK(strstr(hbuf, "try {") != NULL);
+    CHECK(strstr(hbuf, "std::cout << \"hello {world}\"") != NULL);
+    CHECK(strstr(hbuf, "\"boom }\"") != NULL);
+    CHECK(strstr(hbuf, "catch (const std::exception &e)") != NULL);
     CHECK(strstr(hbuf, "catch (...)") != NULL);
     CHECK(strstr(hbuf, "\"fill\"") != NULL);
     CHECK(strstr(hbuf, "\"mark\"") != NULL);

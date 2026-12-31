@@ -23,8 +23,12 @@ int main()
     float *d;
     try {
         std::cout << "host marker" << std::endl;
+        std::cout << "hello {world}" << std::endl;
+        if (!d) { throw std::runtime_error("boom }"); }
         fill<<<1, 64>>>(d, 64);
         mark<7><<<1, 1>>>(d);
+    } catch (const std::exception &e) {
+        return 2;
     } catch (...) {
         return 1;
     }

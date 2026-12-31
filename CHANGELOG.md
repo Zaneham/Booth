@@ -174,7 +174,7 @@ Booth — Changelog
   their source text for `--cuda-host`. A C++ `main` with `try` or
   `std::cout` no longer stops the kernels beside it, and launches inside a
   skipped body still instantiate templates and reach the registration table
-  (Torch4084, 2026-12-24)
+  (Torch4084 and fe3n1xx, 2026-12-24)
 - #299: In Triton, a `for` loop with a run-time step follows the sign of the
   step. A negative step counts down to `stop`, and a zero step runs zero
   times. Before, the test always counted up, so a loop with a negative step

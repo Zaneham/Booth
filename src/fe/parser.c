@@ -67,7 +67,6 @@ static const char *ast_names[] = {
     [AST_TEMPLATE_PARAM]= "template_param",
     [AST_TEMPLATE_INST] = "template_inst",
     [AST_BASE]          = "base",
-    [AST_HOST_BODY]     = "host_body",
     [AST_PP_DIRECTIVE]  = "pp_directive",
     [AST_TRANSLATION_UNIT] = "translation_unit",
 };
@@ -665,7 +664,8 @@ static void hlaunch(parser_t *P, uint32_t hb, uint32_t lo, uint32_t hi)
     }
 }
 
-/* Skip a host body from its opening brace, keeping its source span. */
+/* Skip a host body from its opening brace. What comes back is a plain block
+ * holding only its launches, so nothing past the front end has to know. */
 static uint32_t skphost(parser_t *P)
 {
     uint32_t op = P->pos;
@@ -683,14 +683,8 @@ static uint32_t skphost(parser_t *P)
         cl = P->num_tokens ? P->num_tokens - 1u : 0u;
         while (cl > op && P->tokens[cl].type == TOK_EOF) cl--;
     }
-    uint32_t hb = alloc_node(P, AST_HOST_BODY);
-    if (hb) {
-        uint32_t off = P->tokens[op].offset;
-        uint32_t end = P->tokens[cl].offset + P->tokens[cl].len;
-        P->nodes[hb].d.text.offset = off;
-        P->nodes[hb].d.text.len = end > off ? end - off : 0u;
-        if (hit && cl > op + 1u) hlaunch(P, hb, op + 1u, cl);
-    }
+    uint32_t hb = alloc_node(P, AST_BLOCK);
+    if (hb && hit && cl > op + 1u) hlaunch(P, hb, op + 1u, cl);
     P->pos = cl;
     if (P->pos < P->num_tokens) advance(P);
     return hb;
@@ -1953,6 +1947,40 @@ static void skinit(parser_t *P)
     }
 }
 
+/* A host body gives up at the first statement that sticks, since all of it
+ * is thrown away and skipped by its braces anyway. */
+static void fnbody(parser_t *P, uint32_t func, uint16_t cuda)
+{
+    int      host = !(cuda & (CUDA_GLOBAL | CUDA_DEVICE));
+    int      bad = 0;
+    psnap_t  sv = {0};
+    uint32_t body;
+
+    P->nodes[func].type = AST_FUNC_DEF;
+    if (host) pssave(P, &sv);
+    advance(P);
+    body = alloc_node(P, AST_BLOCK);
+    while (!bad && cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
+        uint32_t old_pos = P->pos;
+        uint32_t s = parse_decl_or_stmt(P);
+        if (s) add_child(P, body, s);
+        else if (P->pos == old_pos) {
+            if (host) bad = 1;
+            else {
+                parse_error(P, BC_E025);
+                sync_past_semi(P);
+            }
+        }
+        if (host && P->num_errors > sv.errs) bad = 1;
+    }
+    if (!bad) expect(P, TOK_RBRACE);
+    if (host && (bad || P->num_errors > sv.errs)) {
+        psrest(P, &sv);
+        body = skphost(P);
+    }
+    add_child(P, func, body);
+}
+
 static void bemit(parser_t *P, uint32_t tn, uint32_t tk, int opq)
 {
     uint32_t b;
@@ -2770,27 +2798,7 @@ static uint32_t parse_declaration(parser_t *P)
             if (cur_type(P) == TOK_COLON) skinit(P);
 
             if (cur_type(P) == TOK_LBRACE) {
-                int host = !(cuda & (CUDA_GLOBAL | CUDA_DEVICE));
-                psnap_t sv = {0};
-                P->nodes[func].type = AST_FUNC_DEF;
-                if (host) pssave(P, &sv);
-                advance(P);
-                uint32_t body = alloc_node(P, AST_BLOCK);
-                while (cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
-                    uint32_t old_pos = P->pos;
-                    uint32_t s = parse_decl_or_stmt(P);
-                    if (s) add_child(P, body, s);
-                    else if (P->pos == old_pos) {
-                        parse_error(P, BC_E025);
-                        sync_past_semi(P);
-                    }
-                }
-                expect(P, TOK_RBRACE);
-                if (host && P->num_errors > sv.errs) {
-                    psrest(P, &sv);
-                    body = skphost(P);
-                }
-                add_child(P, func, body);
+                fnbody(P, func, cuda);
                 is_def = 1;
             }
 
@@ -3425,9 +3433,6 @@ static void dump_node_data(const parser_t *P, const ast_node_t *n)
         printf(" %s", text);
         break;
     }
-    case AST_HOST_BODY:
-        printf(" %.*s", (int)n->d.text.len, P->src + n->d.text.offset);
-        break;
     case AST_BINARY:
         printf(" %s", token_type_name(n->d.oper.op));
         break;
