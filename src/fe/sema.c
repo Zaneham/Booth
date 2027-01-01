@@ -654,6 +654,14 @@ static int try_cuda_member_type(sema_ctx_t *S, uint32_t node, uint32_t *out_type
     return 0;
 }
 
+/* sqrt(int) is a double in C++, and fmax(float, int) is too. */
+static uint32_t math_type(sema_ctx_t *S, uint32_t a, uint32_t b)
+{
+    if (!is_arithmetic(S, a) || !is_arithmetic(S, b)) return a;
+    if (is_integer(S, a) || is_integer(S, b)) return st_double(S);
+    return usual_arith_conv(S, a, b);
+}
+
 /* ---- CUDA Builtin Function Types ---- */
 
 typedef struct {
@@ -662,6 +670,9 @@ typedef struct {
     int         ret_void;   /* 1 = returns void */
     int         ret_arg;    /* -1 = fixed ret type. >=0 = return type matches arg[N] */
 } cuda_builtin_t;
+
+#define RET_F32  (-2)       /* float, whatever it was given */
+#define RET_MATH (-3)       /* a C++ maths overload, see math_type */
 
 static const cuda_builtin_t cuda_builtins[] = {
     {"__syncthreads",    0, 1, -1},
@@ -744,17 +755,24 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"__vcmpne4",        2, 0, -1},
     {"__cvta_generic_to_shared", 1, 0, -1},
     {"__builtin_assume", 1, 1, -1},
-    {"erff",1,0,0},{"erf",1,0,0},
+    {"erff",1,0,RET_F32},{"erf",1,0,RET_F32},
     {"isinf",1,0,-1},{"isnan",1,0,-1},{"isfinite",1,0,-1},
-    {"sqrtf",1,0,0},{"sqrt",1,0,0},{"__fsqrt_rn",1,0,0},{"rsqrtf",1,0,0},{"__frsqrt_rn",1,0,0},
-    {"__frcp_rn",1,0,0},{"expf",1,0,0},{"__expf",1,0,0},{"exp2f",1,0,0},
-    {"logf",1,0,0},{"__logf",1,0,0},{"log2f",1,0,0},{"__log2f",1,0,0},
-    {"log10f",1,0,0},{"sinf",1,0,0},{"__sinf",1,0,0},{"cosf",1,0,0},
-    {"__cosf",1,0,0},{"tanf",1,0,0},{"fabsf",1,0,0},{"fabs",1,0,0},
-    {"floorf",1,0,0},{"ceilf",1,0,0},{"truncf",1,0,0},{"roundf",1,0,0},
-    {"rintf",1,0,0},{"tanhf",1,0,0},{"copysignf",2,0,0},
-    {"fmaxf",2,0,0},{"fminf",2,0,0},{"fmax",2,0,0},{"fmin",2,0,0},
-    {"fmodf",2,0,0},{"powf",2,0,0},{"__powf",2,0,0},
+    {"sqrtf",1,0,RET_F32}, {"__fsqrt_rn",1,0,RET_F32}, {"rsqrtf",1,0,RET_F32},
+    {"__frsqrt_rn",1,0,RET_F32}, {"__frcp_rn",1,0,RET_F32},
+    {"expf",1,0,RET_F32}, {"__expf",1,0,RET_F32}, {"exp2f",1,0,RET_F32},
+    {"logf",1,0,RET_F32}, {"__logf",1,0,RET_F32}, {"log2f",1,0,RET_F32},
+    {"__log2f",1,0,RET_F32}, {"log10f",1,0,RET_F32}, {"sinf",1,0,RET_F32},
+    {"__sinf",1,0,RET_F32}, {"cosf",1,0,RET_F32}, {"__cosf",1,0,RET_F32},
+    {"tanf",1,0,RET_F32}, {"fabsf",1,0,RET_F32}, {"floorf",1,0,RET_F32},
+    {"ceilf",1,0,RET_F32}, {"truncf",1,0,RET_F32}, {"roundf",1,0,RET_F32},
+    {"rintf",1,0,RET_F32}, {"nearbyintf",1,0,RET_F32}, {"tanhf",1,0,RET_F32},
+    {"log1pf",1,0,RET_F32}, {"expm1f",1,0,RET_F32},
+    {"copysignf",2,0,RET_F32}, {"fmaxf",2,0,RET_F32}, {"fminf",2,0,RET_F32},
+    {"fmodf",2,0,RET_F32}, {"powf",2,0,RET_F32}, {"__powf",2,0,RET_F32},
+    {"sqrt",1,0,RET_MATH}, {"fabs",1,0,RET_MATH}, {"floor",1,0,RET_MATH},
+    {"ceil",1,0,RET_MATH}, {"trunc",1,0,RET_MATH}, {"round",1,0,RET_MATH},
+    {"rint",1,0,RET_MATH}, {"nearbyint",1,0,RET_MATH},
+    {"fmax",2,0,RET_MATH}, {"fmin",2,0,RET_MATH}, {"fmod",2,0,RET_MATH},
     {NULL, 0, 0, 0}
 };
 
@@ -1246,6 +1264,10 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
                 if (b->ret_arg == 1 && nargs >= 2) {
                     rt = arg_types[1];
                 }
+            } else if (b->ret_arg == RET_F32) {
+                rt = st_float(S);
+            } else if (b->ret_arg == RET_MATH && nargs > 0) {
+                rt = math_type(S, arg_types[0], arg_types[nargs > 1 ? 1 : 0]);
             } else if (strcmp(cname, "__ballot_sync") == 0
                     || strcmp(cname, "__ballot") == 0
                     || strcmp(cname, "__byte_perm") == 0

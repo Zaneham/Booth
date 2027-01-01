@@ -192,6 +192,10 @@ Booth — Changelog
 
 ### Frontend
 
+- #436: `sqrtf`, `log2f`, `fmaxf` and the other float maths builtins always take
+  and return a float, and `sqrt`, `floor` and `fmax` of an int give a double
+  (Ditya Athallah, 2027-01-01)
+
 - #327: The front end skips host function bodies by matching braces and keeps
   their source text for `--cuda-host`. A C++ `main` with `try` or
   `std::cout` no longer stops the kernels beside it, and launches inside a
