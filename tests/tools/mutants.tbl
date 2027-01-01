@@ -86,6 +86,7 @@ nvs07 | src/nvidia/lt_nv.c | if (npro(L) == 0u) return; | if (npro(L) != 0u) ret
 mtl01 | src/metal/emit.c | case BIR_AS_SHARED:    return "threadgroup"; | case BIR_AS_SHARED:    return "device"; | str05 | Metal shared memory is no longer shared
 mtl02 | src/metal/emit.c | case BIR_SUB: case BIR_FSUB: bop = "-";  goto bin; | case BIR_SUB: case BIR_FSUB: bop = "+";  goto bin; | str05 | Metal subtracts by adding
 mtl03 | src/metal/emit.c | case BIR_ICMP_SLE: case BIR_ICMP_ULE: | case BIR_ICMP_SLE: case BIR_ICMP_ULE: return "<"; | str05 | Metal's less than or equal forgets the equal
+mtl04 | src/metal/emit.c | mtno(BC_E545, "metal", | if (0) mtno(BC_E545, "metal", | iss470 | Metal silently refuses the 65th function
 
 # ---- CPU and RISC-V ----
 

@@ -1134,7 +1134,11 @@ int metal_compile(const bir_module_t *bir, metal_module_t *mm)
     for (uint32_t fi = 0; fi < bir->num_funcs; fi++) {
         const bir_func_t *F = &bir->funcs[fi];
         if (!(F->cuda_flags & (CUDA_GLOBAL | CUDA_DEVICE))) continue;
-        if (mm->num_kerns >= MTL_MAX_KERNS) return BC_ERR_METAL;
+        if (mm->num_kerns >= MTL_MAX_KERNS) {
+            mtno(BC_E545, "metal", "the total number of kernels and device functions",
+                 (unsigned)MTL_MAX_KERNS);
+            return BC_ERR_METAL;
+        }
 
         mtl_kern_t *K = &mm->kerns[mm->num_kerns++];
         K->name              = F->name;
