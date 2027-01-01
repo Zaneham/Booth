@@ -47,10 +47,9 @@ static void iss371(void)
 
     CHECK(is_run("tests/triton/kernels/iss371.py", "countdown", out));
     memcpy(f, out, sizeof f);
-    CHEQ(f[0], 0.0f);
-    CHEQ(f[1], 1.0f);
-    CHEQ(f[2], 1.0f);
-    CHEQ(f[3], 1.0f);
+    CHECK(f[0] == 0.0f);
+    for (int i = 1; i <= 3; i++) CHECK(f[i] == 1.0f);
+    for (int i = 4; i < 8; i++) CHECK(f[i] == 0.0f);
     PASS();
 }
 TH_REG("iss", 371, "Triton range() allows a literal negative step", iss371)
