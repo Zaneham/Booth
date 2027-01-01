@@ -2,6 +2,18 @@
 
 #include "tiss.h"
 
+/* blockIdx.z leaves s6 as the first parameter pair, not a legal x4 base. */
+static void iss482(void)
+{
+    const char *src = "tests/amdgpu/kernels/iss482.cu";
+
+    CHECK(as_trip(src, "gfx942"));
+    CHECK(as_trip(src, "gfx1100"));
+    CHECK(as_trip(src, "gfx1200"));
+    PASS();
+}
+TH_REG("iss", 482, "AMD parameter loads round-trip from s6", iss482)
+
 static void iss504(void)
 {
     static const char src[] =

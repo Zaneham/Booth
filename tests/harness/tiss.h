@@ -18,6 +18,7 @@ int is_obj(const char *src, const char *krn, const char *flags,
            const char *args, int32_t out[8]);
 int is_sass(const char *flags, const char *src, uint32_t *top,
             uint32_t *home, uint32_t *lmem);
+int as_trip(const char *src, const char *tgt);
 size_t is_file(const char *path);
 uint64_t is_le(size_t at, unsigned n);
 

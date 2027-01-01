@@ -22,6 +22,8 @@ Booth does a darn good job at following LLVM and AMD
   destination first.
 - Name registers `v0` to `v255` and `s0` upwards. Write a pair as `s[4:5]`,
   and start it on an even register.
+- A scalar load of four or more dwords must start its destination on a
+  multiple of four, for example `s[8:11]` (MI300 §8.1, Table 38, `SDATA`).
 - On a 32-lane target use `exec_lo` and `vcc_lo`. On a 64-lane one use `exec`
   and `vcc`.
 - A mask kept anywhere else takes one register on a 32-lane target and a pair
