@@ -116,6 +116,12 @@ static uint32_t st_double(sema_ctx_t *S)   { return intern_type(S, STYPE_DOUBLE,
 static uint32_t st_ldouble(sema_ctx_t *S)  { return intern_type(S, STYPE_LDOUBLE, 0, 0, 0, 0); }
 static uint32_t st_error(sema_ctx_t *S)    { return intern_type(S, STYPE_ERROR,   0, 0, 0, 0); }
 
+static uint32_t st_unk(sema_ctx_t *S)      { return intern_type(S, STYPE_INT, SQUAL_UNK, 0, 0, 0); }
+static int is_unk(const sema_ctx_t *S, uint32_t t)
+{
+    return t < S->num_types && (S->types[t].qualifiers & SQUAL_UNK) != 0;
+}
+
 static uint32_t st_ptr(sema_ctx_t *S, uint32_t pointee)
 {
     return intern_type(S, STYPE_PTR, 0, 0, pointee, 0);
@@ -289,8 +295,10 @@ static uint32_t usual_arith_conv(sema_ctx_t *S, uint32_t a, uint32_t b)
     int b_unsigned = is_unsigned_int(S, b);
 
     /* Same signedness → larger rank wins */
-    if (a_unsigned == b_unsigned)
+    if (a_unsigned == b_unsigned) {
+        if (int_rank(S, a) == int_rank(S, b) && is_unk(S, b)) return b;
         return int_rank(S, a) >= int_rank(S, b) ? a : b;
+    }
 
     /* Different signedness */
     uint32_t u = a_unsigned ? a : b;
@@ -406,9 +414,9 @@ static uint32_t sslot(sema_ctx_t *S, uint32_t node, const char *name, int def)
 
 static uint32_t resolve_typespec(sema_ctx_t *S, uint32_t node, int ptr_depth)
 {
-    if (!node) return st_int(S);
+    if (!node) return st_unk(S);
     const ast_node_t *n = ND(S, node);
-    if (n->type != AST_TYPE_SPEC) return st_int(S);
+    if (n->type != AST_TYPE_SPEC) return st_unk(S);
 
     uint32_t base;
     int kind = n->d.btype.kind;
@@ -521,7 +529,7 @@ static uint32_t resolve_typespec(sema_ctx_t *S, uint32_t node, int ptr_depth)
         }
 
         /* Unresolved name — default to int and soldier on */
-        base = st_int(S);
+        base = st_unk(S);
         break;
     }
 
@@ -543,7 +551,7 @@ static uint32_t resolve_typespec(sema_ctx_t *S, uint32_t node, int ptr_depth)
                 base = (si < SEMA_MAX_STRUCTS) ? st_struct(S, si)
                                                : st_error(S);
             } else {
-                base = st_int(S);
+                base = st_unk(S);
             }
         }
         break;
@@ -554,11 +562,11 @@ static uint32_t resolve_typespec(sema_ctx_t *S, uint32_t node, int ptr_depth)
         break;
 
     case TYPE_AUTO:
-        base = st_int(S);
+        base = st_unk(S);
         break;
 
     default:
-        base = st_int(S);
+        base = st_unk(S);
         break;
     }
 
@@ -574,6 +582,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node);
 static void     check_stmt(sema_ctx_t *S, uint32_t node);
 static void     check_block_stmts(sema_ctx_t *S, uint32_t node);
 static void     collect_struct_def(sema_ctx_t *S, uint32_t node);
+static void     collect_using_def(sema_ctx_t *S, uint32_t node);
 static void     sanon(sema_ctx_t *S, uint32_t node);
 
 /* ---- Annotate Helper ---- */
@@ -654,11 +663,13 @@ static int try_cuda_member_type(sema_ctx_t *S, uint32_t node, uint32_t *out_type
     return 0;
 }
 
-/* sqrt(int) is a double in C++, and fmax(float, int) is too. */
+/* sqrt(int) is a double in C++, and fmax(float, int) is too. An int that only
+ * means "no idea" is left alone, it may well be a float. */
 static uint32_t math_type(sema_ctx_t *S, uint32_t a, uint32_t b)
 {
     if (!is_arithmetic(S, a) || !is_arithmetic(S, b)) return a;
-    if (is_integer(S, a) || is_integer(S, b)) return st_double(S);
+    if (is_integer(S, a) && !is_unk(S, a)) a = st_double(S);
+    if (is_integer(S, b) && !is_unk(S, b)) b = st_double(S);
     return usual_arith_conv(S, a, b);
 }
 
@@ -755,7 +766,7 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"__vcmpne4",        2, 0, -1},
     {"__cvta_generic_to_shared", 1, 0, -1},
     {"__builtin_assume", 1, 1, -1},
-    {"erff",1,0,RET_F32},{"erf",1,0,RET_F32},
+    {"erff",1,0,RET_F32},{"erf",1,0,0},
     {"isinf",1,0,-1},{"isnan",1,0,-1},{"isfinite",1,0,-1},
     {"sqrtf",1,0,RET_F32}, {"__fsqrt_rn",1,0,RET_F32}, {"rsqrtf",1,0,RET_F32},
     {"__frsqrt_rn",1,0,RET_F32}, {"__frcp_rn",1,0,RET_F32},
@@ -769,6 +780,7 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"log1pf",1,0,RET_F32}, {"expm1f",1,0,RET_F32},
     {"copysignf",2,0,RET_F32}, {"fmaxf",2,0,RET_F32}, {"fminf",2,0,RET_F32},
     {"fmodf",2,0,RET_F32}, {"powf",2,0,RET_F32}, {"__powf",2,0,RET_F32},
+    {"ldexpf",2,0,RET_F32}, {"scalbnf",2,0,RET_F32},
     {"sqrt",1,0,RET_MATH}, {"fabs",1,0,RET_MATH}, {"floor",1,0,RET_MATH},
     {"ceil",1,0,RET_MATH}, {"trunc",1,0,RET_MATH}, {"round",1,0,RET_MATH},
     {"rint",1,0,RET_MATH}, {"nearbyint",1,0,RET_MATH},
@@ -865,7 +877,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, sym->type);
         }
 
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 
     case AST_PAREN:
@@ -932,7 +944,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
                 return annotate(S, node, S->types[struct_t].inner);
             sema_error(S, fld_n, BC_E072, fname);
         }
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 
     case AST_SUBSCRIPT: {
@@ -952,7 +964,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, ptr_pointee(S, base_t));
         if (is_array(S, base_t))
             return annotate(S, node, S->types[base_t].inner);
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 
     case AST_BINARY: {
@@ -1068,7 +1080,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             uint32_t t = check_expr(S, operand);
             if (is_ptr(S, t))
                 return annotate(S, node, ptr_pointee(S, t));
-            return annotate(S, node, st_int(S));
+            return annotate(S, node, st_unk(S));
         }
 
         if (op == TOK_INC || op == TOK_DEC) {
@@ -1114,9 +1126,10 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
 
     case AST_CALL: {
         uint32_t callee_n = n->first_child;
-        if (!callee_n) return annotate(S, node, st_int(S));
+        if (!callee_n) return annotate(S, node, st_unk(S));
 
         char cname[128];
+        int is_std = 0;
         get_text(S, callee_n, cname, sizeof(cname));
 
         uint32_t arg_types[BC_MAX_ARGS];
@@ -1144,6 +1157,11 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
                     return annotate(S, node, st_int(S)); /* phantom handle */
                 if (text_eq(S, fn_n, "this_grid"))
                     return annotate(S, node, st_int(S));
+            }
+            if (ns_n && fn_n && text_eq(S, ns_n, "std")
+                && ND(S, fn_n)->type == AST_IDENT) {
+                get_text(S, fn_n, cname, sizeof(cname));
+                is_std = 1;
             }
         }
         if (ND(S, callee_n)->type == AST_MEMBER) {
@@ -1246,7 +1264,9 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, rt);
         }
 
-        for (int i = 0; cuda_builtins[i].name; i++) {
+        const sema_sym_t *own = is_std ? NULL : find_sym(S, cname);
+        int isvar = own && own->kind != SYM_FUNC;
+        for (int i = 0; !isvar && cuda_builtins[i].name; i++) {
             if (strcmp(cname, cuda_builtins[i].name) != 0) continue;
             const cuda_builtin_t *b = &cuda_builtins[i];
 
@@ -1299,6 +1319,8 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, rt);
         }
 
+        if (is_std) return annotate(S, node, st_unk(S));
+
         const sema_sym_t *sym = fpick(S, cname, nargs, 0);
         if (!sym) sym = find_sym(S, cname);
         if (sym && sym->kind == SYM_FUNC) {
@@ -1320,7 +1342,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, sym->type);
         }
 
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 
     case AST_LAUNCH: {
@@ -1360,7 +1382,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
     }
 
     case AST_SCOPE_RES: {
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 
     case AST_TEMPLATE_ARGS: {
@@ -1390,7 +1412,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
     }
 
     default:
-        return annotate(S, node, st_int(S));
+        return annotate(S, node, st_unk(S));
     }
 }
 
@@ -1454,11 +1476,16 @@ static void check_var_decl(sema_ctx_t *S, uint32_t node)
     }
 
     annotate(S, node, var_type);
+    uint32_t si = (uint32_t)S->num_syms;
     add_sym(S, name, var_type, node, SYM_VAR, n->cuda_flags);
 
     uint32_t init_n = next;
     if (init_n && ND(S, init_n)->type != AST_NONE) {
-        check_expr(S, init_n);
+        uint32_t it = check_expr(S, init_n);
+        /* auto lowers to an i32, which cannot say that it is unsigned */
+        if (is_unk(S, var_type) && it == st_uint(S)
+            && si < (uint32_t)S->num_syms)
+            S->syms[si].type = it;
     }
 }
 
@@ -1481,6 +1508,10 @@ static void check_stmt(sema_ctx_t *S, uint32_t node)
 
     case AST_VAR_DECL:
         check_var_decl(S, node);
+        break;
+
+    case AST_USING:
+        collect_using_def(S, node);
         break;
 
     case AST_RETURN: {
@@ -1766,6 +1797,19 @@ static void collect_enum_def(sema_ctx_t *S, uint32_t node)
     }
 }
 
+static void collect_using_def(sema_ctx_t *S, uint32_t node)
+{
+    uint32_t name_n = child_at(S, node, 0);
+    uint32_t type_n = child_at(S, node, 1);
+    if (!name_n || ND(S, name_n)->type != AST_IDENT) return;
+    if (!type_n || ND(S, type_n)->type != AST_TYPE_SPEC) return;
+
+    char name[128];
+    get_text(S, name_n, name, sizeof(name));
+    uint32_t resolved = resolve_typespec(S, type_n, ND(S, node)->d.oper.flags);
+    add_sym(S, name, resolved, node, SYM_TYPEDEF, 0);
+}
+
 static void collect_typedef_def(sema_ctx_t *S, uint32_t node)
 {
     if (!(ND(S, node)->qualifiers & QUAL_TYPEDEF)) return;
@@ -2012,6 +2056,9 @@ int sema_check(sema_ctx_t *S, uint32_t root)
                 collect_typedef_def(S, c);
             else
                 collect_global_var(S, c);
+            break;
+        case AST_USING:
+            collect_using_def(S, c);
             break;
         case AST_FUNC_DEF:
         case AST_FUNC_DECL:

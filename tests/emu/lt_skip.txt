@@ -135,6 +135,15 @@ iss411e nvidia ptx on cpu: the front end refused six
 iss411e rdna ptx on cpu: the front end refused six
 iss411e turing ptx on cpu: the front end refused six
 iss411e wormhole kath refuses wormhole
+iss436 blackhole kath refuses blackhole
+iss436 wormhole kath refuses wormhole
+iss436d ampere kath refuses sm80
+iss436d blackhole kath refuses blackhole
+iss436d cdna gfx90a on cpu: the front end refused k
+iss436d nvidia kath refuses cubin
+iss436d rdna gfx1010 on cpu: the front end refused k
+iss436d turing kath refuses sm75
+iss436d wormhole kath refuses wormhole
 iss444a blackhole kath refuses blackhole
 iss444a wormhole kath refuses wormhole
 iss444b blackhole kath refuses blackhole

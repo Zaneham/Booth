@@ -15,7 +15,8 @@ ppr02 | src/fe/preproc.c | if (pp->cond_depth > 0 && !pp->ovflw) { | if (pp->con
 sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (nargs == (int)vec_ctors[vi].lanes && !argvar) | cmp04 | make_float4 only takes the wrong number of arguments
 sem02 | src/fe/sema.c | while (arg && nargs < BC_MAX_ARGS) { | while (arg && nargs < 16) { | err05 | a call stops counting at sixteen arguments
 sem03 | src/fe/sema.c | S->warp_size = warp_size; | S->warp_size = warp_size > 32 ? 32 : warp_size; | wsz01 | a wave64 card is told its warps are 32 wide
-sem04 | src/fe/sema.c | {"sqrt",1,0,RET_MATH} | {"sqrt",1,0,0} | iss436 | sqrt of an int is an int
+sem04 | src/fe/sema.c | if (is_integer(S, a) && !is_unk(S, a)) a = st_double(S); | if (is_integer(S, a)) a = st_double(S); | iss436 | an unknown type turns into double in math_type
+sem05 | src/fe/sema.c | {"log2f",1,0,RET_F32} | {"log2f",1,0,0} | iss436 | log2f keeps its argument type instead of float
 err01 | src/fe/bc_err.c | while (i < 5 && isdigit((unsigned char)line[i])) { | while (i < 4 && isdigit((unsigned char)line[i])) { | err09 | a five digit message number is cut to four
 
 # ---- Lowering ----
@@ -26,7 +27,8 @@ low03 | src/ir/bir_lower.c | uint32_t cnd = cndv(L, cnd_n); | uint32_t cnd = low
 low04 | src/ir/bir_lower.c | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t); | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, bir_type_int(L->M, 8)); | tyc26 | case labels keep their own type instead of the switch's
 low05 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | dif04 | a constant above 2^63 is clamped
 low06 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | tyc25 | two big case labels collapse into one
-low07 | src/ir/bir_lower.c | uint32_t rt = mathty(L, cname, a0, a1); | uint32_t rt = ref_type(L, a0); | iss436 | fmax takes the type of its first argument
+low07 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt1[mi].f32, v, v); | uint32_t rt = ref_type(L, v); | iss436 | unary maths takes the type of its argument
+low08 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt2[mi].f32, a0, a1); | uint32_t rt = ref_type(L, a0); | iss436 | binary maths takes the type of its first argument
 
 # ---- Triton ----
 

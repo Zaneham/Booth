@@ -18,21 +18,32 @@ TH_REG("iss", 317, "#317 a wide switch leaves no slot on the stack", iss317)
 
 static void iss436(void)
 {
-    static const int32_t want[3][8] = {
-        { 3321, 1732, 45, 45, 22109, 61035, 63245, 3000 },
-        { 1414213562, 325, 1, 0, 0, 0, 60, 10 },
-        { 4, 8, 4, 4, 8, 4, 8, 4 }
+    static const char *const src[] = {
+        "tests/ir/kernels/iss436.cu", "tests/ir/kernels/iss436d.cu"
     };
     static const char *const flg[] = { "-O0", "-O2" };
+    /* From g++ and math.h */
+    static const int32_t want[2][4][8] = { {
+        { 332, 280, 63245, 50, 61035, 61035, 61035, -9 },
+        { 5, 61035, 32, 20, 80, 2210, 960, 577 },
+        { 61035, 61035, 61035, -4500, 16, 280, 61035, 61035 },
+        { 44, 84, 88, 44, 88, 44, 84, 84 }
+    }, {
+        { 1414213562, 2, 1, 500, 600, 70, 6, 90 },
+        { 0, 0, 160, 63245, 275, 100, 61035, 30 },
+        { 841, 540, 1557, 2718, 761, 693, 842, 1414213562 },
+        { 44, 88, 88, 88, 44, 70, 45, 1718 }
+    } };
     int32_t o[8];
 
-    for (int w = 0; w < 3; w++)
-        for (int m = 0; m < 2; m++) {
-            char arg[16];
-            snprintf(arg, sizeof arg, "i32:%d", w);
-            CHECK(is_obj("tests/ir/kernels/iss436.cu", "k", flg[m], arg, o));
-            for (int i = 0; i < 8; i++) CHEQ(o[i], want[w][i]);
-        }
+    for (int s = 0; s < 2; s++)
+        for (int w = 0; w < 4; w++)
+            for (int m = 0; m < 2; m++) {
+                char arg[16];
+                snprintf(arg, sizeof arg, "i32:%d", w);
+                CHECK(is_obj(src[s], "k", flg[m], arg, o));
+                for (int i = 0; i < 8; i++) CHEQ(o[i], want[s][w][i]);
+            }
     PASS();
 }
 TH_REG("iss", 436, "maths builtins convert an integer first", iss436)
