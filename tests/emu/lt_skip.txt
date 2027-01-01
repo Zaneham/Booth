@@ -92,6 +92,8 @@ iss308m cdna gfx90a on cpu: the front end refused dvmath
 iss308m rdna gfx1010 on cpu: the front end refused dvmath
 iss308m turing sm75 on cpu: the front end refused dvmath
 iss308m wormhole kath refuses wormhole
+iss317 blackhole kath refuses blackhole
+iss317 wormhole kath refuses wormhole
 iss318 ampere kath refuses ptx
 iss318 blackhole kath refuses blackhole
 iss318 cdna kath refuses ptx
