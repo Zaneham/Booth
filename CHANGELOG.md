@@ -388,6 +388,10 @@ Booth — Changelog
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
+- #520: `from triton import language as tl` in a Triton kernel names the
+  same module as `import triton.language as tl`, so what the kernel calls
+  through it is found
+  (Ahmad Basharat Ali, 2027-01-02)
 
 ### CI and tests
 
