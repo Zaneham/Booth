@@ -6,7 +6,7 @@
  * just hand it the element count and a single call does the lot.
  *
  * Build (Triton source):
- *   ./kath --triton --cpu -o vadd.o tests/tri_vadd.py
+ *   ./kath --triton --cpu -o vadd.o tests/shared/kernels/tri_vadd.py
  *   gcc -no-pie examples/cpu_launch_vadd.c vadd.o -o cpu_vadd
  *   ./cpu_vadd
  *

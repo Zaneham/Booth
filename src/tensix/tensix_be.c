@@ -8,6 +8,8 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "tensix.h"
 #include "rv_isel.h"
 #include "rv_elf.h"
@@ -183,6 +185,7 @@ const be_desc_t be_rvcore = {
     .name    = "tensix-rv32",
     .triple  = "riscv32-unknown-none",
     .feats   = BE_F_SCALAR,
+    .prims   = BIR_PC_DIV,
     .opts_size = sizeof(tt_opts_t),
     .flags   = rvc_flags,
     .parse   = rvc_parse,

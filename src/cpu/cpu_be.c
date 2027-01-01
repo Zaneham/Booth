@@ -3,7 +3,10 @@
 
 #include "backend.h"
 #include "backend_cfg.h"
+#include "bir_prim.h"
+#include "bir_prim.h"
 #include "cpu.h"
+#include "cx.h"
 #include "rv64.h"
 #include "barracuda.h"
 #include <stdio.h>
@@ -12,14 +15,16 @@
 
 /* ---- x86-64 ---- */
 
-typedef struct { int on; } cpu_opts_t;
+typedef struct { int on, base; } cpu_opts_t;
 
-static const char *const x86_flags[] = { "--cpu", NULL };
+static const char *const x86_flags[] = { "--cpu", "--cpu-base", NULL };
 
 static int x86_parse(const char *arg, const char *next, void *o)
 {
     (void)next;
-    if (strcmp(arg, "--cpu") == 0) { ((cpu_opts_t *)o)->on = 1; }
+    cpu_opts_t *c = o;
+    if (strcmp(arg, "--cpu") == 0) c->on = 1;
+    if (strcmp(arg, "--cpu-base") == 0) c->on = c->base = 1;
     return 0;
 }
 
@@ -28,7 +33,6 @@ static int x86_on(const void *o) { return ((const cpu_opts_t *)o)->on; }
 static int x86_isel(const struct bir_module *M, const be_cfg_t *cfg,
                     const void *o, void **out_mmod)
 {
-    (void)o;
     const bir_module_t *bir = (const bir_module_t *)M;
     if (bir->num_funcs == 0u) {
         fprintf(stderr, "error: no functions\n");
@@ -38,6 +42,9 @@ static int x86_isel(const struct bir_module *M, const be_cfg_t *cfg,
     if (cm == NULL) return BE_ENOMEM;
     cpu_init(cm, bir);
     cm->ra = !cfg->no_ra;
+    cm->fast = cfg->fast;
+    cm->peep = !cfg->no_peep;
+    cm->feat = ((const cpu_opts_t *)o)->base ? 0u : cx_feat();
     if (cpu_emit(cm) != 0) { free(cm); return BE_EISEL; }
     /* A refused op leaves a hole, so don't write the object */
     if (cm->n_errs != 0) { free(cm); return BE_EISEL; }
@@ -62,7 +69,8 @@ static int x86_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
 const be_desc_t be_x86 = {
     .name    = "cpu-x86-64",
     .triple  = "x86_64-unknown-none",
-    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64 | BE_F_ANYCFG,
+    .feats   = BE_F_SCALAR | BE_F_F64 | BE_F_BYTES | BE_F_ANYCFG,
+    .prims   = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(cpu_opts_t),
     .flags   = x86_flags,
     .parse   = x86_parse,
@@ -120,7 +128,8 @@ static int rv_emit(const void *mmod, const be_cfg_t *cfg, const void *o,
 const be_desc_t be_rv64 = {
     .name    = "cpu-rv64",
     .triple  = "riscv64-unknown-none",
-    .feats   = BE_F_SCALAR | BE_F_TRANSC | BE_F_F64,
+    .feats   = BE_F_SCALAR | BE_F_F64,
+    .prims   = BIR_PC_DIV | BIR_PC_TRANSC,
     .opts_size = sizeof(cpu_opts_t),
     .flags   = rv_flags,
     .parse   = rv_parse,

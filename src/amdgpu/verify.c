@@ -89,7 +89,7 @@ static void vfy_gbl(const minst_t *mi, uint32_t idx, const char *mn)
     int found = 0;
     for (i = mi->num_defs; i < mi->num_defs + mi->num_uses; i++) {
         uint8_t k = mi->operands[i].kind;
-        if (k == MOP_SGPR || k == MOP_VREG_S) {
+        if (k == MOP_SGPR || k == MOP_VREG_S || mi->operands[i].nreg == 2) {
             found = 1;
             break;
         }
@@ -156,7 +156,7 @@ static void vfy_bnds(const minst_t *mi, uint32_t idx, const char *mn)
     uint32_t total = (uint32_t)(mi->num_defs + mi->num_uses);
     for (i = 0; i < total; i++) {
         uint8_t k = mi->operands[i].kind;
-        uint16_t r = mi->operands[i].reg_num;
+        uint32_t r = mi->operands[i].reg_num;
         /* Skip spill-encoded operands (bit 15 = pending resolution) */
         if (r & 0x8000u) continue;
         if (k == MOP_SGPR && r > 101) {

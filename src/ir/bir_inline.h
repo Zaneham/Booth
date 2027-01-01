@@ -24,6 +24,6 @@
  */
 int bir_inline_device(bir_module_t *M, int drop);
 
-int bir_asfix(bir_module_t *M);
+int bir_asfix(bir_module_t *M, int gen);
 
 #endif /* BARRACUDA_BIR_INLINE_H */

@@ -24,6 +24,7 @@
  * that says anything is f32* if its name ends in _ptr and i32 otherwise. */
 
 #include "triton.h"
+#include "bir_prim.h"
 #include "backend.h"
 
 #include <string.h>
@@ -850,20 +851,8 @@ static uint32_t l_tanh(tn_lower_t *L, uint32_t call_idx)
     if (an == 0) return BIR_VAL_NONE;
     uint32_t v = l_expr(L, an);
     if (v == BIR_VAL_NONE) return BIR_VAL_NONE;
-    /* 2*log2(e): scale for tanh(x) = (exp(2x) - 1) / (exp(2x) + 1). */
-    uint32_t x = l_fmul_k(L, v, 2.8853900817779268);
-    uint32_t e2 = l_emit(L, BIR_EXP2, L->t_f32, 0);
-    l_op(L, e2, x);
-    uint32_t one = BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, 1.0));
-    uint32_t nm = l_emit(L, BIR_FSUB, L->t_f32, 0);
-    l_op(L, nm, e2);
-    l_op(L, nm, one);
-    uint32_t dn = l_emit(L, BIR_FADD, L->t_f32, 0);
-    l_op(L, dn, e2);
-    l_op(L, dn, one);
-    uint32_t r = l_emit(L, BIR_FDIV, L->t_f32, 0);
-    l_op(L, r, nm);
-    l_op(L, r, dn);
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_f32, BIR_PN_TANH);
+    l_op(L, r, v);
     return r;
 }
 
@@ -892,9 +881,9 @@ static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
     return z;
 }
 
-/* tl.zeros and tl.full take the shape as a tuple and the dtype as dtype=;
- * sema reads nothing else, so any other spelling would lower as an int32
- * without a word. Refuse it instead. */
+/* tl.zeros and tl.full take the shape as a tuple or a list and the dtype as
+ * dtype=; sema reads nothing else, so any other spelling would lower as an
+ * int32 without a word. Refuse it instead. */
 static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[call]);
@@ -903,9 +892,10 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
     for (uint32_t i = 1; i < nk; i++) {
         uint32_t k = l_kid(L, call, i);
         if (L->parser->nodes[k].kind == TN_NK_KEYWORD) continue;
-        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE) {
+        if (npos == 0 && L->parser->nodes[k].kind != TN_NK_TUPLE &&
+            L->parser->nodes[k].kind != TN_NK_LIST) {
             l_err(L, 95, l_tok(L, call),
-                  "tl.zeros/tl.full shape must be a tuple");
+                  "tl.zeros/tl.full shape must be a tuple or list");
             return -1;
         }
         npos++;
@@ -962,43 +952,20 @@ static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
 static uint32_t l_mld(tn_lower_t *L, uint32_t cond, uint32_t ptr,
                       uint32_t ety, uint32_t alt)
 {
-    uint32_t pre = L->cur_block;
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t ldb = l_new_block(L, "mask.load");
-    l_op(L, brc, ldb);
-    L->cur_block = ldb;
-    uint32_t ld = l_emit(L, BIR_LOAD, ety, 0);
-    l_op(L, ld, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    uint32_t phi = l_emit(L, BIR_PHI, ety, 0);
-    l_op(L, phi, ldb); l_op(L, phi, ld);
-    l_op(L, phi, pre); l_op(L, phi, alt);
-    return phi;
+    uint32_t r = l_emit(L, BIR_PRIM, ety, BIR_PN_MLD);
+    l_op(L, r, cond);
+    l_op(L, r, ptr);
+    l_op(L, r, alt);
+    return r;
 }
 
 static uint32_t l_mst(tn_lower_t *L, uint32_t cond, uint32_t val, uint32_t ptr)
 {
-    uint32_t brc = l_emit(L, BIR_BR_COND, L->t_void, 0);
-    l_op(L, brc, cond);
-    uint32_t stb = l_new_block(L, "mask.store");
-    l_op(L, brc, stb);
-    L->cur_block = stb;
-    uint32_t st = l_emit(L, BIR_STORE, L->t_void, 0);
-    l_op(L, st, val);
-    l_op(L, st, ptr);
-    uint32_t br = l_emit(L, BIR_BR, L->t_void, 0);
-    uint32_t end = l_new_block(L, "mask.end");
-    l_op(L, br, end);
-    l_op(L, brc, end);
-    l_op(L, brc, end);
-    L->cur_block = end;
-    return st;
+    uint32_t r = l_emit(L, BIR_PRIM, L->t_void, BIR_PN_MST);
+    l_op(L, r, cond);
+    l_op(L, r, val);
+    l_op(L, r, ptr);
+    return r;
 }
 
 static uint32_t l_zero(tn_lower_t *L, uint32_t ty)
@@ -1606,6 +1573,15 @@ static uint32_t l_call(tn_lower_t *L, uint32_t node_idx)
     if (kind == TN_SYM_INTRINSIC) {
         int id = (int)L->sema->node_sym_aux[callee];
         return l_intrinsic_call(L, node_idx, id);
+    }
+
+    if (kind == TN_SYM_TYPE && L->parser->nodes[callee].kind == TN_NK_NAME &&
+        L->sema->node_sym_aux[callee] == TN_TLI_FLOAT32 && l_nkids(n) == 2) {
+        /* Sema checked the spelling. Strip the quotes for strtod. */
+        const tn_tok_t *t = l_tok(L, l_kid(L, node_idx, 1));
+        if (!t || t->len < 2) return BIR_VAL_NONE;
+        double v = l_parse_float(L->parser->lex->src + t->off + 1, t->len - 2);
+        return BIR_MAKE_CONST(bir_const_float(L->bir, L->t_f32, v));
     }
 
     l_err(L, 135, l_tok(L, node_idx),

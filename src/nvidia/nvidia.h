@@ -30,6 +30,7 @@ typedef enum {
     NV_SUB_F32,  NV_SUB_F64,
     NV_MUL_F32,  NV_MUL_F64,
     NV_DIV_F32,  NV_DIV_F64,
+    NV_REM_F32,
     NV_FMA_F32,  NV_FMA_F64,
     NV_NEG_F32,  NV_NEG_F64,
     NV_ABS_F32,  NV_ABS_F64,
@@ -177,6 +178,7 @@ typedef enum {
     NV_TRAP,          /* trap; */
     NV_CVTA_GLB,
     NV_CVTA_LOC,
+    NV_CVTA_SHR,
     NV_CALL,
     NV_ST_RETP,
     NV_CVT_U32_U16,
@@ -267,6 +269,7 @@ extern const nv_mmash_t nv_mmash[NV_MMA_NSHAPE];
 #define NV_WM_BLAY(f) (((unsigned)(f) >> 6) & 1u)
 #define NV_WM_ROLE(f) (((unsigned)(f) >> 7) & 3u)
 #define NV_WM_BOP(f)  (((unsigned)(f) >> 9) & 1u)
+#define NV_WM_SHR     0x400u
 
 uint8_t nv_wmrf(uint32_t row);
 
@@ -336,6 +339,7 @@ typedef struct {
 #define NV_RFSZ(rf) (((rf) == NV_RF_U64 || (rf) == NV_RF_F64) ? 8u : \
                      ((rf) == NV_RF_U16 || (rf) == NV_RF_F16) ? 2u : 4u)
 #define NV_PAGG(P)  ((P)->size != 0u)
+#define NV_PBYT(P)  ((P)->size == 0u && (P)->algn == 1u)
 
 typedef struct {
     uint32_t    name;        /* string table offset */
@@ -389,8 +393,10 @@ typedef struct {
     uint32_t    num_call;
     uint32_t    cur_emf;
     uint8_t     vprt;
+    uint8_t     frem;      /* fmodf is called, so the PTX needs its body */
     uint8_t     sass;
-    uint8_t     vp_pad[2];
+    uint8_t     sm;
+    uint8_t     vp_pad[1];
 
     /* Block-hit instrumentation (diagnostic) */
     uint8_t     bkhit;      /* emit atom.add at each block label */
@@ -415,6 +421,8 @@ typedef struct {
 #define NV_SYM_MAX  BIR_SYM_MAX
 
 int  nv_gsym(const bir_module_t *M, uint32_t gi, char *out, int size);
+#define NV_SM_DEF 89u
+
 int  nv_compile(const bir_module_t *bir, nv_module_t *nv);
 int  nv_vchk(const nv_module_t *nv);
 int  nv_sass(nv_module_t *nv, const char *path, int text);

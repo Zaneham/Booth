@@ -121,6 +121,13 @@ static uint32_t st_ptr(sema_ctx_t *S, uint32_t pointee)
     return intern_type(S, STYPE_PTR, 0, 0, pointee, 0);
 }
 
+static uint32_t st_dims(sema_ctx_t *S, uint32_t t, int nd)
+{
+    if (nd < 0) nd = 1;
+    for (int i = 0; i < nd && i < 8; i++) t = st_ptr(S, t);
+    return t;
+}
+
 static uint32_t st_array(sema_ctx_t *S, uint32_t elem, uint16_t count)
 {
     return intern_type(S, STYPE_ARRAY, 0, count, elem, 0);
@@ -680,6 +687,7 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"__ballot",         1, 0, -1},
     {"__any",            1, 0, -1},
     {"__all",            1, 0, -1},
+    {"__lane_id",        0, 0, -1},
     {"__shfl",          -1, 0,  0},
     {"__shfl_up",       -1, 0,  0},
     {"__shfl_down",     -1, 0,  0},
@@ -1241,6 +1249,7 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             } else if (strcmp(cname, "__ballot_sync") == 0
                     || strcmp(cname, "__ballot") == 0
                     || strcmp(cname, "__byte_perm") == 0
+                    || strcmp(cname, "__lane_id") == 0
                     || (strncmp(cname, "__v", 3) == 0
                         && cname[strlen(cname) - 1] == '4')) {
                 rt = st_uint(S);
@@ -1398,7 +1407,8 @@ static void check_var_decl(sema_ctx_t *S, uint32_t node)
                                         (int)ND(S, next)->d.text.len);
         uint32_t arr_t = st_array(S, var_type, (uint16_t)count);
         annotate(S, node, arr_t);
-        add_sym(S, name, st_ptr(S, var_type), node, SYM_VAR, n->cuda_flags);
+        add_sym(S, name, st_dims(S, var_type, pdims), node, SYM_VAR,
+                n->cuda_flags);
         uint32_t init_n = ND(S, next)->next_sibling;
         if (init_n) check_expr(S, init_n);
         return;
@@ -1828,7 +1838,8 @@ static void collect_global_var(sema_ctx_t *S, uint32_t node)
     get_text(S, name_n, name, sizeof(name));
 
     uint32_t var_t = resolve_typespec(S, type_n, n->d.oper.flags);
-    add_sym(S, name, var_t, node, SYM_VAR, n->cuda_flags);
+    add_sym(S, name, st_dims(S, var_t, n->d.oper.op), node, SYM_VAR,
+            n->cuda_flags);
 }
 
 static void collect_template(sema_ctx_t *S, uint32_t node)

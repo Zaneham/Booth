@@ -626,12 +626,14 @@ Warp/wavefront communication primitives. These are hardware-agnostic; backends l
 | `BIR_BALLOT` | `ballot` | `__ballot_sync` | Bitmask of lanes where predicate is true |
 | `BIR_VOTE_ANY` | `vote_any` | `__any_sync` | True if any lane's predicate is true |
 | `BIR_VOTE_ALL` | `vote_all` | `__all_sync` | True if all lanes' predicate is true |
+| `BIR_LANE_ID` | `lane_id` | HIP's `__lane_id` | This lane's index in the warp |
 
 **Textual format:**
 ```
 %5 = shfl_xor i32 %3, %4
 %7 = ballot i32 %6
 %8 = vote_all i32 %6
+%9 = lane_id
 ```
 
 ### Miscellaneous

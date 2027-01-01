@@ -168,6 +168,7 @@ typedef enum {
     /* Warp-level primitives — Tenstorrent backend lowers to SRAM movement */
     BIR_SHFL, BIR_SHFL_UP, BIR_SHFL_DOWN, BIR_SHFL_XOR,
     BIR_BALLOT, BIR_VOTE_ANY, BIR_VOTE_ALL,
+    BIR_LANE_ID,                /* this lane's place in the warp. Not thread_id: blocks outgrow warps */
 
     /* Matrix */
     BIR_MFMA,                   /* subop = variant ID, ops: [0]=A, [1]=B, [2]=C(accum) */
@@ -203,6 +204,8 @@ typedef enum {
     BIR_NANOSLP,
     BIR_BARRED,
     BIR_GRIDBAR,
+
+    BIR_PRIM,
 
     BIR_OP_IMPLEMENTED,
 
@@ -314,7 +317,7 @@ typedef struct {
     uint8_t     addrspace;      /* bir_addrspace_t */
     uint8_t     is_const;
     uint16_t    tu;             /* owning TU for internal linkage, BIR_TU_EXT for external */
-    uint16_t    pad;
+    uint16_t    fixed;          /* const in the source, so its bytes never change */
 } bir_global_t;  /* 20 bytes */
 
 
@@ -445,6 +448,8 @@ uint32_t    bir_const_bytes(bir_module_t *M, uint32_t type,
  * Phase-2 support gate on this and refuse rather than producing
  * silent wrong output. */
 int         bir_global_is_bytes(const bir_module_t *M, uint32_t gi);
+int         bir_ginit(const bir_module_t *M, uint32_t gi, uint8_t *out,
+                      uint32_t sz);
 
 int         bir_mang(const char *name, uint16_t tu, char *out, int size);
 

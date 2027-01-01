@@ -24,7 +24,7 @@ typedef enum {
 #define LT_MAX_NVNAME 96u
 #define LT_NV_PBASE   0x160u
 #define LT_MAX_NVPRM  64u
-#define LT_MAX_NVCODE (256u * 1024u)
+#define LT_MAX_NVCODE (2u * 1024u * 1024u)
 #define LT_MAX_NVREG  253u
 #define LT_MAX_NVFIX  4096u
 #define LT_MAX_NVLP   256u
@@ -60,6 +60,7 @@ typedef enum {
 #define LT_NV_PE      6u
 #define LT_MAX_NVXD   4u
 
+#define LT_NV_R1      1u
 #define LT_NV_R20     20u
 #define LT_NV_R21     21u
 #define LT_NV_ARG0    4u
@@ -70,9 +71,11 @@ typedef enum {
 #define LT_NV_RZ      255u
 #define LT_NV_NBAR    6u
 
-#define LT_MAX_NVBB   1024u
-#define LT_NV_NBW     16u
-#define LT_NV_NJB     16u
+#define LT_MAX_NVBB   4096u
+#define LT_NV_NBW     (LT_MAX_NVBB / 64u)
+#define LT_NV_NJB     15u
+#define LT_NV_KJLO    6u
+#define LT_NV_KJHI    12u
 #define LT_MAX_NVRG   2048u
 #define LT_MAX_NVBK   4096u
 #define LT_MAX_NVST   2048u
@@ -111,6 +114,7 @@ extern const char *const lt_nv_nsrc;
 #define LT_NV_RGLB 0u
 #define LT_NV_RRET 1u
 #define LT_NV_RTGT 2u
+#define LT_NV_RVPF 3u
 
 typedef struct {
     uint32_t at;
@@ -199,6 +203,7 @@ typedef struct {
 typedef struct {
     uint32_t nbb;
     uint32_t cur;
+    uint8_t  leaf;
     uint16_t bs[LT_MAX_NVBB + 1u];
     uint16_t s0[LT_MAX_NVBB];
     uint16_t s1[LT_MAX_NVBB];
@@ -206,6 +211,7 @@ typedef struct {
     uint16_t v1[LT_MAX_NVBB];
     uint8_t  tk[LT_MAX_NVBB];
     uint8_t  fw[LT_MAX_NVBB];
+    uint8_t  cv[LT_MAX_NVBB];
     uint16_t po[LT_MAX_NVBB + 1u];
     uint16_t pe[2u * LT_MAX_NVBB];
     lt_nbs_t dom[LT_MAX_NVBB];
@@ -284,6 +290,11 @@ void lt_nvprm(uint64_t *w, uint32_t d, uint32_t a, uint32_t sel, uint32_t b);
 void lt_nvpop(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvbrv(uint64_t *w, uint32_t d, uint32_t s);
 void lt_nvflo(uint64_t *w, uint32_t d, uint32_t s);
+typedef struct { const uint64_t *w; uint32_t n; } lt_nvsr_t;
+
+extern const lt_nvsr_t lt_nvudiv, lt_nvurem, lt_nvsdiv, lt_nvsrem, lt_nvfdiv,
+                       lt_nvfrem;
+
 void lt_nvstp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp,
               uint32_t sgn);
 void lt_nvsti(uint64_t *w, uint32_t pd, uint32_t a, uint32_t imm, uint32_t cmp,
@@ -300,6 +311,7 @@ void lt_nvfad(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t neg);
 void lt_nvfmu(uint64_t *w, uint32_t d, uint32_t a, uint32_t b);
 void lt_nvffm(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t c);
 void lt_nvftp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp);
+void lt_nvfmx(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t mx);
 void lt_nvfti(uint64_t *w, uint32_t pd, uint32_t a, uint32_t imm, uint32_t cmp);
 void lt_nvdad(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t neg);
 void lt_nvdmu(uint64_t *w, uint32_t d, uint32_t a, uint32_t b);
@@ -320,6 +332,7 @@ void lt_nvf2i(uint64_t *w, uint32_t d, uint32_t s, uint32_t sgn, uint32_t dsz,
               uint32_t ssz);
 void lt_nvstg(uint64_t *w, uint32_t ra, uint32_t rb, uint32_t off, uint32_t ty,
               uint32_t ord);
+void lt_nvgen(uint64_t *w, int st);
 void lt_nvldg(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty,
               uint32_t ord);
 void lt_nvldl(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty);
@@ -347,6 +360,13 @@ void lt_nvbar(uint64_t *w, uint32_t idx);
 void lt_nvrb(uint64_t *w, uint32_t idx);
 void lt_nvwait(uint64_t *w, uint32_t mask);
 void lt_nvsyn(uint64_t *w);
+void lt_nvwsy(uint64_t *w);
+void lt_nvcpa(uint64_t *w, uint32_t rs, uint32_t ra, uint32_t ty, uint32_t ca,
+              uint32_t pf);
+void lt_nvcpc(uint64_t *w);
+void lt_nvcpw(uint64_t *w);
+void lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p);
+void lt_nvbrr(uint64_t *w, uint32_t d, uint32_t pd);
 void lt_nvnsl(uint64_t *w, uint32_t s);
 void lt_nvexit(uint64_t *w);
 void lt_nvcall(uint64_t *w);
@@ -361,6 +381,7 @@ void lt_nvbrk(uint64_t *w, uint32_t bar, uint32_t p, uint32_t nt);
 void lt_nvbrs(uint64_t *w, uint32_t rb, uint32_t cnt);
 
 lt_res_t lt_nvcub(uint8_t *out, uint32_t max, uint32_t *len,
-                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd);
+                  const lt_nvk_t *k, uint32_t nk, const lt_nvgd_t *gd,
+                  uint32_t sm);
 
 #endif /* LT_NV_H */

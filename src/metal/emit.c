@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
+#include <float.h>
 
 /* Apple Metal backend: BIR to Metal Shading Language text.
  *
@@ -32,7 +33,8 @@
  *   blockIdx         -> threadgroup_position_in_grid   (uint3 attribute)
  *   blockDim         -> threads_per_threadgroup        (uint3 attribute)
  *   gridDim          -> threadgroups_per_grid          (uint3 attribute)
- *   __syncthreads    -> threadgroup_barrier(mem_flags::mem_threadgroup)
+ *   __syncthreads    -> threadgroup_barrier(mem_flags::mem_threadgroup
+ *                                         | mem_flags::mem_device)
  *   __shared__       -> threadgroup storage qualifier
  *   device global    -> device storage qualifier
  *   __constant__     -> constant storage qualifier
@@ -453,6 +455,13 @@ static int mt_val(metal_module_t *mm, uint32_t v)
         case BIR_CONST_INT:
             return mt_wfmt(mm, "%lld", (long long)C->d.ival);
         case BIR_CONST_FLOAT: {
+            double fv = C->d.fval;
+            if (fv != fv || fv > DBL_MAX || fv < -DBL_MAX) {
+                float val = (float)C->d.fval;
+                uint32_t bits;
+                memcpy(&bits, &val, sizeof bits);
+                return mt_wfmt(mm, "as_type<float>(0x%08xu)", (unsigned)bits);
+            }
             char tmp[64];
             int n = snprintf(tmp, sizeof(tmp), "%.9g", C->d.fval);
             if (n < 0) return mt_wstr(mm, "0.0f");
@@ -475,6 +484,52 @@ static int mt_val(metal_module_t *mm, uint32_t v)
         return mt_wfmt(mm, "p%u", (unsigned)M->insts[idx].subop);
     }
     return mt_wfmt(mm, "v%u", (unsigned)idx);
+}
+
+/* The ops that want a negative constant as plain bits. The unsigned ones
+ * read no sign, and signed overflow is undefined in Metal. */
+
+static int mt_bits(const bir_inst_t *I)
+{
+    switch (I->op) {
+    case BIR_ADD: case BIR_SUB: case BIR_MUL: case BIR_SHL:
+    case BIR_UDIV: case BIR_UREM: case BIR_LSHR: case BIR_UMULHI:
+    case BIR_ZEXT: case BIR_UITOFP:
+        return 1;
+    case BIR_ICMP:
+        return I->subop >= BIR_ICMP_ULT;
+    default:
+        return 0;
+    }
+}
+
+/* A constant as its op reads it. The rest go out as recorded, except where
+ * the size matters: 4294967294 is a long in Metal, and so is -2147483648. */
+
+static int mt_opnd(metal_module_t *mm, const bir_inst_t *I, uint32_t k)
+{
+    const bir_module_t *M = mm->bir;
+    uint32_t v = I->operands[k], ci = BIR_VAL_INDEX(v);
+    const bir_const_t *C;
+    int64_t x;
+
+    if (v == BIR_VAL_NONE || !BIR_VAL_IS_CONST(v) || ci >= M->num_consts)
+        return mt_val(mm, v);
+    C = &M->consts[ci];
+    if (C->kind != BIR_CONST_INT || C->type >= M->num_types
+        || M->types[C->type].width != 32)
+        return mt_val(mm, v);
+    x = C->d.ival;
+    if (x < INT32_MIN || x > UINT32_MAX) return mt_val(mm, v);
+
+    if (I->op == BIR_BITCAST || I->op == BIR_CLZ || I->op == BIR_BREV
+        || I->op == BIR_POPCOUNT) {
+        if (x > INT32_MAX) x -= 4294967296LL;
+        if (x == INT32_MIN) return mt_wstr(mm, "(-2147483647 - 1)");
+    } else if (mt_bits(I) && x < 0) {
+        x += 4294967296LL;
+    }
+    return mt_wfmt(mm, "%lld", (long long)x);
 }
 
 /* Lay down the current indent, four spaces a rung. Structured output earns
@@ -513,22 +568,23 @@ static int mt_lhs(metal_module_t *mm, uint32_t gi)
     return mt_wfmt(mm, "v%u = ", (unsigned)gi);
 }
 
-static int mtufn(metal_module_t *mm, uint32_t gi, const char *fn, uint32_t a)
+static int mtufn(metal_module_t *mm, uint32_t gi, const char *fn)
 {
     if (!mt_lhs(mm, gi)) return 0;
     if (!mt_wfmt(mm, "%s(", fn)) return 0;
-    if (!mt_val(mm, a)) return 0;
+    if (!mt_opnd(mm, &mm->bir->insts[gi], 0)) return 0;
     return mt_wstr(mm, ");\n");
 }
 
-static int mtbfn(metal_module_t *mm, uint32_t gi, const char *fn,
-                 uint32_t a, uint32_t b)
+static int mtbfn(metal_module_t *mm, uint32_t gi, const char *fn)
 {
+    const bir_inst_t *I = &mm->bir->insts[gi];
+
     if (!mt_lhs(mm, gi)) return 0;
     if (!mt_wfmt(mm, "%s(", fn)) return 0;
-    if (!mt_val(mm, a)) return 0;
+    if (!mt_opnd(mm, I, 0)) return 0;
     if (!mt_wstr(mm, ", ")) return 0;
-    if (!mt_val(mm, b)) return 0;
+    if (!mt_opnd(mm, I, 1)) return 0;
     return mt_wstr(mm, ");\n");
 }
 
@@ -567,24 +623,23 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
     case BIR_LSHR: case BIR_ASHR: bop = ">>"; goto bin;
     bin:
         if (!mt_lhs(mm, gi)) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         if (!mt_wfmt(mm, " %s ", bop)) return 0;
-        if (!mt_val(mm, I->operands[1])) return 0;
+        if (!mt_opnd(mm, I, 1)) return 0;
         return mt_wstr(mm, ";\n");
 
     case BIR_ICMP: case BIR_FCMP:
         if (!mt_lhs(mm, gi)) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         if (!mt_wfmt(mm, " %s ", mt_cmpop(I->subop))) return 0;
-        if (!mt_val(mm, I->operands[1])) return 0;
+        if (!mt_opnd(mm, I, 1)) return 0;
         return mt_wstr(mm, ";\n");
 
-    case BIR_POPCOUNT: return mtufn(mm, gi, "popcount", I->operands[0]);
-    case BIR_CTZ:      return mtufn(mm, gi, "ctz", I->operands[0]);
-    case BIR_CLZ:      return mtufn(mm, gi, "clz", I->operands[0]);
-    case BIR_BREV:     return mtufn(mm, gi, "reverse_bits", I->operands[0]);
-    case BIR_UMULHI:   return mtbfn(mm, gi, "mulhi",
-                                    I->operands[0], I->operands[1]);
+    case BIR_POPCOUNT: return mtufn(mm, gi, "popcount");
+    case BIR_CTZ:      return mtufn(mm, gi, "ctz");
+    case BIR_CLZ:      return mtufn(mm, gi, "clz");
+    case BIR_BREV:     return mtufn(mm, gi, "reverse_bits");
+    case BIR_UMULHI:   return mtbfn(mm, gi, "mulhi");
 
     /* unary math intrinsics */
     case BIR_SQRT:   mfn = "sqrt";  goto unfn;
@@ -632,14 +687,14 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         if (!mt_wstr(mm, "(")) return 0;
         if (!mt_etype(mm, I->type)) return 0;
         if (!mt_wstr(mm, ")(")) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         return mt_wstr(mm, ");\n");
     case BIR_BITCAST:
         if (!mt_lhs(mm, gi)) return 0;
         if (!mt_wstr(mm, "as_type<")) return 0;
         if (!mt_etype(mm, I->type)) return 0;
         if (!mt_wstr(mm, ">(")) return 0;
-        if (!mt_val(mm, I->operands[0])) return 0;
+        if (!mt_opnd(mm, I, 0)) return 0;
         return mt_wstr(mm, ");\n");
 
     /* memory */
@@ -663,7 +718,7 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         }
         if (I->num_operands >= 2) {
             if (!mt_wstr(mm, " + (")) return 0;
-            if (!mt_val(mm, I->operands[1])) return 0;
+            if (!mt_opnd(mm, I, 1)) return 0;
             if (!mt_wstr(mm, ")")) return 0;
         }
         return mt_wstr(mm, ";\n");
@@ -735,7 +790,8 @@ static int mt_stmt(metal_module_t *mm, uint32_t gi)
         if (!mt_ind(mm)) return 0;
         return mt_wstr(mm, I->subop
             ? "simdgroup_barrier(mem_flags::mem_threadgroup);\n"
-            : "threadgroup_barrier(mem_flags::mem_threadgroup);\n");
+            : "threadgroup_barrier(mem_flags::mem_threadgroup "
+              "| mem_flags::mem_device);\n");
 
     case BIR_SHARED_ALLOC:
     case BIR_ALLOCA: {

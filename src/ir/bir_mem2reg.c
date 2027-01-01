@@ -22,7 +22,7 @@
 
 #define M2R_MAX_PROMOTE   256
 #define M2R_MAX_BLOCKS    4096
-#define M2R_MAX_PREDS     16
+#define M2R_MAX_PREDS     64   /* as BST_MAX_PREDS: a switch merge is wide */
 #define M2R_MAX_DF        64
 #define M2R_MAX_STACK     4096
 #define M2R_MAX_PHIS      8192
@@ -63,6 +63,10 @@ typedef struct {
         uint32_t type;       /* promoted type (pointee of the ptr type) */
     } promote[M2R_MAX_PROMOTE];
     int num_promote;
+    /* Only 256 variables fit in one pass. more asks for another, and skip
+     * counts the ones that have to stay in memory. */
+    uint32_t skip;
+    int      more;
 
     /* Step 2: predecessors (block-local indices) */
     uint32_t preds[M2R_MAX_BLOCKS][M2R_MAX_PREDS];
@@ -203,17 +207,22 @@ static void step1_find_promotable(m2r_t *S)
 {
     bir_module_t *M = S->M;
     uint32_t end = S->base_inst + S->orig_num_insts;
+    uint32_t seen = 0;
+    int took;
     S->num_promote = 0;
+    S->more = 0;
 
-    for (uint32_t i = S->base_inst; i < end
-         && S->num_promote < M2R_MAX_PROMOTE; i++) {
+    for (uint32_t i = S->base_inst; i < end; i++) {
         if (M->insts[i].op != BIR_ALLOCA) continue;
         uint32_t pointee = ptr_inner(M, M->insts[i].type);
         if (!is_scalar_type(M, pointee)) continue;
+        if (seen++ < S->skip) continue;
+        if (S->num_promote >= M2R_MAX_PROMOTE) { S->more = 1; break; }
         S->promote[S->num_promote].inst = i;
         S->promote[S->num_promote].type = pointee;
         S->num_promote++;
     }
+    took = S->num_promote;
 
     /* Disqualify allocas used by anything other than load/store */
     for (uint32_t i = S->base_inst; i < end; i++) {
@@ -270,6 +279,7 @@ static void step1_find_promotable(m2r_t *S)
             }
         }
     }
+    S->skip += (uint32_t)(took - S->num_promote);
 }
 
 /* ---- Step 2: Build Predecessor Lists ---- */
@@ -732,7 +742,117 @@ static uint32_t remap_operand(const m2r_t *S, uint32_t ref,
     return ref;
 }
 
-static void step7_compact(m2r_t *S)
+static int isblk(uint16_t op, uint8_t nops, uint32_t j)
+{
+    return nops == BIR_OPERANDS_OVERFLOW ? m2xblk(op, j)
+                                         : m2iblk(op, (uint8_t)j);
+}
+
+static void mshft(bir_module_t *M, const bir_func_t *F, uint32_t lim,
+                  uint32_t add)
+{
+    uint32_t fst = M->blocks[F->first_block].first_inst + add;
+
+    for (uint32_t b = 0; b < F->num_blocks; b++)
+        M->blocks[F->first_block + b].first_inst += add;
+    for (uint32_t i = fst; i < fst + F->total_insts; i++) {
+        bir_inst_t *I = &M->insts[i];
+        int ov = I->num_operands == BIR_OPERANDS_OVERFLOW;
+        uint32_t *op = ov ? &M->extra_operands[I->operands[0]] : I->operands;
+        uint32_t n = ov ? I->operands[1] : I->num_operands;
+
+        for (uint32_t j = 0; j < n; j++) {
+            if (isblk(I->op, I->num_operands, j)) continue;
+            if (op[j] == BIR_VAL_NONE || BIR_VAL_IS_CONST(op[j])) continue;
+            if (BIR_VAL_INDEX(op[j]) >= lim)
+                op[j] = BIR_MAKE_VAL(BIR_VAL_INDEX(op[j]) + add);
+        }
+    }
+}
+
+/* Phis can make a function bigger than it was, so the functions after it
+ * get moved along to make room. */
+static int mroom(m2r_t *S, uint32_t need)
+{
+    bir_module_t *M = S->M;
+    uint32_t lim = M->num_insts, add, fi, st;
+
+    for (fi = 0; fi < M->num_funcs; fi++) {
+        if (M->funcs[fi].num_blocks == 0) continue;
+        st = M->blocks[M->funcs[fi].first_block].first_inst;
+        if (st > S->base_inst && st < lim) lim = st;
+    }
+    if (S->base_inst + need <= lim) return 1;
+    add = S->base_inst + need - lim;
+    if (add > BIR_MAX_INSTS - M->num_insts) {
+        bir_pfull(M, BIR_P_INSTS);
+        return 0;
+    }
+    memmove(&M->insts[lim + add], &M->insts[lim],
+            (M->num_insts - lim) * sizeof(M->insts[0]));
+    memmove(&M->inst_lines[lim + add], &M->inst_lines[lim],
+            (M->num_insts - lim) * sizeof(M->inst_lines[0]));
+    M->num_insts += add;
+    for (fi = 0; fi < M->num_funcs; fi++) {
+        const bir_func_t *F = &M->funcs[fi];
+
+        if (F->num_blocks == 0 || fi == S->func_idx) continue;
+        if (M->blocks[F->first_block].first_inst >= lim)
+            mshft(M, F, lim, add);
+    }
+    return 1;
+}
+
+static uint8_t  PHLV[BIR_MAX_INSTS];
+static uint32_t PHWL[BIR_MAX_INSTS];
+
+static uint32_t phuse(const m2r_t *S, uint32_t ii, uint32_t top)
+{
+    const bir_module_t *M = S->M;
+    const bir_inst_t *I = &M->insts[ii];
+    int ov = I->num_operands == BIR_OPERANDS_OVERFLOW;
+    uint32_t n = ov ? I->operands[1] : I->num_operands;
+
+    for (uint32_t j = 0; j < n; j++) {
+        uint32_t v, vi;
+
+        if (isblk(I->op, I->num_operands, j)) continue;
+        if (ov && I->operands[0] + j >= M->num_extra_ops) break;
+        v = ov ? M->extra_operands[I->operands[0] + j] : I->operands[j];
+        if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+        v = resolve_val(S, v, M->num_insts);
+        if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)) continue;
+        vi = BIR_VAL_INDEX(v);
+        if (vi >= M->num_insts || M->insts[vi].op != BIR_PHI || PHLV[vi])
+            continue;
+        PHLV[vi] = 1;
+        PHWL[top++] = vi;
+    }
+    return top;
+}
+
+static void phprn(m2r_t *S)
+{
+    const bir_module_t *M = S->M;
+    uint32_t end = S->base_inst + S->orig_num_insts, top = 0;
+    int n = 0;
+
+    memset(PHLV, 0, M->num_insts);
+    for (uint32_t i = S->base_inst; i < end; i++)
+        if (!S->dead[i] && M->insts[i].op != BIR_PHI) top = phuse(S, i, top);
+    while (top > 0u) {
+        uint32_t i = PHWL[--top];
+
+        top = phuse(S, i, top);
+    }
+    for (uint32_t i = S->base_inst; i < end; i++)
+        if (M->insts[i].op == BIR_PHI && !PHLV[i]) S->dead[i] = 1;
+    for (int k = 0; k < S->num_phis; k++)
+        if (PHLV[S->phis[k].inst]) S->phis[n++] = S->phis[k];
+    S->num_phis = n;
+}
+
+static int step7_compact(m2r_t *S)
 {
     bir_module_t *M = S->M;
     uint32_t old_num_insts = M->num_insts;
@@ -787,6 +907,8 @@ static void step7_compact(m2r_t *S)
             scratch[si++] = M->insts[ii];
         }
     }
+
+    if (!mroom(S, new_total)) return 0;
 
     /* Copy scratch back */
     memcpy(&M->insts[S->base_inst], scratch, si * sizeof(bir_inst_t));
@@ -887,7 +1009,7 @@ static void step7_compact(m2r_t *S)
             }
         }
     }
-
+    return 1;
 }
 
 static int m2iblk(uint16_t op, uint8_t j)
@@ -939,7 +1061,11 @@ static int m2r_run_func(m2r_t *S, uint32_t fi)
     step4_compute_df(S);
     step5_insert_phis(S);
     step6_rename(S);
-    step7_compact(S);
+    phprn(S);
+    if (!step7_compact(S)) {
+        S->more = 0;
+        return 0;
+    }
 
     return S->num_promote;
 }
@@ -952,8 +1078,13 @@ int bir_mem2reg(bir_module_t *M)
     memset(S, 0, sizeof(*S));
     S->M = M;
     int total = 0;
-    for (uint32_t fi = 0; fi < M->num_funcs; fi++)
-        total += m2r_run_func(S, fi);
+    for (uint32_t fi = 0; fi < M->num_funcs; fi++) {
+        S->skip = 0;
+        do {
+            S->more = 0;
+            total += m2r_run_func(S, fi);
+        } while (S->more != 0);
+    }
 
     /* Close gaps: compact all function instructions into contiguous
      * storage.  Each function's blocks and operands already reference

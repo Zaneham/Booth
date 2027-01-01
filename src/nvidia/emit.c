@@ -1,6 +1,7 @@
 #include "nvidia.h"
 
 #define NV_GBSYM "$bgbar"
+#define NV_FRSYM "__booth_fmodf"
 #include "backend.h"
 #include <stdio.h>
 #include <string.h>
@@ -266,8 +267,9 @@ static void em_wld(nv_module_t *nv, const nv_minst_t *I)
                    : (role == NV_WM_ROLE_C) ? "c" : "a";
     const char *ty = (role == NV_WM_ROLE_C) ? W->act : W->abt;
 
-    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s.%s ", rn,
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, ty);
+    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s%s.%s ", rn,
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", ty);
     em_wtup(nv, &I->ops[0], bir_wmn(r, role));
     nv_apnd(nv, ", [");
     em_opnd(nv, &I->ops[1]);
@@ -280,8 +282,9 @@ static void em_wst(nv_module_t *nv, const nv_minst_t *I)
     uint32_t r = NV_WM_ROW(I->flags);
     const bir_wmma_t *W = &bir_wmma[r % BIR_WM_NROW];
 
-    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s.%s [",
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, W->act);
+    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s%s.%s [",
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", W->act);
     em_opnd(nv, &I->ops[0]);
     nv_apnd(nv, "], ");
     em_wtup(nv, &I->ops[1], W->nc);
@@ -312,6 +315,105 @@ static void em_wmma(nv_module_t *nv, const nv_minst_t *I)
     em_wtup(nv, &I->ops[2], W->nb);
     nv_apnd(nv, ", ");
     em_wtup(nv, &I->ops[3], W->nc);
+}
+
+/* PTX has no float remainder, so the same long division as frem32.s. */
+static const char *const nv_frbd[] = {
+    "and.b32 %ax, %x, 0x7fffffff;",
+    "and.b32 %ay, %y, 0x7fffffff;",
+    "mov.b32 %r, %x;",
+    "setp.lt.u32 %p, %ax, %ay;",
+    "@%p bra $L_end;",
+    "mov.b32 %fx, %ax;",
+    "mul.rn.f32 %fx, %fx, 0f4F800000;",
+    "mov.b32 %t, %fx;",
+    "setp.lt.u32 %p, %ax, 0x800000;",
+    "selp.b32 %m, %t, %ax, %p;",
+    "shr.u32 %n, %m, 23;",
+    "selp.b32 %t, 32, 0, %p;",
+    "sub.s32 %n, %n, %t;",
+    "mov.b32 %fx, %ay;",
+    "mul.rn.f32 %fx, %fx, 0f4F800000;",
+    "mov.b32 %t, %fx;",
+    "setp.lt.u32 %p, %ay, 0x800000;",
+    "selp.b32 %d, %t, %ay, %p;",
+    "shr.u32 %e, %d, 23;",
+    "selp.b32 %t, 32, 0, %p;",
+    "sub.s32 %e, %e, %t;",
+    "sub.s32 %n, %n, %e;",
+    "and.b32 %m, %m, 0x7fffff;",
+    "or.b32 %m, %m, 0x800000;",
+    "and.b32 %d, %d, 0x7fffff;",
+    "or.b32 %d, %d, 0x800000;",
+    "cvt.rn.f32.u32 %fx, %d;",
+    "rcp.approx.f32 %fx, %fx;",
+    "mov.b32 %v, %fx;",
+    "add.u32 %v, %v, 0x1b7ffffe;",
+    "mov.b32 %fx, %v;",
+    "cvt.rzi.u32.f32 %v, %fx;",
+    "sub.u32 %t, %m, %d;",
+    "min.u32 %m, %m, %t;",
+    "$L_lup:",
+    "min.s32 %k, %n, 20;",
+    "shl.b32 %q, %m, 8;",
+    "mul.hi.u32 %q, %q, %v;",
+    "sub.s32 %t, 31, %k;",
+    "shr.u32 %q, %q, %t;",
+    "shl.b32 %m, %m, %k;",
+    "mul.lo.u32 %q, %q, %d;",
+    "sub.u32 %m, %m, %q;",
+    "sub.u32 %t, %m, %d;",
+    "min.u32 %m, %m, %t;",
+    "sub.s32 %n, %n, %k;",
+    "setp.ne.s32 %p, %n, 0;",
+    "@%p bra $L_lup;",
+    "cvt.rn.f32.u32 %fx, %m;",
+    "sub.s32 %e, %e, 150;",
+    "shr.s32 %t, %e, 1;",
+    "sub.s32 %e, %e, %t;",
+    "add.s32 %t, %t, 127;",
+    "shl.b32 %t, %t, 23;",
+    "mov.b32 %fy, %t;",
+    "mul.rn.f32 %fx, %fx, %fy;",
+    "add.s32 %e, %e, 127;",
+    "shl.b32 %e, %e, 23;",
+    "mov.b32 %fy, %e;",
+    "mul.rn.f32 %fx, %fx, %fy;",
+    "mov.b32 %r, %fx;",
+    "and.b32 %t, %x, 0x80000000;",
+    "or.b32 %r, %r, %t;",
+    "$L_end:",
+    "setp.ge.u32 %p, %ax, 0x7f800000;",
+    "selp.b32 %r, 0x7fc00000, %r, %p;",
+    "sub.u32 %t, %ay, 1;",
+    "setp.ge.u32 %p, %t, 0x7f800000;",
+    "selp.b32 %r, 0x7fc00000, %r, %p;"
+};
+
+static void em_ffrem(nv_module_t *nv)
+{
+    nv_apnd(nv, ".func (.param .b32 fr) " NV_FRSYM " (.param .b32 fx, "
+                ".param .b32 fy)\n{\n"
+                "\t.reg .b32 %%x, %%y, %%ax, %%ay, %%r, %%t, %%m, %%n, %%d, "
+                "%%e, %%v, %%k, %%q;\n\t.reg .f32 %%fx, %%fy;\n"
+                "\t.reg .pred %%p;\n"
+                "\tld.param.b32 %%x, [fx];\n\tld.param.b32 %%y, [fy];\n");
+    for (size_t k = 0; k < sizeof nv_frbd / sizeof nv_frbd[0]; k++)
+        nv_apnd(nv, "\t%s\n", nv_frbd[k]);
+    nv_apnd(nv, "\tst.param.b32 [fr], %%r;\n\tret;\n}\n\n");
+}
+
+static void em_frem(nv_module_t *nv, const nv_minst_t *I)
+{
+    nv_apnd(nv, "{\n\t.param .b32 cp0;\n\t.param .b32 cp1;\n"
+                "\t.param .b32 cr;\n\tst.param.f32 [cp0], ");
+    em_fimm(nv, &I->ops[1]);
+    nv_apnd(nv, ";\n\tst.param.f32 [cp1], ");
+    em_fimm(nv, &I->ops[2]);
+    nv_apnd(nv, ";\n\tcall.uni (cr), " NV_FRSYM ", (cp0, cp1);\n"
+                "\tld.param.f32 ");
+    em_opnd(nv, &I->ops[0]);
+    nv_apnd(nv, ", [cr];\n\t}\n");
 }
 
 static void em_inst(nv_module_t *nv, const nv_minst_t *I)
@@ -467,6 +569,9 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         em_fimm(nv, &I->ops[1]); nv_apnd(nv, ", ");
         em_fimm(nv, &I->ops[2]);
         break;
+    case NV_REM_F32:
+        em_frem(nv, I);
+        return;
     case NV_DIV_F64:
         nv_apnd(nv, "div.rn.f64 ");
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
@@ -820,7 +925,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "ld.global%s ", tsuf);
+        nv_apnd(nv, "ld%s%s ", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", [");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, "]");
         break;
@@ -840,7 +945,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_ST_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "st.global%s [", tsuf);
+        nv_apnd(nv, "st%s%s [", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, "], ");
         em_opnd(nv, &I->ops[1]);
         break;
@@ -923,8 +1028,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_PARAM_U64: tsuf = ".u64"; break;
         case NV_LD_PARAM_F32: tsuf = ".f32"; break;
         case NV_LD_PARAM_F64: tsuf = ".f64"; break;
-        case NV_LD_PARAM_B16: tsuf = ".b16"; break;
-        default:              tsuf = ".u32"; break;
+        case NV_LD_PARAM_B16: tsuf = I->flags ? ".u8" : ".b16"; break;
+        default:              tsuf = I->flags ? ".u8" : ".u32"; break;
         }
         int32_t po = (I->num_uses >= 2 && I->ops[2].kind == NV_MOP_IMM)
                      ? I->ops[2].imm : 0;
@@ -1000,9 +1105,10 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         em_opnd(nv, &I->ops[1]);
         break;
     }
-    case NV_CVTA_GLB: case NV_CVTA_LOC:
+    case NV_CVTA_GLB: case NV_CVTA_LOC: case NV_CVTA_SHR:
         nv_apnd(nv, "cvta.%s.u64 ",
-                I->op == NV_CVTA_GLB ? "global" : "local");
+                I->op == NV_CVTA_GLB ? "global"
+              : I->op == NV_CVTA_LOC ? "local" : "shared");
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]);
         break;
@@ -1181,7 +1287,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         nv_apnd(nv, "shfl.sync.%s.b32 ", mode);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, ", ");
-        em_opnd(nv, &I->ops[2]); nv_apnd(nv, ", 31, -1");
+        em_opnd(nv, &I->ops[2]);
+        nv_apnd(nv, ", %u, -1", (unsigned)I->flags);
         break;
     }
     case NV_VOTE_BALLOT:
@@ -1479,7 +1586,8 @@ static void em_fhdr(nv_module_t *nv, const nv_mfunc_t *MF)
             continue;
         }
         nv_apnd(nv, "\t.param %s param%u",
-                MF->is_kern ? rf_param(P->rfile) : rf_bits(P->rfile), pi);
+                !MF->is_kern ? rf_bits(P->rfile)
+                : NV_PBYT(P) ? ".u8" : rf_param(P->rfile), pi);
     }
     if (nv->bkhit && MF->is_kern)
         nv_apnd(nv, ",\n\t.param .u64 __bkhit");
@@ -1593,26 +1701,16 @@ static void em_func(nv_module_t *nv, uint32_t fi)
     nv_apnd(nv, "}\n\n");
 }
 
+static uint8_t GDB[65536];
+
 static int em_gdata(nv_module_t *nv, uint32_t gi, uint32_t nb)
 {
-    const bir_module_t *M = nv->bir;
-    uint32_t init = M->globals[gi].initializer;
-    if (init == BIR_VAL_NONE || !BIR_VAL_IS_CONST(init)) return 0;
-    uint32_t ci = BIR_VAL_INDEX(init);
-    if (ci >= M->num_consts) return 1;
-    if (M->consts[ci].kind != BIR_CONST_BYTES) return 0;
-
-    uint32_t off = M->consts[ci].d.bytes.off;
-    uint32_t len = M->consts[ci].d.bytes.len;
-    if (off >= M->string_len) return 1;
-    if (len > M->string_len - off) return 1;
-    if (len > nb) return 1;
+    if (nv->bir->globals[gi].initializer == BIR_VAL_NONE) return 0;
+    if (nb > sizeof GDB || bir_ginit(nv->bir, gi, GDB, nb) != 0) return 1;
 
     nv_apnd(nv, " = {");
-    for (uint32_t i = 0; i < nb; i++) {
-        unsigned char b = (i < len) ? (unsigned char)M->strings[off + i] : 0u;
-        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)b);
-    }
+    for (uint32_t i = 0; i < nb; i++)
+        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)GDB[i]);
     nv_apnd(nv, "}");
     return 0;
 }
@@ -1654,16 +1752,15 @@ static int nv_bail(nv_module_t *nv, const char *path, int rc)
 
 static int em_pre(nv_module_t *nv)
 {
-    /* PTX header — targeting Ada Lovelace (SM 8.9, PTX 8.0) */
     nv_apnd(nv,
         "// Generated by Booth - NVIDIA PTX backend\n"
         "// Open-source CUDA compilation: because NVCC said \"trust me, bro\"\n"
         "// and we said \"show us the source\"\n"
         "\n"
         ".version 8.0\n"
-        ".target sm_89\n"
+        ".target sm_%u\n"
         ".address_size 64\n"
-        "\n");
+        "\n", (unsigned)nv->sm);
 
     if (nv->dyn_alg)
         nv_apnd(nv, ".extern .shared .align %u .b8 __dynshmem[];\n\n",
@@ -1682,6 +1779,9 @@ static int em_pre(nv_module_t *nv)
         nv_apnd(nv,
             ".extern .func (.param .b32 status) vprintf\n"
             "(\n\t.param .b64 fmt,\n\t.param .b64 args\n);\n\n");
+
+    if (nv->frem)
+        em_ffrem(nv);
 
     {
         int dg = 8192;

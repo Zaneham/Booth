@@ -544,10 +544,151 @@ static uint32_t fnptr(parser_t *P, int *depth);
 static uint32_t fnpta(parser_t *P, int *depth, uint32_t owner);
 static int is_fnptr(parser_t *P);
 static uint32_t tnargs(parser_t *P);
+static int tidend(const parser_t *P, uint32_t i);
 static uint32_t parse_param_list(parser_t *P);
 static uint32_t parse_block(parser_t *P);
 static void skpar(parser_t *P);
 static void qcopy(const parser_t *P, uint32_t i, char *out, size_t oz);
+
+/* ---- Host Body Skip ---- */
+
+/* State a host body parse may mutate. A failed attempt is rolled back so
+ * unsupported C++ in a host function never costs the kernels beside it. */
+typedef struct {
+    uint32_t pos, num_nodes;
+    int      errs, tn, np, nt, nq;
+    int      gs, cp, tg;
+    uint32_t anon_len, anon_cnt, cs_off, lbmax, lbmin;
+    uint16_t cs_len;
+    uint8_t  bshad[BC_MAX_BTNAMS];
+} psnap_t;
+
+static void pssave(parser_t *P, psnap_t *s)
+{
+    s->pos = P->pos;
+    s->num_nodes = P->num_nodes;
+    s->errs = P->num_errors;
+    s->tn = P->num_tnames;
+    s->np = P->npacks;
+    s->nt = P->ntmpls;
+    s->nq = P->nqrep;
+    s->gs = P->gsplit;
+    s->cp = P->cpend;
+    s->tg = P->targ;
+    s->anon_len = P->anon_len;
+    s->anon_cnt = P->anon_cnt;
+    s->cs_off = P->cs_off;
+    s->cs_len = P->cs_len;
+    s->lbmax = P->lb_max_pending;
+    s->lbmin = P->lb_min_pending;
+    memcpy(s->bshad, P->bshad, sizeof s->bshad);
+}
+
+static void psrest(parser_t *P, const psnap_t *s)
+{
+    P->pos = s->pos;
+    P->num_nodes = s->num_nodes;
+    P->num_errors = s->errs;
+    P->num_tnames = s->tn;
+    P->npacks = s->np;
+    P->ntmpls = s->nt;
+    P->nqrep = s->nq;
+    P->gsplit = s->gs;
+    P->cpend = s->cp;
+    P->targ = s->tg;
+    P->anon_len = s->anon_len;
+    P->anon_cnt = s->anon_cnt;
+    P->cs_off = s->cs_off;
+    P->cs_len = s->cs_len;
+    P->lb_max_pending = s->lbmax;
+    P->lb_min_pending = s->lbmin;
+    memcpy(P->bshad, s->bshad, sizeof P->bshad);
+}
+
+/* Walk back from the <<< to the start of the callee's name. */
+static uint32_t calstart(const parser_t *P, uint32_t li, uint32_t lo)
+{
+    uint32_t j = li - 1u;
+    int t = P->tokens[j].type;
+
+    if (t == TOK_GT || t == TOK_SHR || t == TOK_LAUNCH_CLOSE) {
+        int d = 0;
+        uint32_t k = j;
+        int hit = 0;
+        KA_GUARD(g, 4096);
+        while (g-- && k >= lo) {
+            int tt = P->tokens[k].type;
+            if (tt == TOK_GT) d++;
+            else if (tt == TOK_SHR) d += 2;
+            else if (tt == TOK_LAUNCH_CLOSE) d += 3;
+            else if (tt == TOK_LT && --d == 0) { hit = 1; break; }
+            if (k == lo) break;
+            k--;
+        }
+        if (!hit || k <= lo) return 0;
+        j = k - 1u;
+        if (P->tokens[j].type != TOK_IDENT) return 0;
+    } else if (t != TOK_IDENT) {
+        return 0;
+    }
+    while (j >= lo + 2u && P->tokens[j - 1u].type == TOK_DCOLON &&
+           P->tokens[j - 2u].type == TOK_IDENT)
+        j -= 2u;
+    return j;
+}
+
+/* Keep the launches in a skipped host body so template instantiation and
+ * the host ctor's registration table still see them. */
+static void hlaunch(parser_t *P, uint32_t hb, uint32_t lo, uint32_t hi)
+{
+    for (uint32_t i = lo; i < hi; i++) {
+        uint32_t cs, n, sv_pos, sv_nodes;
+        int sv_err;
+        if (P->tokens[i].type != TOK_LAUNCH_OPEN) continue;
+        cs = calstart(P, i, lo);
+        if (!cs) continue;
+        sv_pos = P->pos;
+        sv_nodes = P->num_nodes;
+        sv_err = P->num_errors;
+        P->pos = cs;
+        n = parse_expr(P, 0);
+        if (P->num_errors != sv_err || !n || P->nodes[n].type != AST_LAUNCH
+            || P->pos > hi || n < sv_nodes) {
+            P->pos = sv_pos;
+            P->num_nodes = sv_nodes;
+            P->num_errors = sv_err;
+            continue;
+        }
+        P->nodes[n].next_sibling = 0;
+        add_child(P, hb, n);
+    }
+}
+
+/* Skip a host body from its opening brace. What comes back is a plain block
+ * holding only its launches, so nothing past the front end has to know. */
+static uint32_t skphost(parser_t *P)
+{
+    uint32_t op = P->pos;
+    uint32_t cl = op;
+    int depth = 0, hit = 0;
+    KA_GUARD(g, BC_MAX_TOKENS);
+    for (uint32_t i = op; i < P->num_tokens && g--; i++) {
+        int t = P->tokens[i].type;
+        if (t == TOK_LBRACE) depth++;
+        else if (t == TOK_RBRACE) {
+            if (--depth == 0) { cl = i; hit = 1; break; }
+        } else if (t == TOK_EOF) break;
+    }
+    if (!hit) {
+        cl = P->num_tokens ? P->num_tokens - 1u : 0u;
+        while (cl > op && P->tokens[cl].type == TOK_EOF) cl--;
+    }
+    uint32_t hb = alloc_node(P, AST_BLOCK);
+    if (hb && hit && cl > op + 1u) hlaunch(P, hb, op + 1u, cl);
+    P->pos = cl;
+    if (P->pos < P->num_tokens) advance(P);
+    return hb;
+}
 
 static int at_gt(const parser_t *P)
 {
@@ -1186,6 +1327,16 @@ static uint32_t parse_primary(parser_t *P)
     return 0;
 }
 
+static int mtlt(const parser_t *P, uint32_t off, uint16_t len)
+{
+    int e;
+
+    if (cur_type(P) != TOK_LT || !is_tmpl(P, off, len)) return 0;
+    e = tidend(P, P->pos);
+    return e > 0 && e < (int)P->num_tokens
+        && P->tokens[e].type == TOK_LPAREN;
+}
+
 static uint32_t parse_expr(parser_t *P, int min_prec)
 {
     uint32_t lhs = parse_primary(P);
@@ -1243,10 +1394,14 @@ static uint32_t parse_expr(parser_t *P, int min_prec)
                 P->nodes[mem].d.member.is_arrow = (t == TOK_ARROW);
                 add_child(P, mem, lhs);
                 advance(P);
+                match(P, TOK_TEMPLATE);
                 uint32_t field = alloc_node(P, AST_IDENT);
                 P->nodes[field].d.text.offset = cur(P)->offset;
                 P->nodes[field].d.text.len = cur(P)->len;
                 advance(P);
+                if (mtlt(P, P->nodes[field].d.text.offset,
+                         (uint16_t)P->nodes[field].d.text.len))
+                    add_child(P, field, tnargs(P));
                 add_child(P, mem, field);
                 lhs = mem;
                 continue;
@@ -1790,6 +1945,40 @@ static void skinit(parser_t *P)
         else if (d <= 0 && (t == TOK_LBRACE || t == TOK_SEMI)) return;
         advance(P);
     }
+}
+
+/* A host body gives up at the first statement that sticks, since all of it
+ * is thrown away and skipped by its braces anyway. */
+static void fnbody(parser_t *P, uint32_t func, uint16_t cuda)
+{
+    int      host = !(cuda & (CUDA_GLOBAL | CUDA_DEVICE));
+    int      bad = 0;
+    psnap_t  sv = {0};
+    uint32_t body;
+
+    P->nodes[func].type = AST_FUNC_DEF;
+    if (host) pssave(P, &sv);
+    advance(P);
+    body = alloc_node(P, AST_BLOCK);
+    while (!bad && cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
+        uint32_t old_pos = P->pos;
+        uint32_t s = parse_decl_or_stmt(P);
+        if (s) add_child(P, body, s);
+        else if (P->pos == old_pos) {
+            if (host) bad = 1;
+            else {
+                parse_error(P, BC_E025);
+                sync_past_semi(P);
+            }
+        }
+        if (host && P->num_errors > sv.errs) bad = 1;
+    }
+    if (!bad) expect(P, TOK_RBRACE);
+    if (host && (bad || P->num_errors > sv.errs)) {
+        psrest(P, &sv);
+        body = skphost(P);
+    }
+    add_child(P, func, body);
 }
 
 static void bemit(parser_t *P, uint32_t tn, uint32_t tk, int opq)
@@ -2609,20 +2798,7 @@ static uint32_t parse_declaration(parser_t *P)
             if (cur_type(P) == TOK_COLON) skinit(P);
 
             if (cur_type(P) == TOK_LBRACE) {
-                P->nodes[func].type = AST_FUNC_DEF;
-                advance(P);
-                uint32_t body = alloc_node(P, AST_BLOCK);
-                while (cur_type(P) != TOK_RBRACE && cur_type(P) != TOK_EOF) {
-                    uint32_t old_pos = P->pos;
-                    uint32_t s = parse_decl_or_stmt(P);
-                    if (s) add_child(P, body, s);
-                    else if (P->pos == old_pos) {
-                        parse_error(P, BC_E025);
-                        sync_past_semi(P);
-                    }
-                }
-                expect(P, TOK_RBRACE);
-                add_child(P, func, body);
+                fnbody(P, func, cuda);
                 is_def = 1;
             }
 

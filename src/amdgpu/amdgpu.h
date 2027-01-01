@@ -6,7 +6,8 @@
 
 /*
  * AMDGPU backend for Booth.
- * Targets CDNA 2/3 (gfx90a/gfx942), RDNA 2 (gfx1030), RDNA 3 (gfx1100), RDNA 4 (gfx1200).
+ * Targets CDNA 2/3 (gfx90a/gfx942), RDNA 1/2/3/4
+ * (gfx1010/gfx1030/gfx1100/gfx1200).
  * Compiles BIR SSA to AMDGCN machine IR, then emits assembly text
  * or binary ELF code objects (.hsaco).
  * Built with the quiet confidence of someone who reads ISA manuals for fun.
@@ -43,6 +44,7 @@
 #define ELFOSABI_AMDGPU_HSA      64
 #define EF_AMDGPU_MACH_AMDGCN_GFX90A   0x3F
 #define EF_AMDGPU_MACH_AMDGCN_GFX942   0x4C
+#define EF_AMDGPU_MACH_AMDGCN_GFX1010  0x33
 #define EF_AMDGPU_MACH_AMDGCN_GFX1030  0x36
 #define EF_AMDGPU_MACH_AMDGCN_GFX1100  0x41
 #define EF_AMDGPU_MACH_AMDGCN_GFX1200  0x48
@@ -67,6 +69,7 @@ typedef enum {
     AMD_FMT_VOP3P_MAI,  /* MFMA matrix instructions (64-bit, CDNA only) */
     AMD_FMT_PSEUDO,     /* pseudo-instruction (eliminated before emit) */
     AMD_FMT_GADDR,
+    AMD_FMT_RAW,
     AMD_FMT_COUNT
 } amd_fmt_t;
 
@@ -106,6 +109,7 @@ typedef enum {
     AMD_S_AND_SAVEEXEC_B64,
     AMD_S_SETPC_B64,
     AMD_S_SWAPPC_B64,
+    AMD_S_BARRIER_SIGNAL, /* GFX12: this wave has reached the barrier */
     AMD_S_GETPC_B64,
 
     /* -- SOPC: scalar compare -- */
@@ -137,6 +141,7 @@ typedef enum {
     AMD_S_WAIT_STORECNT,  /* GFX12: wait for VMEM stores */
     AMD_S_WAIT_DSCNT,     /* GFX12: wait for DS/LDS */
     AMD_S_WAIT_KMCNT,     /* GFX12: wait for scalar memory */
+    AMD_S_BARRIER_WAIT,   /* GFX12: wait for the other waves to signal */
 
     /* -- SMEM: scalar memory -- */
     AMD_S_LOAD_DWORD,
@@ -161,6 +166,7 @@ typedef enum {
     AMD_V_MIN_F32,
     AMD_V_MAX_F32,
     AMD_V_MIN_U32,      /* clamps the -1 that ffbl/ffbh answer for zero */
+    AMD_V_MAX_U32,
 
     /* -- VOP1: vector one-input -- */
     AMD_V_MOV_B32,
@@ -194,11 +200,20 @@ typedef enum {
 
     /* -- VOP3: vector three-input -- */
     AMD_V_BCNT_U32_B32, /* popcount(src0) + src1, so pass 0 for a plain count */
+    AMD_V_MBCNT_LO_U32_B32, /* popcount(src0 & lanes below this one) + src1 */
+    AMD_V_MBCNT_HI_U32_B32, /* the same for lanes 32 to 63 */
     AMD_V_MAD_U32_U24,
     AMD_V_BFE_I32,
     AMD_V_BFE_U32,
     AMD_V_LSHL_ADD_U32,
     AMD_V_ADD3_U32,
+    AMD_V_ALIGNBIT_B32,
+    AMD_V_BFI_B32,
+    AMD_V_XAD_U32,
+    AMD_V_FMA_F32,
+    AMD_V_DIV_SCALE_F32,
+    AMD_V_DIV_FMAS_F32,
+    AMD_V_DIV_FIXUP_F32,
 
     /* -- VOPC: vector compare -- */
     AMD_V_CMP_EQ_U32,
@@ -230,6 +245,12 @@ typedef enum {
     /* -- DS: data share (LDS) -- */
     AMD_DS_READ_B32,
     AMD_DS_WRITE_B32,
+    AMD_DS_READ_U8,
+    AMD_DS_READ_I8,
+    AMD_DS_READ_U16,
+    AMD_DS_READ_I16,
+    AMD_DS_WRITE_B8,
+    AMD_DS_WRITE_B16,
     AMD_DS_ADD_RTN_U32,
     AMD_DS_SUB_RTN_U32,
     AMD_DS_AND_RTN_B32,
@@ -245,6 +266,12 @@ typedef enum {
     AMD_GLOBAL_STORE_DWORD,
     AMD_GLOBAL_LOAD_DWORDX2,
     AMD_GLOBAL_STORE_DWORDX2,
+    AMD_GLOBAL_LOAD_UBYTE,
+    AMD_GLOBAL_LOAD_SBYTE,
+    AMD_GLOBAL_LOAD_USHORT,
+    AMD_GLOBAL_LOAD_SSHORT,
+    AMD_GLOBAL_STORE_BYTE,
+    AMD_GLOBAL_STORE_SHORT,
     AMD_GLOBAL_ATOMIC_ADD,
     AMD_GLOBAL_ATOMIC_SUB,
     AMD_GLOBAL_ATOMIC_AND,
@@ -258,6 +285,12 @@ typedef enum {
     /* -- FLAT_SCR: scratch memory -- */
     AMD_SCRATCH_LOAD_DWORD,
     AMD_SCRATCH_STORE_DWORD,
+    AMD_SCRATCH_LOAD_UBYTE,
+    AMD_SCRATCH_LOAD_SBYTE,
+    AMD_SCRATCH_LOAD_USHORT,
+    AMD_SCRATCH_LOAD_SSHORT,
+    AMD_SCRATCH_STORE_BYTE,
+    AMD_SCRATCH_STORE_SHORT,
 
     /* -- FLAT: true flat (SEG=0, CDNA private aperture scratch) -- */
     AMD_FLAT_LOAD_DWORD,
@@ -297,6 +330,9 @@ typedef enum {
     AMD_PSEUDO_COPY,
     AMD_PSEUDO_DEF,       /* defines a vreg (for phi elimination temps) */
     AMD_GADDR,
+    AMD_MCALL,
+    AMD_INSN,
+    AMD_RAW,
 
     AMD_OP_COUNT
 } amd_op_t;
@@ -318,14 +354,23 @@ typedef enum {
 typedef struct {
     uint8_t  kind;       /* mop_kind_t */
     uint8_t  nreg;       /* registers covered; 0 and 1 both mean one */
-    uint16_t reg_num;    /* physical or virtual reg number */
+    uint32_t reg_num;    /* physical or virtual reg number */
     int32_t  imm;        /* immediate value or special reg ID */
-} moperand_t;            /* 8 bytes */
+} moperand_t;            /* 12 bytes */
 
 #define MFMA_NONE 0xFFu
 
 #define RA_MFMA_LO 208u  /* v208..v247: the aligned fragment window */
 #define RA_MFMA_HI 248u
+
+/* ---- Millicode ---- */
+
+enum { MC_UDIV64, MC_UREM64, MC_SDIV64, MC_SREM64, MC_FREM32, MC_TANH32, MC_SIN32, MC_COS32, MC_EXP32, MC_POW32, MC_ERF32, MC_EXM32, MC_LGP32, MC_NUM };
+
+#define MC_VTOP 10u
+#define MC_SLOW 86u
+#define MC_SRET 88u
+#define MC_STOP 90u
 
 typedef struct {
     uint16_t op;              /* amd_op_t */
@@ -346,12 +391,16 @@ typedef struct {
     uint8_t     num_uses;                /* inputs (0-4) */
     moperand_t  operands[MINST_MAX_OPS]; /* [0..num_defs-1]=defs, rest=uses */
     uint16_t    flags;                   /* waitcnt encoding, glc, etc. */
-} minst_t;   /* 56 bytes */
+} minst_t;   /* 80 bytes */
 
 /* Instruction flags */
 #define AMD_FLAG_GLC     0x0001
 #define AMD_FLAG_SLC     0x0002
 #define AMD_FLAG_DLC     0x0004
+#define AMD_FLAG_EDGE    0x0008
+#define AMD_FLAG_E64     0x0010
+#define AMD_FLAG_NEG0    0x0020   /* source 0 is negated, sources 1 and 2 take the next two bits */
+#define AMD_FLAG_ABS0    0x0400   /* source 0 loses its sign, the same way */
 
 /* Waitcnt flag values (stored in flags for s_waitcnt) */
 #define AMD_WAIT_VMCNT0       0x0100   /* wait for all VM ops */
@@ -382,16 +431,25 @@ typedef struct {
     uint8_t  needs_dispatch;   /* 1 if kernel uses blockDim/gridDim (dispatch_ptr) */
     uint8_t  max_dim;          /* highest dim used: 0=x, 1=xy, 2=xyz */
     uint8_t  uses_mfma;        /* reserve the aligned MFMA fragment window */
+    uint16_t scr_sgp;
     uint32_t launch_bounds_max; /* 0 = unconstrained. >0 = programmer's optimistic thread count */
     uint32_t launch_bounds_min; /* 0 = not set */
 
     uint8_t  exec_w;     /* 0=B32 (Wave32), 1=B64 (Wave64) */
     uint8_t  smem_hz;    /* 1=SMEM→SALU hazard, promote to VALU */
     uint8_t  scr_afs;    /* 1=architected flat scratch (no prologue) */
-    uint8_t  rp_pad;
+    uint8_t  vlow;       /* VGPRs below this hold 64-bit addresses, not values */
     uint16_t imp_sgp;    /* implicit system SGPRs (6 on CDNA, 0 on RDNA) */
     uint16_t sgp_min;    /* min SGPR block count for KD */
     uint32_t r1_mode;    /* RSRC1 static mode bits (IEEE, DX10, WGP, etc) */
+
+    uint32_t code_at, code_sz;
+    uint32_t karg0, nkarg;
+    uint32_t prtk;
+    uint16_t kdix;
+    uint8_t  p2al;
+    uint16_t mcall;
+    uint8_t  milli;
 } mfunc_t;
 
 /* ---- Kernel Descriptor (64 bytes, AMD spec) ---- */
@@ -407,21 +465,25 @@ typedef struct {
     uint32_t compute_pgm_rsrc1;
     uint32_t compute_pgm_rsrc2;
     uint16_t kernel_code_properties;
-    uint8_t  reserved2[6];
+    uint16_t kernarg_preload;
+    uint8_t  reserved2[4];
 } amd_kernel_descriptor_t;  /* 64 bytes */
 
 /* ---- Module ---- */
 
-#define AMD_MAX_MINSTS    (1 << 18)   /* 256K machine instructions */
+#define AMD_MAX_MINSTS    (3 << 19)   /* 1.5M machine instructions */
 #define AMD_MAX_MBLOCKS   (1 << 16)
 #define AMD_MAX_MFUNCS    (1 << 12)
-#define AMD_MAX_ELFK      64
-#define AMD_MAX_VREGS     (1 << 16)
-#define AMD_CODE_SIZE     (4*1024*1024)
+#define AMD_MAX_ELFK      1024
+#define AMD_MAX_VREGS     (1 << 20)
+#define AMD_CODE_SIZE     (16*1024*1024)
 #define AMD_ASM_SIZE      (4*1024*1024)
 #define AMD_MAX_GLIT      1024
 #define AMD_MAX_GFIX      (1 << 14)
 #define AMD_GDAT_SIZE     (256*1024)
+#define AMD_PRT_SIZE      (1024*1024)
+#define AMD_MAX_KARG      (1 << 14)
+#define AMD_STR_SIZE      (1 << 20)
 
 typedef struct {
     uint32_t gi;
@@ -433,6 +495,11 @@ typedef struct {
     uint32_t anch;
     uint32_t slot;
 } amd_gfix_t;
+
+typedef struct {
+    uint32_t    off, size;
+    const char *kind, *space;
+} amd_karg_t;
 
 typedef struct {
     const bir_module_t *bir;
@@ -453,7 +520,7 @@ typedef struct {
     uint32_t    num_mfuncs;
 
     /* Divergence: 1 bit per BIR instruction */
-    uint32_t    divergent[AMD_MAX_MINSTS / 32];
+    uint32_t    divergent[BIR_MAX_INSTS / 32];
 
     /* Virtual register tracking */
     uint32_t    vreg_count;
@@ -466,6 +533,9 @@ typedef struct {
     uint8_t     val_file[BIR_MAX_INSTS];   /* 0=scalar, 1=vector */
     uint16_t    val_sbase[BIR_MAX_INSTS];  /* SGPR pair base for pointers, 0xFFFF=none */
     int32_t     val_scroff[BIR_MAX_INSTS]; /* scratch byte offset, -1=dynamic */
+    uint32_t    val_wrt[BIR_MAX_INSTS];    /* the base a pointer comes from */
+    uint32_t    val_wpv[BIR_MAX_INSTS];    /* a based pointer's address, where a wide phi reads it */
+    uint8_t     val_wnd[BIR_MAX_INSTS];    /* a wide phi reads this pointer */
 
     /* Instruction byte offsets (populated by encode_function) */
     uint32_t    inst_off[AMD_MAX_MINSTS];
@@ -478,7 +548,7 @@ typedef struct {
     uint32_t    asm_len;
     uint8_t     asm_ovf;
     uint8_t     asm_bad;
-    uint8_t     asm_pad[2];
+    uint8_t     asm_lost;
 
     int         enc_err;   /* encoder refused something; fail the compile */
 
@@ -490,6 +560,12 @@ typedef struct {
 
     amd_gfix_t  gfix[AMD_MAX_GFIX];
     uint32_t    ngfix;
+
+    amd_karg_t  kargs[AMD_MAX_KARG];
+    uint32_t    nkarg;
+    amd_kernel_descriptor_t kds[AMD_MAX_ELFK];
+    char        strs[AMD_STR_SIZE];
+    uint32_t    str_len;
 } amd_module_t;
 
 /* ---- Encoding Table Entry ---- */
@@ -504,6 +580,7 @@ typedef struct {
 
 /* Resource planning: stamp target decisions onto mfuncs (before isel) */
 void amd_rplan(amd_module_t *A);
+uint32_t amd_r1md(amd_target_t tgt);
 
 /* Compile BIR module to AMDGCN machine IR (divergence + isel) */
 int  amdgpu_compile(const bir_module_t *bir, amd_module_t *amd);
@@ -523,24 +600,33 @@ extern int amd_ra_lin;
 
 /* Set to 1 for divergence-aware SSA register allocation */
 extern int amd_ra_ssa;
+uint32_t amd_koff(const bir_module_t *M, const bir_func_t *F, uint32_t p);
 
 /* If non-zero, cap available VGPRs for regalloc (forces spills for testing) */
 extern int amd_max_vgpr;
 
 /* ---- Divergence Helpers ---- */
 
-static inline int vr_div(const amd_module_t *A, uint16_t vr)
+static inline int vr_div(const amd_module_t *A, uint32_t vr)
 { return (int)((A->vr_divg[vr / 32] >> (vr % 32)) & 1u); }
 
-static inline void vr_sdiv(amd_module_t *A, uint16_t vr)
+static inline void vr_sdiv(amd_module_t *A, uint32_t vr)
 { A->vr_divg[vr / 32] |= 1u << (vr % 32); }
 
 /* ---- Shared Helpers (emit.c, un-static for ra_ssa.c) ---- */
 
-uint16_t op_vreg(const moperand_t *op);
+uint32_t op_vreg(const moperand_t *op);
 void     rw_ops(amd_module_t *A, const mfunc_t *F);
 void     dce_copy(amd_module_t *A, const mfunc_t *F);
 void     fin_regs(const amd_module_t *A, mfunc_t *F);
+void     ra_fpin(amd_module_t *A, mfunc_t *F);
+void     print_minst(amd_module_t *A, const minst_t *mi);
+void     gadput(amd_module_t *A, uint16_t base, const char *lb);
+int      glname(uint32_t slot, const char *nm, char *out, int size);
+void     kdput(amd_module_t *A, const mfunc_t *F);
+const char *mfnam(const amd_module_t *A, const mfunc_t *F);
+int      mc_link(amd_module_t *A);
+void     amd_hzpad(amd_module_t *A);
 
 /* SSA register allocator (ra_ssa.c) */
 void ra_ssa(amd_module_t *A, uint32_t mf_idx);
