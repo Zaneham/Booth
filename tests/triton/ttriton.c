@@ -660,19 +660,19 @@ TH_REG("tri", 30, "1D zeros and full are their value", tri30)
 
 static void tri31(void)
 {
-    int rc = tt_run("--triton --ir tests/triton/kernels/tri_fill_pos_dtype.py");
+    int rc = tt_run("--triton --ir tests/triton/kernels/tri_fill_bad_dtype.py");
     CHNE(rc, 0);
     CHECK(strstr(obuf, "E095") != NULL);
-    CHECK(strstr(obuf, "dtype must be passed as dtype=") != NULL);
+    CHECK(strstr(obuf, "dtype must be a type") != NULL);
 
     rc = tt_run("--triton --ir tests/triton/kernels/tri_zeros_list_shape.py");
     CHNE(rc, 0);
     CHECK(strstr(obuf, "E138") != NULL);
     CHECK(strstr(obuf, "does not broadcast to the address shape") != NULL);
 
-    rc = tt_run("--triton --ir tests/triton/kernels/tri_full_tile_pos_dtype.py");
+    rc = tt_run("--triton --ir tests/triton/kernels/tri_full_tile_bad_dtype.py");
     CHNE(rc, 0);
-    CHECK(strstr(obuf, "dtype must be passed as dtype=") != NULL);
+    CHECK(strstr(obuf, "dtype must be a type") != NULL);
     PASS();
 }
 TH_REG("tri", 31, "zeros and full refuse a bad dtype or shape", tri31)

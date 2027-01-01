@@ -881,9 +881,9 @@ static uint32_t l_fill_val(tn_lower_t *L, uint32_t call, uint32_t et)
     return z;
 }
 
-/* tl.zeros and tl.full take the shape as a tuple or a list and the dtype as
- * dtype=; sema reads nothing else, so any other spelling would lower as an
- * int32 without a word. Refuse it instead. */
+/* tl.zeros and tl.full take the shape as a tuple or a list and the dtype by
+ * position or as dtype=. A positional dtype that sema could not read would
+ * lower as an int32 without a word. Refuse it instead. */
 static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
 {
     uint32_t nk = l_nkids(&L->parser->nodes[call]);
@@ -900,9 +900,10 @@ static int l_fill_args(tn_lower_t *L, uint32_t call, int id)
         }
         npos++;
     }
-    if (npos > want) {
+    if (npos > want + 1 ||
+        (npos > want && L->sema->node_shape[call].dtype == 0)) {
         l_err(L, 95, l_tok(L, call),
-              "tl.zeros/tl.full dtype must be passed as dtype=");
+              "tl.zeros/tl.full dtype must be a type such as tl.float32");
         return -1;
     }
     return 0;

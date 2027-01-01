@@ -388,6 +388,9 @@ Booth — Changelog
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
+- #518: `tl.zeros` and `tl.full` in a Triton kernel take the dtype by
+  position too, as in `tl.full((B,), 1.0, tl.float32)`
+  (Ahmad Basharat Ali, 2027-01-02)
 
 ### CI and tests
 
