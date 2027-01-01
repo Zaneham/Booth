@@ -45,7 +45,7 @@ Booth — Changelog
 
 ### Backends
 
-- The AMD assembler, `kath asm`, can write instructions for doubles now
+- #524: The AMD assembler, `kath asm`, can write instructions for doubles now
   (Zane Hambly, 2027-01-02)
 
 - #506: All 187 files of ggml's CUDA backend compile for NVIDIA, from its own
