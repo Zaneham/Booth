@@ -127,6 +127,7 @@ static const char *op_names[BIR_OP_COUNT] = {
 
     [BIR_FENCE]         = "fence",
     [BIR_GRIDBAR]       = "gridbar",
+    [BIR_PRIM]          = "prim",
     [BIR_NANOSLP]       = "nanosleep",
     [BIR_BARRED]        = "barrier_red",
 };

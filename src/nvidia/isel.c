@@ -777,15 +777,12 @@ static void is_frem(uint32_t idx, const bir_inst_t *I)
     nv_opnd_t a = cofit(rslv(I->operands[0]), rf, 1);
     nv_opnd_t b = cofit(rslv(I->operands[1]), rf, 1);
 
-    uint16_t dop = (rf == NV_RF_F64) ? NV_DIV_F64 : NV_DIV_F32;
-    uint16_t mop = (rf == NV_RF_F64) ? NV_MUL_F64 : NV_MUL_F32;
-    uint16_t sop = (rf == NV_RF_F64) ? NV_SUB_F64 : NV_SUB_F32;
-
-    nv_opnd_t t1 = mop_reg(rf, new_vreg(rf));
-    nv_opnd_t t2 = mop_reg(rf, new_vreg(rf));
-    em1(dop, t1, a, b);     /* t1 = a / b */
-    em1(mop, t2, t1, b);    /* t2 = t1 * b (trunc skipped for approx) */
-    em1(sop, d, a, t2);     /* d  = a - t2 */
+    if (rf != NV_RF_F32) {
+        nv_refuse("a double remainder");
+        return;
+    }
+    em1(NV_REM_F32, d, a, b);
+    S.nv->frem = 1;
     if (d0.rfile != rf) cocpy(d0, d, 1);
 }
 
@@ -2220,13 +2217,16 @@ static void is_math(uint32_t idx, const bir_inst_t *I)
     case BIR_COS: {
         /* BIR lowerer pre-divides by 2π (AMD turns convention).
          * PTX sin/cos want radians — multiply back.
-         * Without this, sin(x/2π) instead of sin(x). Oops. */
-        union { float f; int32_t i; } pn;
-        pn.f = 6.2831853f; /* 2π */
-        uint16_t tn = new_vreg(NV_RF_F32);
-        nv_opnd_t t = mop_reg(NV_RF_F32, tn);
-        em1(NV_MUL_F32, t, a, mop_imm(pn.i));
-        a = t;
+         * Without this, sin(x/2π) instead of sin(x). Oops.
+         * mufu in SASS counts in turns already, so it gets left alone. */
+        if (S.nv->sass == 0) {
+            union { float f; int32_t i; } pn;
+            pn.f = 6.2831853f; /* 2π */
+            uint16_t tn = new_vreg(NV_RF_F32);
+            nv_opnd_t t = mop_reg(NV_RF_F32, tn);
+            em1(NV_MUL_F32, t, a, mop_imm(pn.i));
+            a = t;
+        }
         op = (I->op == BIR_SIN) ? NV_SIN_F32 : NV_COS_F32;
         break;
     }
@@ -3856,6 +3856,7 @@ int nv_compile(const bir_module_t *bir, nv_module_t *nv)
     nv->num_asm = 0;
     nv->num_call = 0;
     nv->vprt = 0;
+    nv->frem = 0;
     nv->out_len = 0;
 
     memset(nv->rc, 0, sizeof(nv->rc));

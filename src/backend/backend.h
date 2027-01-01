@@ -50,9 +50,7 @@ typedef enum {
 #define BE_F_WARP       (1u <<  4)
 #define BE_F_MFMA       (1u <<  5)
 #define BE_F_BARRIER    (1u <<  6)
-#define BE_F_DIV        (1u <<  7)
 #define BE_F_SCRATCH    (1u <<  8)
-#define BE_F_TRANSC     (1u <<  9)
 #define BE_F_F16        (1u << 10)
 #define BE_F_F64        (1u << 11)
 #define BE_F_BF16       (1u << 12)
@@ -65,7 +63,8 @@ typedef enum {
 #define BE_F_REACH      (1u << 16)
 #define BE_F_WIDE       (1u << 17)
 #define BE_F_ANYCFG     (1u << 18)
-#define BE_F_GENAS      (1u << 19)
+#define BE_F_SIGN       (1u << 19)  /* a folded constant keeps its sign */
+#define BE_F_GENAS      (1u << 20)
 
 /* ---- Options storage ----
  * Each backend gets one fixed slot for whatever its flags set. Sized at
@@ -93,6 +92,7 @@ typedef struct be_desc {
     const char *name;
     const char *triple;
     uint32_t    feats;
+    uint32_t    prims;
     uint32_t    opts_size;              /* bytes wanted, <= BE_OPTS_MAX */
 
     /* Flags this backend owns, NULL-terminated. Declared rather than

@@ -33,6 +33,9 @@ Booth — Changelog
   names a block with the same number
   (Zane Hambly, 2026-12-23)
 
+- #317: A switch with 16 to 63 cases no longer keeps its locals in memory
+  (antmhernandez, 2026-12-26)
+
 - #283: `kath run --cpu` passes any number of kernel arguments, through
   a small x86-64 trampoline
   (Zane Hambly, 2026-12-23)
@@ -41,6 +44,23 @@ Booth — Changelog
   (Zane Hambly, 2026-12-24)
 
 ### Backends
+
+- #506: All 187 files of ggml's CUDA backend compile for NVIDIA, from its own
+  source (Zane Hambly, 2027-01-01)
+
+- #505: `sinf`, `cosf` and `tanf` are right on NVIDIA cards through SASS.
+  They were given radians, and the card counts in turns
+  (Zane Hambly, 2027-01-01)
+
+- #398: `fminf` and `fmaxf` return the number when the other side is NaN
+  on SASS, in one instruction instead of four
+  (Zane Hambly, 2027-01-01)
+
+- #308: IR primitives. A backend claims the ones it has its own answer
+  for, and every other backend gets a plain body, so they can all build
+  the same code. Divide, `tanh`, `pow`, `expm1`, `log1p` and masked load
+  and store are the first, and `--plain <p>` asks for the plain body.
+  (Zane Hambly, 2026-12-30)
 
 - #67: HIP's `__lane_id()` returns a thread's index within its warp, and GFX10+
   kernel descriptors now set `ENABLE_WAVEFRONT_SIZE32` so kernels launch in
@@ -96,6 +116,10 @@ Booth — Changelog
   the wrong way
   (Zane Hambly, 2026-12-24)
 
+- #318: a `case` with no `break` runs on into the next one on every target, and
+  RV64 compiles `switch`. RV64 constants wider than 32 bits come out right too
+  (Dan, 2026-12-27)
+
 - #332: AMDGPU backend targets RDNA 1 (`gfx1010`, `gfx1011`, `gfx1012`)
   (Torch4084, 2026-12-24)
 
@@ -137,9 +161,26 @@ Booth — Changelog
 - #429: integer divides on AMD are in assembly (Zane Hambly, 2026-12-28)
 - #280: 64-bit integer divides on AMD call a routine in assembly
   (Zane Hambly, 2026-12-28)
+- #459: on Metal, a folded negative `int` in a compare, a divide or an index
+  is no longer read as a large positive number (Hoo Kang Wei, 2026-12-29)
 - #471: AMD gets its maths functions in assembly, whole structs, unsized
   shared arrays, and `printf` and per-lane breaks on CDNA
   (Zane Hambly, 2026-12-30)
+- #463: a block barrier on Metal also orders device memory
+  (Torch4084, 2026-12-30)
+
+- #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
+  on doubles refuses for now (Zane Hambly, 2026-12-30)
+
+- #278: on AMD, two kernel parameters next to each other load with one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the 135 files of
+  `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
+  loads become 350
+  (trxphxle, 2026-12-26)
+- #290: AVX2 dot products on the CPU with `-ffast-math`, `--cpu-base` to
+  turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
+- #504: `__syncthreads` works on RDNA 4, which signals a barrier and then waits
+  for it (Zane Hambly, 2027-01-01)
 
 ### Tenstorrent
 
@@ -151,6 +192,11 @@ Booth — Changelog
 
 ### Frontend
 
+- #327: The front end skips host function bodies by matching braces and keeps
+  their source text for `--cuda-host`. A C++ `main` with `try` or
+  `std::cout` no longer stops the kernels beside it, and launches inside a
+  skipped body still instantiate templates and reach the registration table
+  (Torch4084 and fe3n1xx, 2026-12-24)
 - #299: In Triton, a `for` loop with a run-time step follows the sign of the
   step. A negative step counts down to `stop`, and a zero step runs zero
   times. Before, the test always counted up, so a loop with a negative step

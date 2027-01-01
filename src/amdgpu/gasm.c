@@ -625,7 +625,8 @@ static const char *sigof(uint16_t op, uint8_t fmt, int e64)
     case AMD_FMT_SOP2: return "dss";
     case AMD_FMT_SOPC: return "ss";
     case AMD_FMT_SOP1:
-        return op == AMD_S_GETPC_B64 ? "d" : op == AMD_S_SETPC_B64 ? "s" : "ds";
+        return op == AMD_S_GETPC_B64 ? "d"
+             : op == AMD_S_SETPC_B64 || op == AMD_S_BARRIER_SIGNAL ? "s" : "ds";
     case AMD_FMT_SMEM: return "bbi";
     case AMD_FMT_VOP1: return op == AMD_V_READFIRSTLANE_B32 ? "bx" : "vx";
     case AMD_FMT_VOP2:
@@ -790,7 +791,8 @@ static int ginst(const char *s, uint32_t n)
         || fmt == AMD_FMT_VOP3P_MAI)
         return gvop(&mi, fmt, suf, o, no);
     for (uint32_t i = 0; i < MINST_MAX_OPS; i++) w[i] = amd_opw(G.A, &mi, i);
-    mi.num_defs = fmt != AMD_FMT_SOPC && mi.op != AMD_S_SETPC_B64 && mi.op != AMD_DS_WRITE_B32
+    mi.num_defs = fmt != AMD_FMT_SOPC && mi.op != AMD_S_SETPC_B64
+               && mi.op != AMD_S_BARRIER_SIGNAL && mi.op != AMD_DS_WRITE_B32
                && mi.op != AMD_DS_WRITE_B8 && mi.op != AMD_DS_WRITE_B16;
     if (!bind(&mi, sigof(mi.op, fmt, 0), o, no, w)) return 0;
     if (fmt == AMD_FMT_SMEM && !rangk(fmt, mi.operands[2].imm)) return 0;

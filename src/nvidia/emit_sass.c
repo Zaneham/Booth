@@ -131,7 +131,7 @@ static const char *const saopn[NV_OP_COUNT] = {
     "NV_MUL_HI_S32", "NV_MUL_HI_U64", "NV_MAD_LO_U64", "NV_DIV_U32", "NV_DIV_S32",
     "NV_REM_U32", "NV_REM_S32", "NV_NEG_S32", "NV_ADD_F32", "NV_ADD_F64",
     "NV_SUB_F32", "NV_SUB_F64", "NV_MUL_F32", "NV_MUL_F64", "NV_DIV_F32",
-    "NV_DIV_F64", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
+    "NV_DIV_F64", "NV_REM_F32", "NV_FMA_F32", "NV_FMA_F64", "NV_NEG_F32", "NV_NEG_F64",
     "NV_ABS_F32", "NV_ABS_F64", "NV_AND_B32", "NV_AND_B64", "NV_OR_B32",
     "NV_OR_B64", "NV_XOR_B32", "NV_XOR_B64", "NV_NOT_B32", "NV_NOT_B64",
     "NV_SHL_B32", "NV_SHL_B64", "NV_SHR_U32", "NV_SHR_S32", "NV_SHR_U64",
@@ -1548,20 +1548,6 @@ static uint32_t samfu(uint16_t op)
     }
 }
 
-static uint32_t saturn(uint32_t a, lt_nrw_t *x)
-{
-    lt_nrw_t y = *x;
-    uint64_t w[2];
-
-    samat(SA_IMM1, 0x3E22F983u, 1u);
-    samsr(&y.rd, SA_IMM1, 1u);
-    samsr(&y.wr, SA_IMM1, 1u);
-    lt_nvfmu(w, SA_IMM1, a, SA_IMM1);
-    safire(w, &y, 0u);
-    samsr(&x->rd, SA_IMM1, 1u);
-    return SA_IMM1;
-}
-
 static void samuf(const nv_minst_t *I)
 {
     lt_nrw_t x;
@@ -1572,7 +1558,6 @@ static void samuf(const nv_minst_t *I)
     if (f >= 64u || sawchk(I, 1u) != 0) { sabad(I->op, BC_E611); return; }
     d = sadef(I, &x);
     a = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
-    if (f < 2u) a = saturn(a, &x);
     lt_nvmuf(w, d, a, f);
     safire(w, &x, 1u);
 }
@@ -2177,13 +2162,7 @@ static void samnx(const nv_minst_t *I, int mx)
     d = sadef(I, &x);
     a = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
     b = sasrc(I->op, &I->ops[2], SA_IMM1, 1u, &x);
-    lt_nvftp(w, LT_NV_P0, a, b, mx ? 4u : 1u);
-    safire(w, &x, 0u);
-    lt_nvsel(w, d, a, b, LT_NV_P0, 0u);
-    safire(w, &x, 0u);
-    lt_nvftp(w, LT_NV_P0, a, b, 8u);
-    safire(w, &x, 0u);
-    lt_nvsei(w, d, d, 0x7FC00000u, LT_NV_P0, 1u);
+    lt_nvfmx(w, d, a, b, mx ? 1u : 0u);
     safire(w, &x, 0u);
 }
 
@@ -3140,6 +3119,7 @@ static void saext(const nv_minst_t *I)
     case NV_REM_S64:                    sadiv64(I, 1, 1); return;
     case NV_DIV_F32:                    safdiv(I); return;
     case NV_DIV_F64:                    safd64(I); return;
+    case NV_REM_F32:                    sadiv32(I, &lt_nvfrem); return;
     case NV_MAX_F32:                    samnx(I, 1); return;
     case NV_MIN_F32:                    samnx(I, 0); return;
     case NV_FLOOR_F32: case NV_CEIL_F32:

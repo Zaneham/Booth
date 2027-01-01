@@ -81,9 +81,18 @@ static int64_t sign_extend(int64_t val, int w)
 typedef struct {
     bir_module_t *M;
     uint32_t val_rewrite[BIR_MAX_INSTS];
+    int sign;
 } cf_t;
 
 static cf_t G;
+
+/* Cut a result down to w bits. When asked, a negative int keeps its sign, or
+ * -2 could not be told from the literal 4294967294 later. */
+static int64_t fit_width(const cf_t *S, int64_t val, int w)
+{
+    if (S->sign && w == 32 && val < 0 && val >= INT32_MIN) return val;
+    return mask_to_width(val, w);
+}
 
 /* ---- Fold One Instruction ---- */
 
@@ -277,7 +286,7 @@ static int try_fold(cf_t *S, uint32_t ii, uint32_t ab)
         default: return 0;
         }
 
-        r = mask_to_width(r, rw);
+        r = fit_width(S, r, rw);
         uint32_t ci = bir_const_int(M, I->type, r);
         S->val_rewrite[ii] = BIR_MAKE_CONST(ci);
         return 1;
@@ -344,13 +353,13 @@ static int try_fold(cf_t *S, uint32_t ii, uint32_t ab)
         if (sw == 0) sw = 32;
 
         switch (op) {
-        case BIR_TRUNC: r = mask_to_width(a, rw); break;
+        case BIR_TRUNC: r = a; break;
         case BIR_ZEXT:  r = mask_to_width(a, sw); break;
         case BIR_SEXT:  r = sign_extend(a, sw); break;
         default: return 0;
         }
 
-        r = mask_to_width(r, rw);
+        r = fit_width(S, r, rw);
         uint32_t ci = bir_const_int(M, I->type, r);
         S->val_rewrite[ii] = BIR_MAKE_CONST(ci);
         return 1;
@@ -386,7 +395,7 @@ static int try_fold(cf_t *S, uint32_t ii, uint32_t ab)
         default: return 0;
         }
 
-        r = mask_to_width(r, rw);
+        r = fit_width(S, r, rw);
         uint32_t ci = bir_const_int(M, I->type, r);
         S->val_rewrite[ii] = BIR_MAKE_CONST(ci);
         return 1;
@@ -465,9 +474,10 @@ static int cf_run_func(cf_t *S, uint32_t fi)
 
 /* ---- Public API ---- */
 
-int bir_cfold(bir_module_t *M)
+int bir_cfold(bir_module_t *M, int sign)
 {
     G.M = M;
+    G.sign = sign;
     int total = 0;
     for (uint32_t fi = 0; fi < M->num_funcs; fi++)
         total += cf_run_func(&G, fi);

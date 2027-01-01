@@ -1,4 +1,5 @@
 #include "bir_cse.h"
+#include "bir_prim.h"
 #include "kauri.h"
 #include <string.h>
 
@@ -80,6 +81,7 @@ static int pure(uint16_t op)
     case BIR_FTRUNC: case BIR_RNDNE: case BIR_FMAX: case BIR_FMIN:
     case BIR_GEP: case BIR_SELECT:
     case BIR_UMULHI: case BIR_POPCOUNT: case BIR_CTZ: case BIR_CLZ: case BIR_BREV:
+    case BIR_PRIM:
         return 1;
     default:
         return 0;
@@ -393,7 +395,7 @@ static int cs_func(cs_t *S)
             S->seq[ix - S->base] = at++;
             if (I->op == BIR_PHI) continue;
             reops(S, I);
-            if (!pure(I->op) || I->num_operands == BIR_OPERANDS_OVERFLOW || cgep(I)) continue;
+            if (!pure(I->op) || !bir_ppur(I) || I->num_operands == BIR_OPERANDS_OVERFLOW || cgep(I)) continue;
             uint32_t L = look(S, I, ix, b);
             if (L != CS_NONE) { S->repl[ix - S->base] = L; found++; }
         }

@@ -964,6 +964,16 @@ lt_nvftp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp)
 }
 
 void
+lt_nvfmx(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t mx)
+{
+    assert(mx < 2u);
+
+    alu1(w, 0x009u, d, a, b, 0u);
+    lt_nvput(w, 89u, 87u, LT_NV_PT);
+    lt_nvput(w, 90u, 90u, mx);
+}
+
+void
 lt_nvfti(uint64_t *w, uint32_t pd, uint32_t a, uint32_t imm, uint32_t cmp)
 {
     assert(a < 256u);

@@ -30,6 +30,7 @@ typedef enum {
     NV_SUB_F32,  NV_SUB_F64,
     NV_MUL_F32,  NV_MUL_F64,
     NV_DIV_F32,  NV_DIV_F64,
+    NV_REM_F32,
     NV_FMA_F32,  NV_FMA_F64,
     NV_NEG_F32,  NV_NEG_F64,
     NV_ABS_F32,  NV_ABS_F64,
@@ -392,6 +393,7 @@ typedef struct {
     uint32_t    num_call;
     uint32_t    cur_emf;
     uint8_t     vprt;
+    uint8_t     frem;      /* fmodf is called, so the PTX needs its body */
     uint8_t     sass;
     uint8_t     sm;
     uint8_t     vp_pad[1];

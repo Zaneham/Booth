@@ -352,7 +352,8 @@ static int dsop(int fmt, const uint32_t *w, minst_t *mi)
         if (mi->op == AMD_S_GETPC_B64)
             return (w[0] & 0xFF) == 0
                 && pdef(mi, push(mi, MOP_SGPR, (w[0] >> 16) & 0x7F, 0, 2));
-        if (mi->op != AMD_S_SETPC_B64) ok = pdef(mi, pdst(mi, (w[0] >> 16) & 0x7F));
+        if (mi->op != AMD_S_SETPC_B64 && mi->op != AMD_S_BARRIER_SIGNAL)
+            ok = pdef(mi, pdst(mi, (w[0] >> 16) & 0x7F));
         else ok = ((w[0] >> 16) & 0x7F) == 0;
         return ok && psrc(mi, w[0] & 0xFF, &w[1], 0);
     }

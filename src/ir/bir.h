@@ -205,6 +205,8 @@ typedef enum {
     BIR_BARRED,
     BIR_GRIDBAR,
 
+    BIR_PRIM,
+
     BIR_OP_IMPLEMENTED,
 
     /* Reserved: texture/surface ops */
