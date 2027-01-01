@@ -2123,13 +2123,7 @@ static void samnx(const nv_minst_t *I, int mx)
     d = sadef(I, &x);
     a = sasrc(I->op, &I->ops[1], SA_IMM0, 1u, &x);
     b = sasrc(I->op, &I->ops[2], SA_IMM1, 1u, &x);
-    lt_nvftp(w, LT_NV_P0, a, b, mx ? 4u : 1u);
-    safire(w, &x, 0u);
-    lt_nvsel(w, d, a, b, LT_NV_P0, 0u);
-    safire(w, &x, 0u);
-    lt_nvftp(w, LT_NV_P0, a, b, 8u);
-    safire(w, &x, 0u);
-    lt_nvsei(w, d, d, 0x7FC00000u, LT_NV_P0, 1u);
+    lt_nvfmx(w, d, a, b, mx ? 1u : 0u);
     safire(w, &x, 0u);
 }
 

@@ -45,6 +45,14 @@ Booth — Changelog
 
 ### Backends
 
+- #505: `sinf`, `cosf` and `tanf` are right on NVIDIA cards through SASS.
+  They were given radians, and the card counts in turns
+  (Zane Hambly, 2027-01-01)
+
+- #398: `fminf` and `fmaxf` return the number when the other side is NaN
+  on SASS, in one instruction instead of four
+  (Zane Hambly, 2027-01-01)
+
 - #308: IR primitives. A backend claims the ones it has its own answer
   for, and every other backend gets a plain body, so they can all build
   the same code. Divide, `tanh`, `pow`, `expm1`, `log1p` and masked load

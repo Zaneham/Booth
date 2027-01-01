@@ -2134,13 +2134,16 @@ static void is_math(uint32_t idx, const bir_inst_t *I)
     case BIR_COS: {
         /* BIR lowerer pre-divides by 2π (AMD turns convention).
          * PTX sin/cos want radians — multiply back.
-         * Without this, sin(x/2π) instead of sin(x). Oops. */
-        union { float f; int32_t i; } pn;
-        pn.f = 6.2831853f; /* 2π */
-        uint16_t tn = new_vreg(NV_RF_F32);
-        nv_opnd_t t = mop_reg(NV_RF_F32, tn);
-        em1(NV_MUL_F32, t, a, mop_imm(pn.i));
-        a = t;
+         * Without this, sin(x/2π) instead of sin(x). Oops.
+         * mufu in SASS counts in turns already, so it gets left alone. */
+        if (S.nv->sass == 0) {
+            union { float f; int32_t i; } pn;
+            pn.f = 6.2831853f; /* 2π */
+            uint16_t tn = new_vreg(NV_RF_F32);
+            nv_opnd_t t = mop_reg(NV_RF_F32, tn);
+            em1(NV_MUL_F32, t, a, mop_imm(pn.i));
+            a = t;
+        }
         op = (I->op == BIR_SIN) ? NV_SIN_F32 : NV_COS_F32;
         break;
     }
