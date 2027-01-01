@@ -33,6 +33,7 @@ tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICM
 tri03 | src/triton/lower.c | case TN_CMP_NE: pred = BIR_FCMP_UNE; break; | case TN_CMP_NE: pred = BIR_FCMP_ONE; break; | iss191 | NaN != NaN comes out false in Triton
 tri04 | src/triton/lower.c | z=l_fill_val(L,node,isf?L->t_f32:L->t_i32); | z=l_fill_val(L,node,L->t_i32); | tri29 | a float tile is filled with integers
 tri05 | src/triton/lower.c | sv > 0 ? BIR_ICMP_SLT : BIR_ICMP_SGT | sv > 0 ? BIR_ICMP_SLE : BIR_ICMP_SGT | tri54 | a constant loop bound becomes inclusive
+tri06 | src/triton/sema.c | pfx = mbp; | pfx = 0; | iss520 | from triton import language forgets where it came from
 
 # ---- Passes ----
 
