@@ -60,6 +60,7 @@ gcn02 | src/amdgpu/isel.c | emit_minst(mw_gst[mw], 0, 3, ops, 0); | emit_minst(A
 gcn03 | src/amdgpu/isel.c | for (uint32_t k = 0; k + 1 < nops; k += 2) { | for (uint32_t k = 0; k + 1 < nops && k < 4; k += 2) { | iss322 | a phi only copies its first two values
 gcn04 | src/amdgpu/isel.c | emit0_0(AMD_S_BARRIER, 0); | (void)I; | bkd16 | __syncthreads waits for nobody
 gcn05 | src/amdgpu/isel.c | emit0_1(AMD_S_BARRIER_SIGNAL, mop_imm(-1)); | emit0_0(AMD_S_BARRIER, 0); | iss504 | RDNA 4 is given the barrier it dropped
+gcn06 | src/amdgpu/isel.c | (S.pl_sgpr & 3) == 0 | (S.pl_sgpr & 1) == 0 | iss482 | a four-register parameter load starts at s6
 enc01 | src/amdgpu/enc_tab.c | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x22, "s_and_not1_b32"    }, | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x14, "s_and_not1_b32"    }, | enc10 | GFX11 takes GFX10's opcode for the same mnemonic
 enc02 | src/amdgpu/encode.c | ((uint32_t)(hw_op & 0x7F) << 23) | ((uint32_t)(hw_op & 0x7F) << 22) | enc10,enc11 | SOP2 opcode field shifted one bit low
 enc03 | src/amdgpu/encode.c | (1u << 17) | (0u << 17) | enc12,asy01 | SMEM immediate-offset bit cleared, so the offset reads as a register

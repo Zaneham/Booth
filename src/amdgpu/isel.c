@@ -3940,13 +3940,12 @@ static void isel_phi(uint32_t idx, const bir_inst_t *I, int div)
     }
 }
 
-/* Load the 8 bytes of a kernel parameter at off into the SGPR pair sb.
- * A parameter 8 bytes above the last one, in the pair above it, makes
- * that load an s_load_dwordx4 that reads both, as ROCm does (#278). */
+/* Neighbouring parameters can share an s_load_dwordx4 only when the
+ * first SGPR is a multiple of four (MI300 §8.1, Table 38, SDATA). */
 static void kp_load(uint16_t sb, uint32_t off)
 {
     if (S.pl_ok && S.pl_blk == S.amd->num_mblocks &&
-        S.pl_sgpr + 2 == sb && S.pl_off + 8 == off) {
+        (S.pl_sgpr & 3) == 0 && S.pl_sgpr + 2 == sb && S.pl_off + 8 == off) {
         S.amd->minsts[S.pl_mi].op = AMD_S_LOAD_DWORDX4;
         S.pl_ok = 0;
         return;

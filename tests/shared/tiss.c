@@ -867,8 +867,7 @@ static void iss325(void)
 }
 TH_REG("iss", 325, "a byte is masked before it is read wider", iss325)
 
-/* Parameters 8 bytes apart, in SGPR pairs next to each other, share a load.
- * A wide load starts at any SGPR pair: in z the parameters start at s6. */
+/* In z the parameters start at s6, so only the last two can share a load. */
 static void iss278(void)
 {
     static const char *const cfg[] = { "-O0", "-O1", "-O2" };
@@ -899,8 +898,8 @@ static void iss278(void)
     CHNE(strstr(bout, "s_load_dwordx4 s[4:7], s[0:1], 0\n"), NULL);
     CHNE(strstr(bout, "s_load_dwordx4 s[8:11], s[0:1], 16\n"), NULL);
     CHNE(strstr(bout, "s_load_dwordx2 s[12:13], s[0:1], 32\n"), NULL);
-    CHNE(strstr(bout, "s_load_dwordx4 s[6:9], s[0:1], 0\n"), NULL);
-    CHNE(strstr(bout, "s_load_dwordx2 s[10:11], s[0:1], 16\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx2 s[6:7], s[0:1], 0\n"), NULL);
+    CHNE(strstr(bout, "s_load_dwordx4 s[8:11], s[0:1], 8\n"), NULL);
     CHEQ(th_run(BC_BIN " --amdgpu-bin --gfx942 build/iss278.cu -o build/iss278.hsaco",
                 bout, (int)sizeof bout), 0);
 
@@ -1814,7 +1813,7 @@ static int as_src(const char *text)
     return th_run(BC_BIN " asm build/iss444.s -o build/iss444.o", obuf, TH_BUFSZ);
 }
 
-static int as_trip(const char *src, const char *tgt)
+int as_trip(const char *src, const char *tgt)
 {
     static const char *const how[] = { "--amdgpu-bin", "--amdgpu" };
     static const char *const out[] = { "build/iss444.hsaco", "build/iss444c.s" };
@@ -1882,6 +1881,7 @@ static const struct { const char *text, *want; } as_errs[] = {
     { AS_T("gfx1100") "f:\nv_mov_b32 q1, v2\n", ":3: 'q1' is not a register" },
     { AS_T("gfx1100") "f:\nv_mov_b32 v256, v2\n", ":3: there is no register v256" },
     { AS_T("gfx1100") "f:\nv_mov_b32 v1\n", ":3: this takes 2 operands, found 1" },
+    { AS_T("gfx942") "f:\ns_load_dwordx4 s[6:9], s[0:1], 0\n", ":3: operand 1 has to start on a multiple of 4" },
     { AS_T("gfx1100") "f:\nv_mov_b32 v1, v2 frob\n", ":3: 'frob' is not a modifier" },
     { AS_T("gfx1100") "f:\ns_branch .L1\ns_endpgm\n", ":3: there is no .L1" },
     { AS_T("gfx1100") "f:\ns_endpgm\nf:\n", ":4: f is already a label" },

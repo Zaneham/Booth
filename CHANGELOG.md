@@ -175,13 +175,13 @@ Booth — Changelog
 - #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
   on doubles refuses for now (Zane Hambly, 2026-12-30)
 
-- #278: on AMD, two kernel parameters next to each other load with one
-  `s_load_dwordx4` instead of two `s_load_dwordx2`. In the 135 files of
-  `tests/*.cu` and `examples/*.cu` that build for gfx942, 549 parameter
-  loads become 350
+- #278: on AMD, two neighbouring kernel parameters can share one
+  `s_load_dwordx4` instead of two `s_load_dwordx2`
   (trxphxle, 2026-12-26)
 - #290: AVX2 dot products on the CPU with `-ffast-math`, `--cpu-base` to
   turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
+- #482: AMD uses aligned registers for wide kernel argument loads so
+  `kath asm` and `kath dump` can read them (trxphxle, 2027-01-01)
 - #504: `__syncthreads` works on RDNA 4, which signals a barrier and then waits
   for it (Zane Hambly, 2027-01-01)
 
