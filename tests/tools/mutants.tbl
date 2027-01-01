@@ -15,6 +15,7 @@ ppr02 | src/fe/preproc.c | if (pp->cond_depth > 0 && !pp->ovflw) { | if (pp->con
 sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (nargs == (int)vec_ctors[vi].lanes && !argvar) | cmp04 | make_float4 only takes the wrong number of arguments
 sem02 | src/fe/sema.c | while (arg && nargs < BC_MAX_ARGS) { | while (arg && nargs < 16) { | err05 | a call stops counting at sixteen arguments
 sem03 | src/fe/sema.c | S->warp_size = warp_size; | S->warp_size = warp_size > 32 ? 32 : warp_size; | wsz01 | a wave64 card is told its warps are 32 wide
+sem04 | src/fe/sema.c | if (!lit.uns && v <= INT32_MAX) return st_int(S); | if (!lit.uns && v <= UINT32_MAX) return st_int(S); | iss478 | a decimal past INT_MAX stays an int
 err01 | src/fe/bc_err.c | while (i < 5 && isdigit((unsigned char)line[i])) { | while (i < 4 && isdigit((unsigned char)line[i])) { | err09 | a five digit message number is cut to four
 
 # ---- Lowering ----
@@ -23,8 +24,8 @@ low01 | src/ir/bir_lower.c | case TOK_NE: return BIR_FCMP_UNE; | case TOK_NE: re
 low02 | src/ir/bir_lower.c | int opc = bin_op_code(op, fp, uns); | int opc = bin_op_code(op, fp, 0 * uns); | dif01 | compound assignment forgets it was unsigned
 low03 | src/ir/bir_lower.c | uint32_t cnd = cndv(L, cnd_n); | uint32_t cnd = lower_expr(L, cnd_n); | tyc24 | a condition is taken from one bit instead of compared with zero
 low04 | src/ir/bir_lower.c | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t); | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, bir_type_int(L->M, 8)); | tyc26 | case labels keep their own type instead of the switch's
-low05 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | dif04 | a constant above 2^63 is clamped
-low06 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | tyc25 | two big case labels collapse into one
+low05 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | dif04 | a constant above 2^63 is clamped
+low06 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | tyc25 | two big case labels collapse into one
 
 # ---- Triton ----
 
