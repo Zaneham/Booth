@@ -311,6 +311,7 @@ void lt_nvfad(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t neg);
 void lt_nvfmu(uint64_t *w, uint32_t d, uint32_t a, uint32_t b);
 void lt_nvffm(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t c);
 void lt_nvftp(uint64_t *w, uint32_t pd, uint32_t a, uint32_t b, uint32_t cmp);
+void lt_nvfmx(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t mx);
 void lt_nvfti(uint64_t *w, uint32_t pd, uint32_t a, uint32_t imm, uint32_t cmp);
 void lt_nvdad(uint64_t *w, uint32_t d, uint32_t a, uint32_t b, uint32_t neg);
 void lt_nvdmu(uint64_t *w, uint32_t d, uint32_t a, uint32_t b);

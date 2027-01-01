@@ -7935,3 +7935,35 @@ static void rpi420(void)
     PASS();
 }
 TH_REG("rpi", 420, "fmodf keeps its remainder on NVIDIA", rpi420)
+
+static void rpi430(void)
+{
+    static const char src[] = "__global__ void k(float *o, const float *a){ int i = threadIdx.x;\n"
+                              "  o[i] = sinf(a[i]) + cosf(a[i + 64]) + tanf(a[i + 128]); }\n";
+    const char *p = rpi_sass(src, "rpi430");
+
+    CHNE(p, NULL);
+    CHEQ(ecnt(p, "NV_SIN_F32"), 2);
+    CHEQ(ecnt(p, "NV_COS_F32"), 2);
+    CHEQ(ecnt(p, "3e22f983"), 3);
+    CHEQ(ecnt(p, "40c90fdb"), 0);
+    p = rpi_ptx(src, "rpi430b");
+    CHNE(p, NULL);
+    CHEQ(ecnt(p, "0f40C90FDB"), 4);
+    PASS();
+}
+TH_REG("rpi", 430, "mufu takes turns and PTX takes radians", rpi430)
+
+static void rpi431(void)
+{
+    const char *p = rpi_sass("__global__ void k(float *o, const float *a, const float *b){ int i = threadIdx.x;\n"
+                             "  o[i] = fminf(a[i], b[i]) + fmaxf(a[i + 64], b[i + 64]); }\n", "rpi431");
+
+    CHNE(p, NULL);
+    CHEQ(ecnt(p, "NV_MIN_F32"), 1);
+    CHEQ(ecnt(p, "NV_MAX_F32"), 1);
+    CHEQ(ecnt(p, "7209 "), 2);
+    CHEQ(ecnt(p, "7fc00000"), 0);
+    PASS();
+}
+TH_REG("rpi", 431, "min and max hand back the number, not the NaN", rpi431)
