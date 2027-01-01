@@ -373,6 +373,8 @@ Booth — Changelog
   the sign of the left one, which could give the wrong answer. `-1 < 1u` is
   false now, as in C
   (tlmreact, 2026-12-23)
+- #360: Triton accepts `float("inf")`, `float("-inf")` and `float("nan")`
+  (Hoo Kang Wei, 2026-12-26)
 - #361: Triton's `tl.zeros` and `tl.full` accept a list as the shape
   (Hoo Kang Wei, 2026-12-26)
 - #366: Triton kernels get their parameter types and constexpr values from the
