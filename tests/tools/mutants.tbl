@@ -29,9 +29,10 @@ low06 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return st
 # ---- Triton ----
 
 tri01 | src/triton/lower.c | M->blocks[idx].name = bir_add_string(M, name, (uint32_t)strlen(name)); | M->blocks[idx].name = 0; (void)name; | tri28 | blocks go back to being nameless
-tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri28 | loop bound becomes inclusive
+tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri52 | a run-time loop bound becomes inclusive
 tri03 | src/triton/lower.c | case TN_CMP_NE: pred = BIR_FCMP_UNE; break; | case TN_CMP_NE: pred = BIR_FCMP_ONE; break; | iss191 | NaN != NaN comes out false in Triton
 tri04 | src/triton/lower.c | z=l_fill_val(L,node,isf?L->t_f32:L->t_i32); | z=l_fill_val(L,node,L->t_i32); | tri29 | a float tile is filled with integers
+tri05 | src/triton/lower.c | sv > 0 ? BIR_ICMP_SLT : BIR_ICMP_SGT | sv > 0 ? BIR_ICMP_SLE : BIR_ICMP_SGT | tri54 | a constant loop bound becomes inclusive
 
 # ---- Passes ----
 

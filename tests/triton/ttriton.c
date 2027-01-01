@@ -1007,3 +1007,36 @@ static void tri50(void)
     PASS();
 }
 TH_REG("tri", 50, "mask= on 2-D tiles guards each element", tri50)
+
+static void tri54(void)
+{
+    /* range(0, 8, 2) has a constant step, so its test is one compare
+     * and no mask. The loop still visits 0, 2, 4 and 6. */
+    float c[8];
+    FILE *f;
+    int i, n = 0, rc;
+
+    rc = tt_run("--triton --ir tests/triton/kernels/tri_range_const.py");
+    CHEQ(rc, 0);
+    CHEQ(tt_cnt(obuf, "icmp slt i32 "), 1);
+    CHEQ(tt_cnt(obuf, "and i32 "), 0);
+    CHEQ(tt_cnt(obuf, "select i32 "), 0);
+    for (i = 0; i < 8; i++) c[i] = 0.0f;
+    f = fopen("build/tri54.bin", "wb");
+    CHECK(f != NULL);
+    fwrite(c, sizeof(float), 8, f);
+    fclose(f);
+    rc = tt_run("run tests/triton/kernels/tri_range_const.py fill_const --cpu --grid 1 --block 1 "
+                "io:build/tri54.bin");
+    f = fopen("build/tri54.bin", "rb");
+    CHECK(f != NULL);
+    CHEQ((int)fread(c, sizeof(float), 8, f), 8);
+    fclose(f);
+    for (i = 0; i < 8; i++) if (c[i] == 1.0f) n++;
+    CHEQX(n, 4);
+    for (i = 0; i < 8; i += 2) CHECK(c[i] == 1.0f);
+    for (i = 1; i < 8; i += 2) CHECK(c[i] == 0.0f);
+    CHEQ(rc, 0);
+    PASS();
+}
+TH_REG("tri", 54, "a constant-step loop test is one compare", tri54)

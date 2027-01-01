@@ -192,6 +192,8 @@ Booth — Changelog
 
 ### Frontend
 
+- #372: A Triton loop with a constant step tests its bound with one
+  compare (Torch4084, 2026-12-27)
 - #327: The front end skips host function bodies by matching braces and keeps
   their source text for `--cuda-host`. A C++ `main` with `try` or
   `std::cout` no longer stops the kernels beside it, and launches inside a
