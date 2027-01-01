@@ -2,6 +2,7 @@
 #include "backend.h"
 #include <stddef.h>
 #include <string.h>
+#include <math.h>
 #include <stdio.h>
 
 /* ---- Name Tables ---- */
@@ -839,6 +840,72 @@ int bir_global_is_bytes(const bir_module_t *M, uint32_t gi)
     uint32_t ci = BIR_VAL_INDEX(init);
     if (ci >= M->num_consts) return 0;
     return M->consts[ci].kind == BIR_CONST_BYTES;
+}
+
+static uint16_t f2h(double v)
+{
+    double   a = fabs(v);
+    uint32_t s = copysign(1.0, v) < 0.0 ? 0x8000u : 0u;
+    int      e;
+
+    if (v != v) return (uint16_t)(s | 0x7E00u);
+    if (a >= 65520.0) return (uint16_t)(s | 0x7C00u);
+    if (a < 6.103515625e-05) return (uint16_t)(s | (uint32_t)rint(a * 16777216.0));
+    (void)frexp(a, &e);
+    return (uint16_t)(s + ((uint32_t)(e + 13) << 10)
+                      + (uint32_t)rint(ldexp(a, 11 - e)));
+}
+
+static uint16_t f2bf(double v)
+{
+    float    f = (float)v;
+    uint32_t b;
+
+    memcpy(&b, &f, 4u);
+    if (v != v) return 0x7FC0u;
+    return (uint16_t)((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+}
+
+int bir_ginit(const bir_module_t *M, uint32_t gi, uint8_t *out, uint32_t sz)
+{
+    const bir_const_t *C;
+    uint32_t init, ci;
+
+    memset(out, 0, sz);
+    if (gi >= M->num_globals) return 1;
+    init = M->globals[gi].initializer;
+    if (init == BIR_VAL_NONE || !BIR_VAL_IS_CONST(init)) return 0;
+    ci = BIR_VAL_INDEX(init);
+    if (ci >= M->num_consts) return 1;
+    C = &M->consts[ci];
+
+    if (C->kind == BIR_CONST_BYTES) {
+        uint32_t off = C->d.bytes.off, len = C->d.bytes.len;
+
+        if (off >= M->string_len || len > M->string_len - off || len > sz)
+            return 1;
+        memcpy(out, &M->strings[off], len);
+        return 0;
+    }
+    if (C->kind == BIR_CONST_INT) {
+        if (sz > 8u) return 1;
+        memcpy(out, &C->d.ival, sz);
+        return 0;
+    }
+    if (C->kind != BIR_CONST_FLOAT) return 0;
+    if (sz == 8u) memcpy(out, &C->d.fval, 8u);
+    else if (sz == 4u) {
+        float f = (float)C->d.fval;
+
+        memcpy(out, &f, 4u);
+    } else if (sz == 2u) {
+        int      bf = C->type < M->num_types
+                   && M->types[C->type].kind == BIR_TYPE_BFLOAT;
+        uint16_t h = bf ? f2bf(C->d.fval) : f2h(C->d.fval);
+
+        memcpy(out, &h, 2u);
+    } else return 1;
+    return 0;
 }
 
 int bir_mang(const char *name, uint16_t tu, char *out, int size)

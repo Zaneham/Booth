@@ -45,6 +45,13 @@ static void bsand(lt_nbs_t *d, const lt_nbs_t *s)
     for (uint32_t i = 0; i < LT_NV_NBW; i++) d->w[i] &= s->w[i];
 }
 
+static void bsor(lt_nbs_t *d, const lt_nbs_t *s)
+{
+    assert(d != NULL && s != NULL);
+
+    for (uint32_t i = 0; i < LT_NV_NBW; i++) d->w[i] |= s->w[i];
+}
+
 static int bseq(const lt_nbs_t *a, const lt_nbs_t *b)
 {
     assert(a != NULL && b != NULL);
@@ -505,6 +512,16 @@ static int calm(const lt_ncf_t *c, uint32_t x, uint32_t h)
     return 0;
 }
 
+/* ---- Loop exits ---- */
+
+static int lone(const lt_ncf_t *c, uint32_t k)
+{
+    assert(c != NULL);
+    assert(k < c->nbb);
+
+    return c->tk[k] == (uint8_t)TEXIT && c->bs[k + 1u] - c->bs[k] == 1u;
+}
+
 static uint32_t lexit(const lt_ncf_t *c, uint32_t h)
 {
     uint32_t j = LT_NV_NOIX;
@@ -518,13 +535,80 @@ static uint32_t lexit(const lt_ncf_t *c, uint32_t h)
             uint32_t t = sof(c, x, e);
 
             if (t >= c->nbb || bshas(&c->lb[h], t)) continue;
-            if (c->tk[t] == (uint8_t)TEXIT && c->bs[t + 1u] - c->bs[t] == 1u)
-                continue;
+            if (lone(c, t)) continue;
             if (j == LT_NV_NOIX) j = t;
             else if (j != t) return LT_NV_BEXIT;
         }
     }
     return j;
+}
+
+static uint32_t flood(lt_ncf_t *c, uint32_t h, uint32_t j, int part)
+{
+    assert(c != NULL);
+    assert(h < c->nbb && j < c->nbb);
+
+    bsclr(&c->tmp);
+    for (uint32_t r = 0; r <= c->nbb; r++) {
+        uint32_t ch = 0u;
+
+        for (uint32_t x = 0; x < c->nbb; x++) {
+            if (!bshas(&c->lb[h], x) && !bshas(&c->tmp, x)) continue;
+            for (uint32_t e = 0; e < 2u; e++) {
+                uint32_t t = sof(c, x, e);
+
+                if (t >= c->nbb || t == j || lone(c, t)) continue;
+                if (bshas(&c->lb[h], t) || bshas(&c->tmp, t)) continue;
+                if (!bshas(&c->dom[t], h) || c->tk[t] == (uint8_t)TEXIT) {
+                    if (part != 0) continue;
+                    return LT_NV_NOIX;
+                }
+                bsadd(&c->tmp, t);
+                ch = 1u;
+            }
+        }
+        if (ch == 0u) break;
+    }
+    return bspop(&c->tmp);
+}
+
+static int meets(const lt_ncf_t *c, uint32_t h, uint32_t j)
+{
+    assert(c != NULL);
+    assert(h < c->nbb && j < c->nbb);
+
+    if (!reach(c, j) || bshas(&c->lb[h], j) || !bshas(&c->dom[j], h)) return 0;
+    if (c->idom[j] >= c->nbb || !bshas(&c->lb[h], c->idom[j])) return 0;
+    return nfwd(c, j) >= 2u;
+}
+
+static uint32_t ljoin(lt_ncf_t *c, uint32_t h)
+{
+    uint32_t best = LT_NV_BEXIT, bn = LT_NV_NOIX, bw = 0u;
+
+    assert(c != NULL);
+    assert(h < c->nbb);
+
+    for (uint32_t j = 0; j < c->nbb; j++) {
+        uint32_t n;
+
+        if (!meets(c, h, j)) continue;
+        n = flood(c, h, j, 0);
+        if (n < bn) { bn = n; best = j; }
+    }
+    if (best < c->nbb) {
+        (void)flood(c, h, best, 0);
+        return best;
+    }
+    for (uint32_t j = 0; j < c->nbb; j++) {
+        uint32_t w;
+
+        if (!meets(c, h, j)) continue;
+        w = nfwd(c, j);
+        if (w > bw) { bw = w; best = j; }
+    }
+    if (best < c->nbb) (void)flood(c, h, best, 1);
+    return best;
 }
 
 static int guard(const lt_ncf_t *c, uint32_t h, uint32_t j)
@@ -549,6 +633,8 @@ static lt_res_t lregn(lt_ncf_t *c, uint32_t h)
     assert(c != NULL);
     assert(h < c->nbb);
 
+    bsclr(&c->tmp);
+    if (j == LT_NV_BEXIT) j = ljoin(c, h);
     if (j == LT_NV_BEXIT)
         return LT_WHY(LT_W_NOJOIN, LT_EHOLE, NULL, c->bs[h], h, 0u);
     if (j == LT_NV_NOIX || guard(c, h, j)) return LT_OK;
@@ -559,6 +645,7 @@ static lt_res_t lregn(lt_ncf_t *c, uint32_t h)
         return LT_WHY(LT_W_NOJOIN, LT_EHOLE, NULL, c->bs[h], c->nrg,
                       LT_MAX_NVRG);
     c->body = c->lb[h];
+    bsor(&c->body, &c->tmp);
     return leaves(c, r);
 }
 
@@ -662,13 +749,6 @@ static int bsmeet(const lt_nbs_t *a, const lt_nbs_t *b)
     for (uint32_t i = 0; i < LT_NV_NBW; i++)
         if ((a->w[i] & b->w[i]) != 0ull) return 1;
     return 0;
-}
-
-static void bsor(lt_nbs_t *d, const lt_nbs_t *s)
-{
-    assert(d != NULL && s != NULL);
-
-    for (uint32_t i = 0; i < LT_NV_NBW; i++) d->w[i] |= s->w[i];
 }
 
 static int calls(const lt_ncf_t *c, uint32_t r)

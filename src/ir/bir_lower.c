@@ -95,6 +95,7 @@
 #define MAX_LCX         1024
 
 enum { MT_OFF, MT_SIG, MT_BODY };
+enum { FD_NONE, FD_NODE, FD_CON, FD_BAD };
 
 /* ---- Internal Types ---- */
 
@@ -126,6 +127,8 @@ typedef struct {
     uint8_t     nbase;
     uint8_t     bopq;
     uint8_t     fwd;
+    uint8_t     fdk[MAX_FIELDS];
+    uint32_t    fdv[MAX_FIELDS];
 } struct_def_t;
 
 typedef struct {
@@ -2293,6 +2296,7 @@ static int tguess(const binding_t *nb, int ntp);
 static int tmang(lower_t *L, const char *cname, int slot,
                  char *out, size_t oz);
 static uint32_t tpeel(const lower_t *L, uint32_t t, int dep);
+static uint32_t adcay(lower_t *L, uint32_t t);
 static int cfold(lower_t *L, uint32_t node, cval_t *out);
 static uint32_t pdfn(const lower_t *L, uint32_t p);
 static int cfrun(lower_t *L, uint32_t st, cval_t *out, int *don);
@@ -4585,6 +4589,39 @@ static int icmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
     return lw == rw ? lu || ru : lw > rw ? lu : ru;
 }
 
+static int fexct(lower_t *L, uint32_t *v, uint32_t t)
+{
+    uint32_t c = BIR_VAL_INDEX(*v);
+    double   d;
+
+    if (!BIR_VAL_IS_CONST(*v) || c >= L->M->num_consts
+        || L->M->consts[c].kind != BIR_CONST_FLOAT
+        || L->M->types[t].width != 32) return 0;
+    d = L->M->consts[c].d.fval;
+    if ((double)(float)d != d) return 0;
+    *v = BIR_MAKE_CONST(bir_const_float(L->M, t, d));
+    return 1;
+}
+
+static int fcmet(lower_t *L, uint32_t *l, uint32_t ln, uint32_t *r, uint32_t rn)
+{
+    uint32_t lt = ref_type(L, *l), rt = ref_type(L, *r);
+    int lf = is_float_type(L, lt), rf = is_float_type(L, rt);
+
+    if (!lf && !rf) return 0;
+    if (lf && rf) {
+        if (L->M->types[lt].width < L->M->types[rt].width) {
+            if (!fexct(L, r, lt)) *l = coerce_to(L, *l, rt, 0);
+        } else if (L->M->types[rt].width < L->M->types[lt].width) {
+            if (!fexct(L, l, rt)) *r = coerce_to(L, *r, lt, 0);
+        }
+        return 1;
+    }
+    if (lf) *r = coerce_to(L, *r, lt, node_is_unsigned(L, rn));
+    else    *l = coerce_to(L, *l, rt, node_is_unsigned(L, ln));
+    return 1;
+}
+
 static uint32_t bin_vu(lower_t *L, uint32_t node, int op, int uns,
                        uint32_t lhs, uint32_t lhs_n,
                        uint32_t rhs, uint32_t rhs_n)
@@ -4968,6 +5005,7 @@ static uint32_t mkstr(lower_t *L, uint32_t node, const char *bytes,
         G->cuda_flags = CUDA_CONSTANT;
         G->addrspace = BIR_AS_CONSTANT;
         G->is_const = 1;
+        G->fixed = 1;
         G->tu = BIR_TU_EXT;
     }
 
@@ -5683,6 +5721,106 @@ static int cgobj(const lower_t *L, uint32_t obj)
         }
     }
     return 1;
+}
+
+/* ---- Memcpy ---- */
+
+static uint32_t mcaln(const lower_t *L, uint32_t p, uint8_t *as)
+{
+    uint32_t t = ref_type(L, p), a = 0u;
+
+    *as = 0;
+    if (t < L->M->num_types && L->M->types[t].kind == BIR_TYPE_PTR) {
+        *as = L->M->types[t].addrspace;
+        a = bir_balg(L->M, L->M->types[t].inner, 8u);
+    }
+    if (a == 0u || (a & (a - 1u)) != 0u) return 1u;
+    return a > 8u ? 8u : a;
+}
+
+static uint32_t mcadr(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                      uint32_t w)
+{
+    uint32_t it = bir_type_int(L->M, (int)(w * 8u));
+    uint32_t g = emit(L, BIR_GEP, bir_type_ptr(L->M, it, as), 2, 0);
+
+    set_op(L, g, 0, p);
+    set_op(L, g, 1, BIR_MAKE_CONST(bir_const_int(L->M,
+                        bir_type_int(L->M, 32), off / w)));
+    return BIR_MAKE_VAL(g);
+}
+
+static uint32_t mcop1(lower_t *L, uint16_t op, uint32_t w, uint32_t v)
+{
+    uint32_t r = emit(L, op, bir_type_int(L->M, (int)(w * 8u)), 1, 0);
+
+    set_op(L, r, 0, v);
+    return BIR_MAKE_VAL(r);
+}
+
+static uint32_t mcop2(lower_t *L, uint16_t op, uint32_t w, uint32_t a,
+                      uint32_t b)
+{
+    uint32_t r = emit(L, op, bir_type_int(L->M, (int)(w * 8u)), 2, 0);
+
+    set_op(L, r, 0, a);
+    set_op(L, r, 1, b);
+    return BIR_MAKE_VAL(r);
+}
+
+static uint32_t mcsh(lower_t *L, uint32_t w, uint32_t k)
+{
+    return BIR_MAKE_CONST(bir_const_int(L->M,
+               bir_type_int(L->M, (int)(w * 8u)), k * 8u));
+}
+
+static uint32_t mcld(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                     uint32_t w, uint32_t al)
+{
+    uint32_t s = al < w ? al : w, v = BIR_VAL_NONE;
+
+    for (uint32_t k = 0; k < w; k += s) {
+        uint32_t t = mcop1(L, BIR_LOAD, s, mcadr(L, p, as, off + k, s));
+
+        if (s != w) t = mcop1(L, BIR_ZEXT, w, t);
+        if (k != 0u) t = mcop2(L, BIR_SHL, w, t, mcsh(L, w, k));
+        v = (k == 0u) ? t : mcop2(L, BIR_OR, w, v, t);
+    }
+    return v;
+}
+
+static void mcst(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
+                 uint32_t w, uint32_t al, uint32_t v)
+{
+    uint32_t s = al < w ? al : w;
+
+    for (uint32_t k = 0; k < w; k += s) {
+        uint32_t t = v, a, r;
+
+        if (k != 0u) t = mcop2(L, BIR_LSHR, w, t, mcsh(L, w, k));
+        if (s != w) t = mcop1(L, BIR_TRUNC, s, t);
+        a = mcadr(L, p, as, off + k, s);
+        r = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
+        set_op(L, r, 0, t);
+        set_op(L, r, 1, a);
+    }
+}
+
+/* A misaligned load faults on the GPU, so each side is only touched in
+ * pieces as wide as its own alignment. */
+static void mccpy(lower_t *L, uint32_t dp, uint32_t sp, uint32_t n)
+{
+    uint8_t  das, sas;
+    uint32_t da = mcaln(L, dp, &das), sa = mcaln(L, sp, &sas);
+    uint32_t top = da > sa ? da : sa, off = 0u;
+
+    while (off < n) {
+        uint32_t w = top;
+
+        while (w > n - off) w >>= 1;
+        mcst(L, dp, das, off, w, da, mcld(L, sp, sas, off, w, sa));
+        off += w;
+    }
 }
 
 static uint32_t prntf(lower_t *L, uint32_t node, uint32_t callee_n)
@@ -6640,20 +6778,15 @@ static uint32_t vprmt(lower_t *L, uint32_t x, uint32_t y, uint32_t s)
 {
     uint32_t b[4];
     for (int i = 0; i < 4; i++) {
-        uint32_t nb  = wbin(L, BIR_AND, wbin(L, BIR_LSHR, s, vki(L, 4 * i)),
-                            vki(L, 15));
-        uint32_t idx = wbin(L, BIR_AND, nb, vki(L, 7));
+        uint32_t idx = wbin(L, BIR_AND, wbin(L, BIR_LSHR, s, vki(L, 4 * i)),
+                            vki(L, 7));
         uint32_t src = vsel(L, vcmp(L, BIR_ICMP_ULT, idx, vki(L, 4)), x, y);
-        uint32_t byt = wbin(L, BIR_AND,
-                            wbin(L, BIR_LSHR, src,
-                                 wbin(L, BIR_SHL,
-                                      wbin(L, BIR_AND, idx, vki(L, 3)),
-                                      vki(L, 3))),
-                            vki(L, 255));
-        uint32_t rep = vsel(L, vcmp(L, BIR_ICMP_UGE, byt, vki(L, 128)),
-                            vki(L, 255), vki(L, 0));
-        b[i] = vsel(L, vcmp(L, BIR_ICMP_NE, wbin(L, BIR_AND, nb, vki(L, 8)),
-                            vki(L, 0)), rep, byt);
+        b[i] = wbin(L, BIR_AND,
+                    wbin(L, BIR_LSHR, src,
+                         wbin(L, BIR_SHL,
+                              wbin(L, BIR_AND, idx, vki(L, 3)),
+                              vki(L, 3))),
+                    vki(L, 255));
     }
     return vpack(L, b);
 }
@@ -7792,6 +7925,42 @@ static uint32_t brto(lower_t *L, uint32_t b)
     return j;
 }
 
+/* ---- Struct ?: ---- */
+
+/* One side of a ?: can be a struct and the other a pointer to one. Copying
+ * both to locals makes them both pointers. */
+static uint32_t tslot(lower_t *L, uint32_t thn_n, uint32_t els_n,
+                      uint32_t tv, uint32_t ev)
+{
+    uint32_t tt = ref_type(L, tv), et = ref_type(L, ev), st;
+
+    if (tt == et) return 0;
+    st = is_ptr_type(L, tt) ? ptr_inner(L, tt) : tt;
+    if (!aggt(L, st)) return 0;
+    if (st != (is_ptr_type(L, et) ? ptr_inner(L, et) : et)) return 0;
+    if (arg_type(L, thn_n) != st && arg_type(L, els_n) != st) return 0;
+    return st;
+}
+
+static uint32_t tcopy(lower_t *L, uint32_t v, uint32_t st, uint32_t n)
+{
+    uint32_t sl, sv;
+
+    sl = BIR_MAKE_VAL(emalc(L, BIR_ALLOCA,
+                            bir_type_ptr(L->M, st, BIR_AS_PRIVATE), 0));
+    if (is_ptr_type(L, ref_type(L, v)))
+        return acpy(L, n, sl, v, st) ? sl : BIR_VAL_NONE;
+    sv = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
+    set_op(L, sv, 0, v);
+    set_op(L, sv, 1, sl);
+    return sl;
+}
+
+static uint32_t tfit(lower_t *L, uint32_t v, uint32_t t, uint32_t n)
+{
+    return t && aggt(L, t) ? tcopy(L, v, t, n) : tarm(L, v, t, n);
+}
+
 /* The first arm's block is already terminated when the second arm's type is
  * known, so its conversion gets a new block and br is pointed at that. */
 static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
@@ -7801,7 +7970,7 @@ static uint32_t tconv(lower_t *L, uint32_t v, uint32_t t, uint32_t n,
 
     set_op(L, br, 0, b);
     set_block(L, b);
-    v = tarm(L, v, t, n);
+    v = tfit(L, v, t, n);
     brto(L, jb);
     return v;
 }
@@ -7835,8 +8004,9 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
     ev = lower_expr(L, els_n);
     if (!block_terminated(L)) {
         if (tr && tv != BIR_VAL_NONE && ev != BIR_VAL_NONE) {
-            ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
-            ev = tarm(L, ev, ct, els_n);
+            ct = tslot(L, thn_n, els_n, tv, ev);
+            if (!ct) ct = tcom(L, ref_type(L, tv), ref_type(L, ev));
+            ev = tfit(L, ev, ct, els_n);
         }
         brto(L, jb);
         ep = L->cur_block;
@@ -7852,8 +8022,7 @@ static uint32_t tbrnc(lower_t *L, uint32_t cnd_n, uint32_t thn_n,
         emit(L, BIR_UNREACHABLE, vd, 0, 0);
         return BIR_VAL_NONE;
     }
-    if (!tr) return ev;
-    if (!er) return tv;
+    if (!tr || !er) return tr ? tv : ev;
     if (tv == BIR_VAL_NONE || ev == BIR_VAL_NONE) return BIR_VAL_NONE;
 
     rt = ref_type(L, tv);
@@ -8235,7 +8404,6 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         if (is_cmp_tok(op)) {
             uint32_t lhs = lower_expr(L, lhs_n);
             uint32_t rhs = lower_expr(L, rhs_n);
-            uint32_t lt  = ref_type(L, lhs);
             uint32_t ls  = stof(L, lhs, lhs_n);
             uint32_t rs  = stof(L, rhs, rhs_n);
             int fp;
@@ -8243,9 +8411,9 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             if (ls || rs)
                 return aggop(L, node, op, lhs, ls, rhs, rs);
 
-            fp = is_float_type(L, lt);
+            fp = fcmet(L, &lhs, lhs_n, &rhs, rhs_n);
             uint32_t t1  = bir_type_int(L->M, 1);
-            int uns      = icmet(L, &lhs, lhs_n, &rhs, rhs_n);
+            int uns      = fp ? 0 : icmet(L, &lhs, lhs_n, &rhs, rhs_n);
             int pred     = cmp_pred(op, fp, uns);
             uint32_t inst = emit(L, fp ? BIR_FCMP : BIR_ICMP,
                                  t1, 2, (uint8_t)pred);
@@ -8534,6 +8702,11 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
         tv = tarm(L, tv, rt, then_n);
         ev = tarm(L, ev, rt, else_n);
+        rt = tslot(L, then_n, else_n, tv, ev);
+        if (rt) {
+            tv = tcopy(L, tv, rt, then_n);
+            ev = tcopy(L, ev, rt, else_n);
+        }
         rt = ref_type(L, tv);
 
         uint32_t inst = emit(L, BIR_SELECT, rt, 3, 0);
@@ -9542,7 +9715,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         if (strcmp(cname, "memcpy") == 0) {
             uint32_t an = ND(L, callee_n)->next_sibling;
             uint32_t dp = lower_expr(L, an);
-            uint32_t sp, nv, off = 0;
+            uint32_t sp, nv;
             int64_t n64;
             an = an ? ND(L, an)->next_sibling : 0;
             sp = lower_expr(L, an);
@@ -9559,32 +9732,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 lower_error(L, node, BC_E143, cname);
                 return BIR_VAL_NONE;
             }
-            uint8_t das = 0, sas = 0;
-            {
-                uint32_t dt = ref_type(L, dp), st2 = ref_type(L, sp);
-                if (dt < L->M->num_types) das = L->M->types[dt].addrspace;
-                if (st2 < L->M->num_types) sas = L->M->types[st2].addrspace;
-            }
-            while (off < (uint32_t)n64) {
-                uint32_t left = (uint32_t)n64 - off;
-                uint32_t w = left >= 8 ? 8 : (left >= 4 ? 4 : (left >= 2 ? 2 : 1));
-                uint32_t it = bir_type_int(L->M, (int)(w * 8u));
-                uint32_t spt = bir_type_ptr(L->M, it, sas);
-                uint32_t dpt = bir_type_ptr(L->M, it, das);
-                uint32_t ci = BIR_MAKE_CONST(bir_const_int(L->M,
-                                  bir_type_int(L->M, 32), off / w));
-                uint32_t sg, dg, ld, sv;
-                sg = emit(L, BIR_GEP, spt, 2, 0);
-                set_op(L, sg, 0, sp); set_op(L, sg, 1, ci);
-                dg = emit(L, BIR_GEP, dpt, 2, 0);
-                set_op(L, dg, 0, dp); set_op(L, dg, 1, ci);
-                ld = emit(L, BIR_LOAD, it, 1, 0);
-                set_op(L, ld, 0, BIR_MAKE_VAL(sg));
-                sv = emit(L, BIR_STORE, bir_type_void(L->M), 2, 0);
-                set_op(L, sv, 0, BIR_MAKE_VAL(ld));
-                set_op(L, sv, 1, BIR_MAKE_VAL(dg));
-                off += w;
-            }
+            mccpy(L, dp, sp, (uint32_t)n64);
             return dp;
         }
 
@@ -10771,6 +10919,9 @@ static uint32_t azero(lower_t *L, uint32_t ty)
     return BIR_MAKE_CONST(bir_const_int(L->M, ty, 0));
 }
 
+static int fdput(lower_t *L, uint32_t node, uint32_t base,
+                 const struct_def_t *sd, int f, int depth);
+
 static int zfill(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
                  int depth)
 {
@@ -10799,9 +10950,13 @@ static int zfill(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
         }
         sd = &L->structs[si];
         nf = sd->uni ? (sd->num_fields > 0) : sd->num_fields;
-        for (int f = 0; f < nf; f++)
-            if (!zfill(L, node, agep(L, base, sd->field_types[f], f),
-                       sd->field_types[f], depth + 1)) return 0;
+        for (int f = 0; f < nf; f++) {
+            uint32_t g = agep(L, base, sd->field_types[f], f);
+
+            if (!(sd->fdk[f] ? fdput(L, node, g, sd, f, depth)
+                             : zfill(L, node, g, sd->field_types[f],
+                                     depth + 1))) return 0;
+        }
         return 1;
     }
     if (!scalr(L, ty) && !is_ptr_type(L, ty)) {
@@ -10856,9 +11011,14 @@ static int amemb(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
         }
         sd = &L->structs[si];
         nf = sd->uni ? (sd->num_fields > 0) : sd->num_fields;
-        for (int f = 0; f < nf; f++)
-            if (!awalk(L, node, agep(L, base, sd->field_types[f], f),
-                       sd->field_types[f], cur, depth + 1, nm)) return 0;
+        for (int f = 0; f < nf; f++) {
+            uint32_t g = agep(L, base, sd->field_types[f], f);
+
+            if (!(!*cur && sd->fdk[f]
+                  ? fdput(L, node, g, sd, f, depth)
+                  : awalk(L, node, g, sd->field_types[f], cur,
+                          depth + 1, nm))) return 0;
+        }
         return 1;
     }
     lower_error(L, node, BC_E661, "an aggregate Booth cannot take apart");
@@ -10904,6 +11064,70 @@ static int ainit(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
     if (cur) {
         lower_error(L, node, BC_E660, nm);
         return 0;
+    }
+    return 1;
+}
+
+/* ---- Member defaults ---- */
+
+static int fdput(lower_t *L, uint32_t node, uint32_t base,
+                 const struct_def_t *sd, int f, int depth)
+{
+    uint32_t v = sd->fdv[f], ty = sd->field_types[f];
+
+    if (sd->fdk[f] == FD_BAD) {
+        lower_error(L, node, BC_E661,
+                    "a member default Booth cannot fold to a constant");
+        return 0;
+    }
+    if (sd->fdk[f] == FD_NODE && ND(L, v)->type == AST_INIT_LIST)
+        return ainit(L, node, base, ty, v, depth + 1, sd->field_names[f]);
+    if (sd->fdk[f] == FD_NODE) v = stfit(L, lower_expr(L, v), ty, v);
+    astor(L, v, base);
+    return 1;
+}
+
+static int fdhas(const lower_t *L, uint32_t ty, int depth)
+{
+    int si;
+
+    KA_GUARD(g, AI_NEST);
+    while (g-- && ty < L->M->num_types
+           && L->M->types[ty].kind == BIR_TYPE_ARRAY)
+        ty = L->M->types[ty].inner;
+    if (depth > AI_NEST || ty >= L->M->num_types) return 0;
+    if (L->M->types[ty].kind != BIR_TYPE_STRUCT) return 0;
+    si = sfind(L, ty);
+    if (si < 0) return 0;
+    for (int f = 0; f < L->structs[si].num_fields; f++)
+        if (L->structs[si].fdk[f]
+            || fdhas(L, L->structs[si].field_types[f], depth + 1)) return 1;
+    return 0;
+}
+
+static int fdini(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
+                 int depth)
+{
+    const struct_def_t *sd;
+
+    if (!fdhas(L, ty, depth)) return 1;
+    if (L->M->types[ty].kind == BIR_TYPE_ARRAY) {
+        uint32_t et = L->M->types[ty].inner, n = L->M->types[ty].count;
+
+        for (uint32_t i = 0; i < n; i++)
+            if (!fdini(L, node, agep(L, base, et, (int64_t)i), et, depth + 1))
+                return 0;
+        return 1;
+    }
+    sd = &L->structs[sfind(L, ty)];
+    for (int f = 0; f < sd->num_fields; f++) {
+        uint32_t ft = sd->field_types[f];
+
+        if (!sd->fdk[f] && !fdhas(L, ft, depth + 1)) continue;
+        if (!(sd->fdk[f]
+              ? fdput(L, node, agep(L, base, ft, f), sd, f, depth)
+              : fdini(L, node, agep(L, base, ft, f), ft, depth + 1)))
+            return 0;
     }
     return 1;
 }
@@ -11089,6 +11313,9 @@ static void lower_var_decl(lower_t *L, uint32_t node)
         if (next && ND(L, next)->type == AST_INIT_LIST) {
             L->nzst = 0;
             ainit(L, node, BIR_MAKE_VAL(alloca), arr_t, next, 0, name);
+        } else if (!next || ND(L, next)->type == AST_NONE) {
+            L->nzst = 0;
+            fdini(L, node, BIR_MAKE_VAL(alloca), arr_t, 0);
         }
         return;
     }
@@ -11140,6 +11367,9 @@ static void lower_var_decl(lower_t *L, uint32_t node)
             set_op(L, st, 0, init_v);
             set_op(L, st, 1, BIR_MAKE_VAL(alloca));
         }
+    } else {
+        L->nzst = 0;
+        fdini(L, node, BIR_MAKE_VAL(alloca), elem_t, 0);
     }
 }
 
@@ -12124,8 +12354,11 @@ static void lfbody(lower_t *L, uint32_t func_def,
                 snprintf(t->name, sizeof(t->name), "%s", tn);
                 t->is_type = 1;
                 t->type = b->pk_t[k];
-                param_types[np] = rtype(L, pt_type_n, pdepth, p_cuda);
-                pbase[np] = param_types[np];
+                pbase[np] = adcay(L, rtype(L, pt_type_n, pdepth, p_cuda));
+                param_types[np] = pbase[np];
+                if (aggt(L, pbase[np]) && !(cuda_flags & CUDA_GLOBAL))
+                    param_types[np] = bir_type_ptr(L->M, pbase[np],
+                                                   BIR_AS_PRIVATE);
                 L->nbindings = svb;
                 pk_nm(L->pnms[np], sizeof(L->pnms[0]), base, k);
                 np++;
@@ -12456,6 +12689,44 @@ static void sdbas(lower_t *L, struct_def_t *sd, uint32_t name_n)
     }
 }
 
+static int litok(const lower_t *L, uint32_t n, int depth)
+{
+    uint32_t c;
+
+    if (depth > AI_NEST) return 0;
+    switch (ND(L, n)->type) {
+    case AST_INT_LIT: case AST_FLOAT_LIT: case AST_CHAR_LIT:
+    case AST_BOOL_LIT: case AST_NULL_LIT:
+        return 1;
+    case AST_INIT_LIST: case AST_UNARY_PREFIX: case AST_BINARY:
+    case AST_PAREN:
+        break;
+    default:
+        return 0;
+    }
+    for (c = ND(L, n)->first_child; c; c = ND(L, c)->next_sibling)
+        if (!litok(L, c, depth + 1)) return 0;
+    return 1;
+}
+
+static void fdset(lower_t *L, struct_def_t *sd, int f, uint32_t n)
+{
+    uint32_t e = n, ty = sd->field_types[f];
+    cval_t v;
+
+    if (!n || ND(L, n)->type == AST_NONE) return;
+    sd->fdk[f] = FD_NODE;
+    sd->fdv[f] = n;
+    if (litok(L, n, 0)) return;
+    if (ND(L, e)->type == AST_INIT_LIST && scalr(L, ty)
+        && ND(L, e)->first_child && !ND(L, ND(L, e)->first_child)->next_sibling)
+        e = ND(L, e)->first_child;
+    sd->fdk[f] = FD_BAD;
+    if (!scalr(L, ty) || !cfsc(L, e, &v) || v.fnd || !ccvt(L, &v, ty)) return;
+    sd->fdk[f] = FD_CON;
+    sd->fdv[f] = sdemv(L, &v, ty);
+}
+
 static void collect_struct(lower_t *L, uint32_t node)
 {
     if (L->nstructs >= MAX_STRUCTS) {
@@ -12607,16 +12878,7 @@ static void collect_struct(lower_t *L, uint32_t node)
                          sizeof(sd->field_names[0]));
                 sd->num_fields++;
 
-                /* Additional idents in the same var_decl */
-                while (extra && ND(L, extra)->type == AST_IDENT) {
-                    if (sd->num_fields >= MAX_FIELDS) { over = 1; break; }
-                    sd->field_types[sd->num_fields] = ft;
-                    sd->falgn[sd->num_fields] = (uint16_t)fa;
-                    get_text(L, extra, sd->field_names[sd->num_fields],
-                             sizeof(sd->field_names[0]));
-                    sd->num_fields++;
-                    extra = ND(L, extra)->next_sibling;
-                }
+                fdset(L, sd, sd->num_fields - 1, extra);
 
                 /* Check for chained var_decl siblings (different types).
                  * Each has its own type_spec — resolve it, or we'd
@@ -12652,6 +12914,7 @@ static void collect_struct(lower_t *L, uint32_t node)
                         get_text(L, cfn, sd->field_names[sd->num_fields],
                                  sizeof(sd->field_names[0]));
                         sd->num_fields++;
+                        fdset(L, sd, sd->num_fields - 1, caft);
                     }
                     member = chain; /* advance past chained */
                     chain = ND(L, chain)->next_sibling;
@@ -12938,6 +13201,132 @@ static void ucoll(lower_t *L, uint32_t root)
     }
 }
 
+/* ---- Global starting values ---- */
+
+#define GI_DEEP 16
+#define GI_MAXB 65536u
+
+static uint8_t GIB[GI_MAXB];
+
+typedef struct {
+    uint32_t ty, off, cur, ix;
+    int      own;
+} gifr_t;
+
+static int ginum(const lower_t *L, uint32_t list)
+{
+    int n = 0;
+
+    for (uint32_t c = ND(L, list)->first_child; c; c = ND(L, c)->next_sibling)
+        n++;
+    return n;
+}
+
+static int gielt(const lower_t *L, const gifr_t *f, uint32_t *et,
+                 uint32_t *off)
+{
+    const bir_type_t *T = &L->M->types[f->ty];
+    uint32_t o = f->off;
+
+    if (T->kind == BIR_TYPE_ARRAY || T->kind == BIR_TYPE_VECTOR) {
+        uint32_t n = T->kind == BIR_TYPE_ARRAY ? T->count : T->width;
+
+        if (f->ix >= n) return 0;
+        *et  = T->inner;
+        *off = o + f->ix * bir_bsz(L->M, T->inner, 8u);
+        return 1;
+    }
+    if (T->uni ? f->ix > 0u : f->ix >= T->num_fields) return 0;
+    for (uint32_t k = 0; k <= f->ix; k++) {
+        uint32_t ft = L->M->type_fields[T->count + k];
+        uint32_t a  = bir_balg(L->M, ft, 8u);
+
+        if (a == 0u) return 0;
+        o = f->off + ((o - f->off + a - 1u) & ~(a - 1u));
+        *et  = ft;
+        *off = o;
+        o += bir_bsz(L->M, ft, 8u);
+    }
+    return 1;
+}
+
+static int giput(lower_t *L, uint32_t ty, uint32_t off, uint32_t n)
+{
+    const bir_type_t *T = &L->M->types[ty];
+    uint32_t w = bir_bsz(L->M, ty, 8u);
+    cval_t   v;
+    int64_t  b;
+
+    if (!cfsc(L, n, &v) || v.fnd) return 0;
+    if (w == 0u || w > 8u || off > GI_MAXB - w) return 0;
+    if (T->kind == BIR_TYPE_INT) {
+        b = v.isf ? (int64_t)v.fval : v.ival;
+        if (T->width == 1u) b = v.isf ? v.fval != 0.0 : v.ival != 0;
+    } else if (T->kind == BIR_TYPE_FLOAT && T->width >= 32u) {
+        double d = v.isf ? v.fval : (double)v.ival;
+        float  f = (float)d;
+
+        b = 0;
+        if (w == 4u) memcpy(&b, &f, 4u);
+        else memcpy(&b, &d, 8u);
+    } else return 0;
+    memcpy(GIB + off, &b, w);
+    return 1;
+}
+
+static uint32_t gipk(lower_t *L, uint32_t ty, uint32_t in)
+{
+    gifr_t   st[GI_DEEP];
+    uint32_t sz = bir_bsz(L->M, ty, 8u);
+    int      sp = 1;
+
+    if (sz == 0u || sz > GI_MAXB) return BIR_VAL_NONE;
+    memset(GIB, 0, sz);
+    if (ND(L, in)->type != AST_INIT_LIST) {
+        cval_t v;
+
+        if (!cfsc(L, in, &v) || v.fnd || !scalr(L, ty)) return BIR_VAL_NONE;
+        if (L->M->types[ty].kind == BIR_TYPE_INT) {
+            if (L->M->types[ty].width == 1u)
+                v.ival = v.isf ? v.fval != 0.0 : v.ival != 0;
+            else if (v.isf) v.ival = (int64_t)v.fval;
+            return BIR_MAKE_CONST(bir_const_int(L->M, ty, v.ival));
+        }
+        return BIR_MAKE_CONST(bir_const_float(L->M, ty,
+                   v.isf ? v.fval : (double)v.ival));
+    }
+    st[0] = (gifr_t){ ty, 0u, ND(L, in)->first_child, 0u, 1 };
+    KA_GUARD(g, 1 << 20);
+    while (sp > 0 && g--) {
+        gifr_t  *f = &st[sp - 1];
+        uint32_t et = 0u, off = 0u, c = f->cur;
+        int      agg, list;
+
+        if (c == 0u || !(scalr(L, f->ty) ? f->ix == 0u
+                                         : gielt(L, f, &et, &off))) {
+            if (c != 0u && f->own) return BIR_VAL_NONE;
+            if (--sp > 0 && !f->own) st[sp - 1].cur = c;
+            continue;
+        }
+        if (scalr(L, f->ty)) { et = f->ty; off = f->off; }
+        agg  = !scalr(L, et);
+        list = ND(L, c)->type == AST_INIT_LIST;
+        f->ix++;
+        if (agg || list) {
+            if (sp >= GI_DEEP) return BIR_VAL_NONE;
+            if (list) f->cur = ND(L, c)->next_sibling;
+            st[sp++] = (gifr_t){ et, off,
+                                 list ? ND(L, c)->first_child : c, 0u, list };
+            continue;
+        }
+        if (!giput(L, et, off, c)) return BIR_VAL_NONE;
+        f->cur = ND(L, c)->next_sibling;
+    }
+    if (sp != 0) return BIR_VAL_NONE;
+    return BIR_MAKE_CONST(bir_const_bytes(L->M, ty,
+               bir_add_string(L->M, (const char *)GIB, sz), sz));
+}
+
 static void collect_global_var(lower_t *L, uint32_t node)
 {
     uint16_t cuda = ND(L, node)->cuda_flags;
@@ -12977,6 +13366,8 @@ static void collect_global_var(lower_t *L, uint32_t node)
         elem_t = bir_type_array(L->M, elem_t, dims[d]);
     if (ndcl < 0 && (cuda & CUDA_SHARED))
         elem_t = bir_type_array(L->M, elem_t, 0);
+    else if (ndcl < 0 && next && ND(L, next)->type == AST_INIT_LIST)
+        elem_t = bir_type_array(L->M, elem_t, (uint32_t)ginum(L, next));
 
     uint16_t glnk = BIR_TU_EXT;
     if (L->tu != BIR_TU_EXT && (ND(L, node)->qualifiers & QUAL_STATIC)) {
@@ -13007,24 +13398,15 @@ static void collect_global_var(lower_t *L, uint32_t node)
     G->type = elem_t;
     G->tu = glnk;
     G->initializer = BIR_VAL_NONE;
-    {
-        uint32_t ic = next;
-        if (ic && ND(L, ic)->type == AST_INT_LIT) {
-            int64_t v = parse_int_text(L->src + ND(L, ic)->d.text.offset,
-                                       (int)ND(L, ic)->d.text.len);
-            G->initializer = BIR_MAKE_CONST(
-                bir_const_int(L->M, bir_type_int(L->M, 32), v));
-        } else if (ic && ND(L, ic)->type == AST_FLOAT_LIT) {
-            int is_f32;
-            double v = parse_float_text(L->src + ND(L, ic)->d.text.offset,
-                                        (int)ND(L, ic)->d.text.len, &is_f32);
-            uint32_t ft = is_f32 ? bir_type_float(L->M, 32)
-                                 : bir_type_float(L->M, 64);
-            G->initializer = BIR_MAKE_CONST(bir_const_float(L->M, ft, v));
-        }
+    if (next && !(cuda & CUDA_SHARED)) {
+        G->initializer = gipk(L, elem_t, next);
+        if (G->initializer == BIR_VAL_NONE)
+            lower_error(L, node, BC_E030, "a global initialiser Booth cannot fold");
     }
     G->cuda_flags = cuda;
-    G->is_const = (cuda & CUDA_CONSTANT) ? 1 : 0;
+    G->fixed = !(cuda & CUDA_SHARED)
+            && (ND(L, node)->qualifiers & (QUAL_CONST | QUAL_CONSTEXPR)) != 0;
+    G->is_const = (cuda & CUDA_CONSTANT) || G->fixed;
 
     if (cuda & CUDA_SHARED)        G->addrspace = BIR_AS_SHARED;
     else if (cuda & CUDA_CONSTANT) G->addrspace = BIR_AS_CONSTANT;
@@ -13117,6 +13499,19 @@ static uint32_t apointee(lower_t *L, uint32_t base)
     return 0;
 }
 
+static uint32_t ataddr(lower_t *L, uint32_t arg)
+{
+    uint32_t obj = ND(L, arg)->first_child, t = 0;
+
+    if (obj && L->atdp < MAX_CDEP) {
+        L->atdp++;
+        t = arg_type(L, obj);
+        L->atdp--;
+    }
+    return t ? bir_type_ptr(L->M, bir_tunq(L->M, t), BIR_AS_GLOBAL)
+             : sbty(L, arg);
+}
+
 static uint32_t arg_type(lower_t *L, uint32_t arg)
 {
     const ast_node_t *a;
@@ -13151,6 +13546,8 @@ static uint32_t arg_type(lower_t *L, uint32_t arg)
 
         if (et) return et;
     }
+    if (a->type == AST_UNARY_PREFIX && a->d.oper.op == TOK_AMP)
+        return ataddr(L, arg);
     if (a->type == AST_MEMBER && a->first_child && L->atdp < MAX_CDEP) {
         uint32_t obj = a->first_child;
         uint32_t fld = ND(L, obj)->next_sibling;
@@ -13541,13 +13938,11 @@ static int isqb(lower_t *L, uint32_t ts, uint32_t a, binding_t *nb, int ntp)
     return hit;
 }
 
-static int tdopn(const binding_t *nb, int ntp, const char *tname)
+static uint32_t adcay(lower_t *L, uint32_t t)
 {
-    for (int b = 0; b < ntp; b++)
-        if (nb[b].is_type && !nb[b].fixed && nb[b].type == 0
-            && strcmp(nb[b].name, tname) == 0)
-            return 1;
-    return 0;
+    if (!t || t >= L->M->num_types
+        || L->M->types[t].kind != BIR_TYPE_ARRAY) return t;
+    return bir_type_ptr(L->M, L->M->types[t].inner, BIR_AS_GLOBAL);
 }
 
 static void tdty(lower_t *L, binding_t *nb, int ntp, const char *tname,
@@ -13577,6 +13972,7 @@ static int tdpk(lower_t *L, const ast_node_t *pn, const char *tname,
 
     while (ai < na && nb[b].npk < MAX_PKELM) {
         uint32_t at = tpeel(L, arg_type(L, av[ai]), pn->d.oper.flags);
+        if (!(pn->qualifiers & (QUAL_REF | QUAL_RREF))) at = adcay(L, at);
         if (!at) return 0;
         nb[b].pk_t[nb[b].npk++] = at;
         ai++;
@@ -14059,14 +14455,10 @@ static int tdpar(lower_t *L, uint32_t pnn, binding_t *nb, int ntp,
         if (r > 0) { *aio = ai + 1; return 1; }
     }
     if (tname[0] && ai < na) {
-        uint32_t at = tpeel(L, arg_type(L, av[ai]), pn->d.oper.flags);
+        uint32_t at = arg_type(L, av[ai]);
 
-        if (at && at < L->M->num_types
-            && L->M->types[at].kind == BIR_TYPE_ARRAY
-            && !(pn->qualifiers & (QUAL_REF | QUAL_RREF))
-            && tdopn(nb, ntp, tname))
-            return 0;
-        tdty(L, nb, ntp, tname, at);
+        if (!(pn->qualifiers & (QUAL_REF | QUAL_RREF))) at = adcay(L, at);
+        tdty(L, nb, ntp, tname, tpeel(L, at, pn->d.oper.flags));
     }
     if (ai < na) *aio = ai + 1;
     return 1;
@@ -15338,7 +15730,7 @@ static int sfval(lower_t *L, uint32_t node, uint32_t tt)
     char     cname[128];
     int      hit = 0;
 
-    if (!ta || ND(L, ta)->type != AST_TEMPLATE_ARGS) return 0;
+    if (ta ? ND(L, ta)->type != AST_TEMPLATE_ARGS : !tt) return 0;
     if (L->fdep >= MAX_FWD) return 0;
     get_text(L, node, cname, sizeof cname);
     if (!find_template(L, cname)) return 0;

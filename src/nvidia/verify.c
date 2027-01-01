@@ -260,6 +260,7 @@ static const nv_sig_t nv_sig[NV_OP_COUNT] = {
     [NV_ASM]         = { "asm",      { VC_ANY } },
     [NV_CVTA_GLB]    = { "cvta.global.u64", { VC_R64, VC_R64 } },
     [NV_CVTA_LOC]    = { "cvta.local.u64",  { VC_R64, VC_R64 } },
+    [NV_CVTA_SHR]    = { "cvta.shared.u64", { VC_R64, VC_R64 } },
     [NV_CALL]        = { "call",     { VC_ANY } },
     [NV_ST_RETP]     = { "st.param", { VC_ANY } },
 

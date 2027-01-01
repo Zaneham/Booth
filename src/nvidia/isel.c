@@ -36,6 +36,7 @@ static void nv_refuse(const char *what)
 /* Forward declaration — rslv needs em1 for f64 constant materialisation */
 static void em1(uint16_t op, nv_opnd_t d, nv_opnd_t a, nv_opnd_t b);
 static void em1u(uint16_t op, nv_opnd_t d, nv_opnd_t a);
+static int pas(uint32_t ptr_val);
 static nv_opnd_t mat_pred(nv_opnd_t op);
 static uint16_t movof(uint8_t rf);
 
@@ -46,7 +47,7 @@ static uint16_t movof(uint8_t rf);
  * copies and insert them in a post-pass. Like filing an amendment
  * to a tax return — the government always gets its due, just late. */
 
-#define NV_MAX_PCOPY 8192
+#define NV_MAX_PCOPY 65536
 
 typedef struct {
     uint32_t  pred_mblk;     /* predecessor MIR block to insert into */
@@ -146,6 +147,15 @@ static uint8_t bir_rfile(uint32_t type_idx)
     }
 }
 
+static int ptbyt(uint32_t ty)
+{
+    const bir_type_t *T;
+
+    if (ty >= S.bir->num_types) return 0;
+    T = &S.bir->types[ty];
+    return T->kind == BIR_TYPE_INT && T->width <= 8u;
+}
+
 static int psinf(nv_param_t *P, uint32_t ty)
 {
     uint32_t z, a;
@@ -153,7 +163,10 @@ static int psinf(nv_param_t *P, uint32_t ty)
     P->rfile = bir_rfile(ty);
     P->size = 0u;
     P->algn = 0u;
-    if (!pagg(ty)) return 1;
+    if (!pagg(ty)) {
+        if (ptbyt(ty)) P->algn = 1u;
+        return 1;
+    }
 
     z = bir_bsz(S.bir, ty, 8);
     a = bir_balg(S.bir, ty, 8);
@@ -981,6 +994,14 @@ static void is_cast(nv_opnd_t d, nv_opnd_t s, uint32_t v0)
                     : rfwid(srf) == 16 ? NV_RF_U16 : NV_RF_U32), 0);
 }
 
+static int togen(uint32_t v, uint32_t ty)
+{
+    return ty < S.bir->num_types
+        && S.bir->types[ty].kind == BIR_TYPE_PTR
+        && S.bir->types[ty].addrspace == BIR_AS_GENERIC
+        && (pas(v) == BIR_AS_SHARED || pas(v) == BIR_AS_PRIVATE);
+}
+
 static void is_cvt(uint32_t idx, const bir_inst_t *I)
 {
     uint32_t v0 = I->operands[0];
@@ -1004,6 +1025,16 @@ static void is_cvt(uint32_t idx, const bir_inst_t *I)
          && cvop(s.rfile, d.rfile, 0) == NV_OP_COUNT)
             s = cofit(s, NV_RF_U32, I->op == BIR_SEXT);
         cocpy(d, s, I->op == BIR_SEXT);
+        return;
+    case BIR_BITCAST:
+        if (togen(v0, I->type)) {
+            nv_opnd_t ops[2] = { d, s };
+
+            emit(pas(v0) == BIR_AS_SHARED ? NV_CVTA_SHR : NV_CVTA_LOC,
+                 1, 1, ops, 1);
+            return;
+        }
+        is_cast(d, s, v0);
         return;
     default:
         is_cast(d, s, v0);
@@ -1056,6 +1087,13 @@ static uint16_t ldop(int as, uint8_t drf, uint32_t psz)
         default:         return NV_LD_GLB_U32;
         }
     }
+}
+
+static void emld(int as, uint8_t rf, uint32_t psz, nv_opnd_t d, nv_opnd_t a)
+{
+    nv_opnd_t ops[2] = { d, a };
+
+    emit(ldop(as, rf, psz), 1, 1, ops, as == BIR_AS_GENERIC);
 }
 
 static uint16_t stop(int as, uint8_t vrf, uint32_t psz)
@@ -1174,10 +1212,10 @@ static void agcpy(nv_opnd_t dst, int das, nv_opnd_t src, int sas,
         }
         rf = agrf(w);
         t = mop_reg(rf, new_vreg(rf));
-        em1u(ldop(sas, rf, 0u), t, agadd(src, off));
+        emld(sas, rf, 0u, t, agadd(src, off));
         ops[0] = agadd(dst, off);
         ops[1] = t;
-        emit(stop(das, rf, 0u), 0, 2, ops, 0);
+        emit(stop(das, rf, 0u), 0, 2, ops, das == BIR_AS_GENERIC);
         off += w;
     }
 }
@@ -1200,7 +1238,7 @@ static void is_load(uint32_t idx, const bir_inst_t *I)
 
     d = map_val(idx, I->type);
     drf = S.nv->val_rfile[idx];
-    em1u(ldop(as, drf, pntsz(ptr_val)), d, addr);
+    emld(as, drf, pntsz(ptr_val), d, addr);
 }
 
 /* ---- Memory: Store ---- */
@@ -1235,7 +1273,7 @@ static void is_store(const bir_inst_t *I)
 
     /* Store: 0 defs, 2 uses (addr, value) */
     nv_opnd_t ops[2] = { addr, val };
-    emit(stop(as, vrf, pntsz(ptr_val)), 0, 2, ops, 0);
+    emit(stop(as, vrf, pntsz(ptr_val)), 0, 2, ops, as == BIR_AS_GENERIC);
 }
 
 static uint8_t ccls(char c)
@@ -1266,7 +1304,7 @@ static int asmb(const bir_asm_t *A, const bir_inst_t *I, nv_asm_t *X,
             nv_opnd_t d = mop_reg(rf, new_vreg(rf));
             pr[i] = mat_const(v, NV_RF_U64);
             if (md == '+')
-                em1u(ldop(pas(v), rf, pntsz(v)), d, pr[i]);
+                emld(pas(v), rf, pntsz(v), d, pr[i]);
             X->ops[i] = d;
             continue;
         }
@@ -1277,6 +1315,13 @@ static int asmb(const bir_asm_t *A, const bir_inst_t *I, nv_asm_t *X,
             return 0;
         }
         X->ops[i] = mat_const(v, rf);
+        if (rf == NV_RF_U64 && (pas(v) == BIR_AS_SHARED || pas(v) == BIR_AS_PRIVATE)) {
+            nv_opnd_t g = mop_reg(rf, new_vreg(rf));
+
+            em1u(pas(v) == BIR_AS_SHARED ? NV_CVTA_SHR : NV_CVTA_LOC,
+                 g, X->ops[i]);
+            X->ops[i] = g;
+        }
     }
     for (i = A->nops; i < NV_MAX_ASMOP; i++)
         X->ops[i] = mop_none();
@@ -1442,6 +1487,11 @@ static void is_gep(uint32_t idx, const bir_inst_t *I)
 
 /* ---- Parameters ---- */
 
+static int inkern(void)
+{
+    return S.cur_func < S.nv->num_mfunc && S.nv->mfuncs[S.cur_func].is_kern;
+}
+
 static void is_param(uint32_t idx, const bir_inst_t *I)
 {
     uint8_t rf = bir_rfile(I->type);
@@ -1490,6 +1540,8 @@ static void is_param(uint32_t idx, const bir_inst_t *I)
     }
 
     em1u(op, d, mop_imm((int32_t)pi));
+    if (ptbyt(I->type) && inkern())
+        S.nv->minsts[S.nv->num_minst - 1u].flags = 1u;
 }
 
 /* ---- Thread Model ---- */
@@ -2052,8 +2104,33 @@ static void is_atm_store(const bir_inst_t *I)
 
 /* ---- Warp Ops ---- */
 
+static int shlim(const bir_inst_t *I, uint16_t *lim)
+{
+    int64_t n = 32;
+
+    if (I->num_operands > 3) {
+        nv_opnd_t w = rslv(I->operands[3]);
+
+        if (w.kind != NV_MOP_IMM) return 0;
+        n = w.imm;
+    }
+    if (n < 1 || n > 32 || (n & (n - 1)) != 0) return 0;
+    *lim = (uint16_t)((uint32_t)(32 - n) << 8);
+    if (I->op != BIR_SHFL_UP) *lim |= 31u;
+    return 1;
+}
+
+static void wgath(const bir_inst_t *I)
+{
+    nv_opnd_t m = rslv(I->operands[0]);
+
+    if (S.nv->sass != 0u && m.kind == NV_MOP_IMM && m.imm == -1)
+        em0(NV_BARWARP);
+}
+
 static void is_shfl(uint32_t idx, const bir_inst_t *I)
 {
+    uint16_t lim = 0;
     nv_opnd_t d = map_val(idx, I->type);
     uint32_t val_op = I->operands[1];
     uint32_t lane_op = I->operands[2];
@@ -2064,6 +2141,10 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
         val = mat_const(val_op, NV_RF_U32);
     val = cobit(val, NV_RF_U32);
     lane = cofit(lane, NV_RF_U32, 0);
+    if (!shlim(I, &lim)) {
+        nv_refuse("a warp shuffle whose width is not a power of two up to 32");
+        return;
+    }
 
     uint16_t op;
     switch (I->op) {
@@ -2074,9 +2155,10 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
     default:            op = NV_SHFL_IDX;  break;
     }
 
+    wgath(I);
     if (d.rfile == NV_RF_U32 || d.rfile == NV_RF_B32) {
         nv_opnd_t ops[3] = { d, val, lane };
-        emit(op, 1, 2, ops, 0);
+        emit(op, 1, 2, ops, lim);
         return;
     }
     if (rfwid(d.rfile) > 32) {
@@ -2086,7 +2168,7 @@ static void is_shfl(uint32_t idx, const bir_inst_t *I)
     {
         nv_opnd_t t = mop_reg(NV_RF_U32, new_vreg(NV_RF_U32));
         nv_opnd_t ops[3] = { t, val, lane };
-        emit(op, 1, 2, ops, 0);
+        emit(op, 1, 2, ops, lim);
         if (rfwid(d.rfile) == 32) em1u(NV_MOV_B32, d, t);
         else cocpy(d, t, 0);
     }
@@ -2109,6 +2191,7 @@ static void is_vote(uint32_t idx, const bir_inst_t *I)
     default:          op = NV_VOTE_BALLOT; break;
     }
 
+    wgath(I);
     em1u(op, d, pred);
 }
 
@@ -2708,7 +2791,7 @@ static nv_opnd_t wslane(uint32_t sh)
 static nv_opnd_t wsshf(nv_opnd_t v, nv_opnd_t lane)
 {
     nv_opnd_t ops[3] = { wsu(), v, lane };
-    emit(NV_SHFL_IDX, 1, 2, ops, 0);
+    emit(NV_SHFL_IDX, 1, 2, ops, 31u);
     return ops[0];
 }
 
@@ -2830,7 +2913,7 @@ static void wsld(const bir_inst_t *I)
     nv_opnd_t std = mat_const(I->operands[2], NV_RF_U32);
     uint16_t tb = mma_frag(rf, n);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(lc);
     for (uint32_t r = 0; r < n; r++) {
         nv_opnd_t acc = mop_none();
@@ -2868,7 +2951,7 @@ static void wsst(const bir_inst_t *I)
     nv_opnd_t base = mat_const(I->operands[0], NV_RF_U64);
     nv_opnd_t std = mat_const(I->operands[2], NV_RF_U32);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(lc);
     for (uint32_t r = 0; r < n; r++) {
         nv_opnd_t g = wsbit(mop_reg(rf, (uint16_t)(tb + r)), NV_RF_U32);
@@ -2960,7 +3043,7 @@ static void wsmm(const bir_inst_t *I)
     wm_in(I->operands[3], cbas, rf, nc);
     uint16_t dbas = mma_frag(rf, nc);
 
-    em0(NV_BAR_SYNC);
+    em0(NV_BARWARP);
     nv_opnd_t tl = wslane(ld);
     nv_opnd_t cs = wsop(NV_AND_B32, tl, mop_imm((int32_t)((1u << h.ln) - 1u)));
     nv_opnd_t rr = wsop(NV_SHR_U32, tl, mop_imm((int32_t)h.ln));
@@ -2983,6 +3066,22 @@ static void wsmm(const bir_inst_t *I)
     wm_out(I->operands[0], dbas, rf, nc);
 }
 
+static nv_opnd_t wsgen(uint32_t v)
+{
+    nv_opnd_t g, a = mat_const(v, NV_RF_U64);
+    int as = pas(v);
+
+    if (as != BIR_AS_PRIVATE) return a;
+    g = mop_reg(NV_RF_U64, new_vreg(NV_RF_U64));
+    em1u(NV_CVTA_LOC, g, a);
+    return g;
+}
+
+static uint16_t wsspc(uint32_t v)
+{
+    return (uint16_t)(pas(v) == BIR_AS_SHARED ? NV_WM_SHR : 0u);
+}
+
 static void is_wld(const bir_inst_t *I)
 {
     if (S.nv->sass != 0u) { wsld(I); return; }
@@ -2993,10 +3092,11 @@ static void is_wld(const bir_inst_t *I)
     uint8_t n = bir_wmn(row, role);
     uint16_t tb = mma_frag(rf, n);
     nv_opnd_t ops[3] = { mop_reg(rf, tb),
-                         mat_const(I->operands[1], NV_RF_U64),
+                         wsgen(I->operands[1]),
                          mat_const(I->operands[2], NV_RF_U32) };
 
-    emit(NV_WLD, 1, 2, ops, NV_WM_MKF(row, lay, 0u, role, 0u));
+    emit(NV_WLD, 1, 2, ops, (uint16_t)(NV_WM_MKF(row, lay, 0u, role, 0u)
+                                      | wsspc(I->operands[1])));
     wm_out(I->operands[0], tb, rf, n);
 }
 
@@ -3010,10 +3110,12 @@ static void is_wst(const bir_inst_t *I)
     uint16_t tb = mma_frag(rf, n);
 
     wm_in(I->operands[1], tb, rf, n);
-    nv_opnd_t ops[3] = { mat_const(I->operands[0], NV_RF_U64),
+    nv_opnd_t ops[3] = { wsgen(I->operands[0]),
                          mop_reg(rf, tb),
                          mat_const(I->operands[2], NV_RF_U32) };
-    emit(NV_WST, 0, 3, ops, NV_WM_MKF(row, lay, 0u, NV_WM_ROLE_D, 0u));
+    emit(NV_WST, 0, 3, ops,
+         (uint16_t)(NV_WM_MKF(row, lay, 0u, NV_WM_ROLE_D, 0u)
+                  | wsspc(I->operands[0])));
 }
 
 static void is_wmma(const bir_inst_t *I)
@@ -3401,7 +3503,7 @@ static void phi_fix(void)
      * Like building seven bypass roads and only signposting one. */
 
     /* Mark which copies need bridges */
-    uint8_t need_brg[NV_MAX_PCOPY];
+    static uint8_t need_brg[NV_MAX_PCOPY];
     memset(need_brg, 0, S_npc);
 
     for (uint32_t pi = 0; pi < S_npc; pi++) {

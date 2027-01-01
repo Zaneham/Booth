@@ -267,8 +267,9 @@ static void em_wld(nv_module_t *nv, const nv_minst_t *I)
                    : (role == NV_WM_ROLE_C) ? "c" : "a";
     const char *ty = (role == NV_WM_ROLE_C) ? W->act : W->abt;
 
-    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s.%s ", rn,
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, ty);
+    nv_apnd(nv, "wmma.load.%s.sync.aligned.%s.%s%s.%s ", rn,
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", ty);
     em_wtup(nv, &I->ops[0], bir_wmn(r, role));
     nv_apnd(nv, ", [");
     em_opnd(nv, &I->ops[1]);
@@ -281,8 +282,9 @@ static void em_wst(nv_module_t *nv, const nv_minst_t *I)
     uint32_t r = NV_WM_ROW(I->flags);
     const bir_wmma_t *W = &bir_wmma[r % BIR_WM_NROW];
 
-    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s.%s [",
-            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp, W->act);
+    nv_apnd(nv, "wmma.store.d.sync.aligned.%s.%s%s.%s [",
+            NV_WM_ALAY(I->flags) ? "col" : "row", W->shp,
+            (I->flags & NV_WM_SHR) ? ".shared" : "", W->act);
     em_opnd(nv, &I->ops[0]);
     nv_apnd(nv, "], ");
     em_wtup(nv, &I->ops[1], W->nc);
@@ -923,7 +925,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "ld.global%s ", tsuf);
+        nv_apnd(nv, "ld%s%s ", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", [");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, "]");
         break;
@@ -943,7 +945,7 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_ST_GLB_B16: tsuf = ".b16"; break;
         default:            tsuf = ".u32"; break;
         }
-        nv_apnd(nv, "st.global%s [", tsuf);
+        nv_apnd(nv, "st%s%s [", I->flags ? "" : ".global", tsuf);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, "], ");
         em_opnd(nv, &I->ops[1]);
         break;
@@ -1026,8 +1028,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         case NV_LD_PARAM_U64: tsuf = ".u64"; break;
         case NV_LD_PARAM_F32: tsuf = ".f32"; break;
         case NV_LD_PARAM_F64: tsuf = ".f64"; break;
-        case NV_LD_PARAM_B16: tsuf = ".b16"; break;
-        default:              tsuf = ".u32"; break;
+        case NV_LD_PARAM_B16: tsuf = I->flags ? ".u8" : ".b16"; break;
+        default:              tsuf = I->flags ? ".u8" : ".u32"; break;
         }
         int32_t po = (I->num_uses >= 2 && I->ops[2].kind == NV_MOP_IMM)
                      ? I->ops[2].imm : 0;
@@ -1103,9 +1105,10 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         em_opnd(nv, &I->ops[1]);
         break;
     }
-    case NV_CVTA_GLB: case NV_CVTA_LOC:
+    case NV_CVTA_GLB: case NV_CVTA_LOC: case NV_CVTA_SHR:
         nv_apnd(nv, "cvta.%s.u64 ",
-                I->op == NV_CVTA_GLB ? "global" : "local");
+                I->op == NV_CVTA_GLB ? "global"
+              : I->op == NV_CVTA_LOC ? "local" : "shared");
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]);
         break;
@@ -1284,7 +1287,8 @@ static void em_inst(nv_module_t *nv, const nv_minst_t *I)
         nv_apnd(nv, "shfl.sync.%s.b32 ", mode);
         em_opnd(nv, &I->ops[0]); nv_apnd(nv, ", ");
         em_opnd(nv, &I->ops[1]); nv_apnd(nv, ", ");
-        em_opnd(nv, &I->ops[2]); nv_apnd(nv, ", 31, -1");
+        em_opnd(nv, &I->ops[2]);
+        nv_apnd(nv, ", %u, -1", (unsigned)I->flags);
         break;
     }
     case NV_VOTE_BALLOT:
@@ -1582,7 +1586,8 @@ static void em_fhdr(nv_module_t *nv, const nv_mfunc_t *MF)
             continue;
         }
         nv_apnd(nv, "\t.param %s param%u",
-                MF->is_kern ? rf_param(P->rfile) : rf_bits(P->rfile), pi);
+                !MF->is_kern ? rf_bits(P->rfile)
+                : NV_PBYT(P) ? ".u8" : rf_param(P->rfile), pi);
     }
     if (nv->bkhit && MF->is_kern)
         nv_apnd(nv, ",\n\t.param .u64 __bkhit");
@@ -1696,26 +1701,16 @@ static void em_func(nv_module_t *nv, uint32_t fi)
     nv_apnd(nv, "}\n\n");
 }
 
+static uint8_t GDB[65536];
+
 static int em_gdata(nv_module_t *nv, uint32_t gi, uint32_t nb)
 {
-    const bir_module_t *M = nv->bir;
-    uint32_t init = M->globals[gi].initializer;
-    if (init == BIR_VAL_NONE || !BIR_VAL_IS_CONST(init)) return 0;
-    uint32_t ci = BIR_VAL_INDEX(init);
-    if (ci >= M->num_consts) return 1;
-    if (M->consts[ci].kind != BIR_CONST_BYTES) return 0;
-
-    uint32_t off = M->consts[ci].d.bytes.off;
-    uint32_t len = M->consts[ci].d.bytes.len;
-    if (off >= M->string_len) return 1;
-    if (len > M->string_len - off) return 1;
-    if (len > nb) return 1;
+    if (nv->bir->globals[gi].initializer == BIR_VAL_NONE) return 0;
+    if (nb > sizeof GDB || bir_ginit(nv->bir, gi, GDB, nb) != 0) return 1;
 
     nv_apnd(nv, " = {");
-    for (uint32_t i = 0; i < nb; i++) {
-        unsigned char b = (i < len) ? (unsigned char)M->strings[off + i] : 0u;
-        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)b);
-    }
+    for (uint32_t i = 0; i < nb; i++)
+        nv_apnd(nv, i == 0 ? "%u" : ", %u", (unsigned)GDB[i]);
     nv_apnd(nv, "}");
     return 0;
 }

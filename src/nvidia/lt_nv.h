@@ -24,7 +24,7 @@ typedef enum {
 #define LT_MAX_NVNAME 96u
 #define LT_NV_PBASE   0x160u
 #define LT_MAX_NVPRM  64u
-#define LT_MAX_NVCODE (256u * 1024u)
+#define LT_MAX_NVCODE (2u * 1024u * 1024u)
 #define LT_MAX_NVREG  253u
 #define LT_MAX_NVFIX  4096u
 #define LT_MAX_NVLP   256u
@@ -71,8 +71,8 @@ typedef enum {
 #define LT_NV_RZ      255u
 #define LT_NV_NBAR    6u
 
-#define LT_MAX_NVBB   1024u
-#define LT_NV_NBW     16u
+#define LT_MAX_NVBB   4096u
+#define LT_NV_NBW     (LT_MAX_NVBB / 64u)
 #define LT_NV_NJB     15u
 #define LT_NV_KJLO    6u
 #define LT_NV_KJHI    12u
@@ -332,6 +332,7 @@ void lt_nvf2i(uint64_t *w, uint32_t d, uint32_t s, uint32_t sgn, uint32_t dsz,
               uint32_t ssz);
 void lt_nvstg(uint64_t *w, uint32_t ra, uint32_t rb, uint32_t off, uint32_t ty,
               uint32_t ord);
+void lt_nvgen(uint64_t *w, int st);
 void lt_nvldg(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty,
               uint32_t ord);
 void lt_nvldl(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty);
@@ -359,6 +360,13 @@ void lt_nvbar(uint64_t *w, uint32_t idx);
 void lt_nvrb(uint64_t *w, uint32_t idx);
 void lt_nvwait(uint64_t *w, uint32_t mask);
 void lt_nvsyn(uint64_t *w);
+void lt_nvwsy(uint64_t *w);
+void lt_nvcpa(uint64_t *w, uint32_t rs, uint32_t ra, uint32_t ty, uint32_t ca,
+              uint32_t pf);
+void lt_nvcpc(uint64_t *w);
+void lt_nvcpw(uint64_t *w);
+void lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p);
+void lt_nvbrr(uint64_t *w, uint32_t d, uint32_t pd);
 void lt_nvnsl(uint64_t *w, uint32_t s);
 void lt_nvexit(uint64_t *w);
 void lt_nvcall(uint64_t *w);

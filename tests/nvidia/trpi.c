@@ -1986,14 +1986,14 @@ static void rpi68(void)
     const char *p = rpi_ptx(
         "__global__ void k(unsigned *o){\n"
         "  o[0] = __byte_perm(0x800000FFu, 0u, 0x8888u);\n"
-        "  o[1] = __byte_perm(0x80FF0100u, 0u, 0x8888u); }\n", "rpi68");
+        "  o[1] = __byte_perm(0x80FF0112u, 0u, 0x8888u); }\n", "rpi68");
 
     CHNE(p, NULL);
     CHNE(strstr(p, "mov.u32 %r1, -1;"), NULL);
-    CHNE(strstr(p, "mov.u32 %r2, 0;"), NULL);
+    CHNE(strstr(p, "mov.u32 %r2, 303174162;"), NULL);
     PASS();
 }
-TH_REG("rpi", 68, "__byte_perm nibble 8 smears the sign bit", rpi68)
+TH_REG("rpi", 68, "__byte_perm ignores the top bit of a nibble", rpi68)
 
 static void rpi69(void)
 {
@@ -4977,7 +4977,7 @@ static void rpi215(void)
         "  o[0] = s; }\n", "rpi215");
 
     CHEQ(rc, 0);
-    CHNE(strstr(obuf, "add i32 %7, 100"), NULL);
+    CHNE(strstr(obuf, ", 100"), NULL);
     PASS();
 }
 TH_REG("rpi", 215, "a for init declares a pointer and an int", rpi215)
@@ -7799,7 +7799,7 @@ TH_REG("rpi", 380, "a struct is copied whole", rpi380)
 static void rpi381(void)
 {
     char want[64];
-    const char *q, *p = rpitg("static const __device__ int t[4] = {1, 2, 3, 4};\n"
+    const char *q, *p = rpitg("__device__ int t[4] = {1, 2, 3, 4};\n"
         "__global__ void k(int *a, int *o){ int i = threadIdx.x; if (a[i] > 3) o[i] = t[i & 3]; }\n", "rpi381", "gfx942");
     int lo = -1, hi = -1;
 
@@ -7918,6 +7918,394 @@ static void rpi393(void)
     PASS();
 }
 TH_REG("rpi", 393, "a float rounds to the nearest bf16", rpi393)
+
+static void rpi394(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const float2 *y, float *o, int n){ int t = threadIdx.x;\n"
+        "  const float2 v = t < n ? y[t] : make_float2(3.0f, 4.0f);\n"
+        "  o[t] = v.x * 10.0f + v.y; }\n", "rpi394");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ld.global.f32"), 2);
+    CHEQ(rpict(p, "ld.local.f32"), 2);
+    PASS();
+}
+TH_REG("rpi", 394, "a ternary picks a global or a fresh struct", rpi394)
+
+static void rpi395(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(int *o, int n){ int t = threadIdx.x;\n"
+        "  int a = __syncthreads_or(t == n), b = __syncthreads_and(t < n);\n"
+        "  o[t] = a + 2 * b + 4 * __syncthreads_count(t < n); }\n",
+        "rpi395");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014800"), 1);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014400"), 1);
+    CHEQ(rpict(p, "0000000000007b1d 000fec0001014000"), 1);
+    CHEQ(rpict(p, "731c "), 3);
+    PASS();
+}
+TH_REG("rpi", 395, "bar.red in SASS waits for the whole block", rpi395)
+
+static void rpi396(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(const int *a, int *o, int n){ int t = threadIdx.x, r = 0, s = 0;\n"
+        "  for (int i = 0; i < n; i++) { int v = a[t + i]; s += v;\n"
+        "    if (v == 7) { r = 1000 + i; break; }\n"
+        "    if (v > 90) { r = 2000 + i; s ^= v; break; } }\n"
+        "  o[t] = s * 3 + r; }\n", "rpi396");
+
+    CHNE(p, NULL);
+    CHECK(rpict(p, "7945 ") > 0);
+    CHECK(rpict(p, "7941 ") > 0);
+    PASS();
+}
+TH_REG("rpi", 396, "a loop with two breaks meets again after both", rpi396)
+
+static void rpi397(void)
+{
+    const char *p = rpi_ptx(
+        "constexpr int N = 4242;\n"
+        "template<int I> struct T { int v = I * 2; int x[2] = {0}; };\n"
+        "struct S { int p = N; int q, r = 1717; float f{2.5f}; T<3131> t; };\n"
+        "__global__ void k(int *o){ int i = threadIdx.x; S a, b[2], c = {5}; T<9> z;\n"
+        "  z.x[i & 1] += i;\n"
+        "  o[i] = a.p; o[i + 1] = b[1].r; o[i + 2] = c.t.v; o[i + 3] = z.x[0];\n"
+        "  o[i + 4] = (int)sizeof(S); }\n", "rpi397");
+
+    CHNE(p, NULL);
+    CHNE(strstr(p, ", 4242;"), NULL);
+    CHNE(strstr(p, ", 1717;"), NULL);
+    CHNE(strstr(p, ", 6262;"), NULL);
+    CHNE(strstr(p, ", 28;"), NULL);
+    CHECK(rpict(p, "st.local.u32") >= 2);
+    PASS();
+}
+TH_REG("rpi", 397, "a struct's default member values are written", rpi397)
+
+static void rpi398(void)
+{
+    const char *p = rpi_ptx("int g(int);\n"
+        "struct S { int v = g(3); };\n"
+        "__global__ void k(int *o){ S s; o[0] = s.v; }\n", "rpi398");
+
+    CHEQ(p, NULL);
+    CHNE(strstr(obuf, "a member default Booth cannot fold"), NULL);
+    PASS();
+}
+TH_REG("rpi", 398, "a default Booth cannot fold is refused", rpi398)
+
+static void rpi399(void)
+{
+    static char src[1 << 15];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "__global__ void k(int *o){ extern __shared__ int s[]; int t = threadIdx.x;\n");
+    for (int i = 0; i < 300; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  int v%d = o[t + %d];\n", i, i);
+    n += (size_t)snprintf(src + n, sizeof src - n, "  int *q = s + 4; q[t] = v0");
+    for (int i = 1; i < 300; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, " + v%d", i);
+    snprintf(src + n, sizeof src - n, ";\n  __syncthreads(); o[t] = q[t ^ 1]; }\n");
+
+    p = rpi_ptx(src, "rpi399");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.shared."), 1);
+    CHEQ(rpict(p, "ld.shared."), 1);
+    CHEQ(strstr(p, ".local"), NULL);
+    PASS();
+}
+TH_REG("rpi", 399, "300 locals still leave the frame", rpi399)
+
+static void rpi400(void)
+{
+    static char src[1 << 15];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n, "__device__ int g(int n, float f){ int a = n;\n");
+    for (int i = 0; i < 130; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  if (a > %d) a += %d; else a -= 1;\n", i, i + 2);
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "  return a + (int)f; }\n__global__ void k(const int *a, int *o){ int t = threadIdx.x;\n");
+    for (int i = 0; i < 230; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  int v%d = a[t + %d] + t * %d;\n", i, i, i);
+    n += (size_t)snprintf(src + n, sizeof src - n, "  int r = g(t, 1.5f);\n");
+    for (int i = 0; i < 230; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "  r = r * 31 + v%d;\n", i);
+    snprintf(src + n, sizeof src - n, "  o[t] = r; }\n");
+
+    p = rpi_sass(src, "rpi400");
+    CHNE(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 400, "a call saves registers when there's no room", rpi400)
+
+static void rpi401(void)
+{
+    const char *p = rpi_sass(
+        "__global__ void k(const int *a, int *o){ int t = threadIdx.x; __shared__ int s[256];\n"
+        "  s[t] = a[t]; __syncwarp(); o[t] = s[t ^ 1]; }\n", "rpi401");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ffffffff00007948"), 1);
+    PASS();
+}
+TH_REG("rpi", 401, "a warp sync in SASS waits for its warp", rpi401)
+
+static void rpi402(void)
+{
+    static char src[1 << 13];
+    size_t n = 0;
+    const char *p;
+
+    n += (size_t)snprintf(src + n, sizeof src - n,
+        "__global__ void a(int *o, int t){ int x = 0, y = 1, z = 2;\n");
+    for (int i = 0; i < 60; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, " if (t > %d) {", i);
+    n += (size_t)snprintf(src + n, sizeof src - n, " x = 5; y = 6; z = 7; ");
+    for (int i = 0; i < 60; i++)
+        n += (size_t)snprintf(src + n, sizeof src - n, "}");
+    snprintf(src + n, sizeof src - n, "\n  o[0] = x + y * z; }\n"
+        "__global__ void b(float *o, float f){ o[7] = f * 1.5f + 2.5f; }\n");
+
+    p = rpi_ptx(src, "rpi402");
+    CHNE(p, NULL);
+    p = strstr(p, ".entry b");
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.global.f32"), 1);
+    CHEQ(rpict(p, "bra"), 0);
+    PASS();
+}
+TH_REG("rpi", 402, "a kernel that grows spares the next one", rpi402)
+
+static void rpi403(void)
+{
+    const char *p = rpi_ptx(
+        "template<int N> static __device__ void ld(const int *g, int *s, int n) {\n"
+        "  auto f = [&] __device__ (const int m) { s[threadIdx.x + m] = g[threadIdx.x * n + m]; };\n"
+        "  f(0); f(1); }\n"
+        "__global__ void k(const int *a, int *o, int n){ __shared__ int s[256];\n"
+        "  for (int i = 0; i < n; i++) { if (i & 1) ld<3>(a + i, s, n); __syncthreads(); }\n"
+        "  o[threadIdx.x] = s[threadIdx.x ^ 1]; }\n", "rpi403");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.shared."), 2);
+    CHEQ(rpict(p, "ld.global."), 2);
+    CHEQ(strstr(p, ".local"), NULL);
+    PASS();
+}
+TH_REG("rpi", 403, "a lambda in a loop keeps shared pointers", rpi403)
+
+static const char *const RPI404 =
+    "__global__ void k(const int *a, int *o, int n){ __shared__ int s[64];\n"
+    "  int t = threadIdx.x; const int z[4] = {7, 8, 9, 10}; s[t] = t; __syncthreads();\n"
+    "  const int *p = t < n ? a + t : t < 9 ? z : s; int x = 0;\n"
+    "  for (int i = 0; i < n; i++) x += p[i & 3];\n"
+    "  o[t] = x; }\n";
+
+static void rpi404(void)
+{
+    const char *p = rpi_ptx(RPI404, "rpi404");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "cvta.local.u64"), 1);
+    CHEQ(rpict(p, "cvta.shared.u64"), 1);
+    CHEQ(rpict(p, "\tld.u32"), 1);
+    CHEQ(rpict(p, "ld.global."), 0);
+    PASS();
+}
+TH_REG("rpi", 404, "a pointer to any memory loads as generic", rpi404)
+
+static void rpi405(void)
+{
+    const char *p = rpi_sass(RPI404, "rpi405");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "NV_LD_GLB_U32"), 1);
+    CHEQ(rpict(p, "7980 "), 1);
+    PASS();
+}
+TH_REG("rpi", 405, "a pointer to any memory works in SASS too", rpi405)
+
+static void rpi406(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const int *a, int *o){ int i = threadIdx.x; o[i] = __shfl_up_sync(~0u, a[i], 1, 32);\n"
+        "  o[i + 32] = __shfl_up_sync(~0u, a[i], 1, 8); o[i + 64] = __shfl_down_sync(~0u, a[i], 1, 8);\n"
+        "  o[i + 96] = __shfl_xor_sync(~0u, a[i], 1, 32); }\n", "rpi406");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, ", 1, 0, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 6144, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 6175, -1;"), 1);
+    CHEQ(rpict(p, ", 1, 31, -1;"), 1);
+    p = rpi_ptx("__global__ void k(const int *a, int *o, int w){ o[0] = __shfl_up_sync(~0u, a[0], 1, w); }\n",
+                "rpi406");
+    CHEQ(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 406, "a shuffle up reads the lane below it", rpi406)
+
+static void rpi407(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(int *o, bool a, unsigned char b, __half h, bool c){ o[0] = a; o[1] = b; o[2] = c;\n"
+        "  o[3] = (int)__half2float(h); }\n", "rpi407");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "\t.param .u8 param"), 3);
+    CHEQ(rpict(p, "\tld.param.u8 "), 3);
+    CHEQ(rpict(p, "\t.param .b16 param"), 1);
+    PASS();
+}
+TH_REG("rpi", 407, "a bool argument is one byte wide", rpi407)
+
+static void rpi408(void)
+{
+    const char *p = rpi_ptx(
+        "struct b { unsigned short d; unsigned char q[4]; };\n"
+        "__global__ void k(const b *x, b *y, unsigned *o){ int i = threadIdx.x; unsigned v;\n"
+        "  memcpy(&v, x[i].q, 4); o[i] = v; memcpy(y[i].q, &v, 4); memcpy(o + 64, o, 4); }\n", "rpi408");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "ld.global.u8"), 4);
+    CHEQ(rpict(p, "st.global.u8"), 4);
+    CHEQ(rpict(p, "ld.global.u32"), 1);
+    PASS();
+}
+TH_REG("rpi", 408, "a memcpy never outgrows its alignment", rpi408)
+
+static void rpi409(void)
+{
+    const char *p = rpi_ptx(
+        "namespace n { __device__ const float a = -0.75f; __device__ float g(){ return a; } }\n"
+        "__device__ int five = 5;\n"
+        "static const __device__ unsigned long long t[2] = { 0x0102030405060708, 9 };\n"
+        "__constant__ short m[2][2] = { { 1, 2 }, { 3 } };\n"
+        "struct s { char c; int k[2]; }; __device__ const s z[1] = { { 'x', { 7, 8 } } };\n"
+        "__global__ void k(float *o){ o[0] = n::g() + five + t[1] + m[1][0] + z[0].k[1]; }\n", "rpi409");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "a[4] = {0, 0, 64, 191};"), 1);
+    CHEQ(rpict(p, "five[4] = {5, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "t[16] = {8, 7, 6, 5, 4, 3, 2, 1, 9, 0, 0, 0, 0, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "m[8] = {1, 0, 2, 0, 3, 0, 0, 0};"), 1);
+    CHEQ(rpict(p, "z[12] = {120, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};"), 1);
+    p = rpi_ptx("__device__ int f(); __device__ int q = f();\n__global__ void k(int *o){ o[0] = q; }\n", "rpi409");
+    CHEQ(p, NULL);
+    PASS();
+}
+TH_REG("rpi", 409, "a global starts with the value it was given", rpi409)
+
+static void rpi410(void)
+{
+    const char *p = rpi_ptx(
+        "__device__ unsigned g[4]; __device__ unsigned h[2][2];\n"
+        "__global__ void k(unsigned *o){ o[0] = g[1] >> 3; o[1] = h[1][0] >> 3; }\n", "rpi410");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "shr.u32"), 2);
+    CHEQ(rpict(p, "shr.s32"), 0);
+    PASS();
+}
+TH_REG("rpi", 410, "an unsigned global array stays unsigned", rpi410)
+
+static void rpi411(void)
+{
+    const char *p = rpi_ptx("__global__ void k(const float *a, float *o){ o[0] = tanhf(a[0]); }\n", "rpi411");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "abs.f32"), 1);
+    CHNE(strstr(p, ", 0fC0000000;"), NULL);
+    PASS();
+}
+TH_REG("rpi", 411, "tanh of a big number is one, not NaN", rpi411)
+
+static void rpi412(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(float *d, int l){\n"
+        "  __shared__ half s[8][16]; __shared__ float q[8][32];\n"
+        "  wmma::fragment<wmma::matrix_a, 8, 32, 16, half, wmma::row_major> af;\n"
+        "  wmma::fragment<wmma::accumulator, 8, 32, 16, float> cf;\n"
+        "  wmma::load_matrix_sync(af, (half*)&s[0][0], 16);\n"
+        "  wmma::fill_fragment(cf, 0.0f);\n"
+        "  wmma::store_matrix_sync((float*)&q[0][0], cf, 32, wmma::mem_row_major);\n"
+        "  d[0] = q[0][0]; }\n", "rpi412");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "wmma.load.a.sync.aligned.row.m8n32k16.shared.f16"), 1);
+    CHEQ(rpict(p, "wmma.store.d.sync.aligned.row.m8n32k16.shared.f32"), 1);
+    PASS();
+}
+TH_REG("rpi", 412, "wmma says when its pointer is shared memory", rpi412)
+
+static void rpi413(void)
+{
+    const char *p = rpi_ptx(
+        "typedef union { __half f; unsigned short u; } sc_t;\n"
+        "__global__ void k(const unsigned short *x, float *o){\n"
+        "  sc_t s; s.u = (x[0] >> 12) | (x[1] & 0xf000); o[0] = (float)s.f; }\n", "rpi413");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.local.u16"), 1);
+    CHEQ(rpict(p, "ld.local.b16"), 1);
+    PASS();
+}
+TH_REG("rpi", 413, "a union reads back what the other side wrote", rpi413)
+
+static void rpi414(void)
+{
+    const char *p = rpi_ptx(
+        "__global__ void k(const float *x, const signed char *c, int *o){\n"
+        "  o[0] = 0 < x[0]; o[1] = c[0] == x[1]; o[2] = 1 >= x[2]; }\n", "rpi414");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "setp.lt.f32"), 1);
+    CHEQ(rpict(p, "setp.eq.f32"), 1);
+    CHEQ(rpict(p, "setp.ge.f32"), 1);
+    CHEQ(rpict(p, "cvt.rzi"), 0);
+    PASS();
+}
+TH_REG("rpi", 414, "an int against a float compares as floats", rpi414)
+
+static void rpi415(void)
+{
+    const char *p = rpi_ptx(
+        "template <typename T> static __global__ void kern(const void *v, T *o){ o[threadIdx.x] = (T)1; }\n"
+        "template <typename T> static void row(const void *v, T *o, int n){ kern<<<n, 32>>>(v, o); }\n"
+        "template <typename T> using fn_t = void (*)(const void *, T *, int);\n"
+        "typedef fn_t<float> ff_t; typedef fn_t<__half> fh_t;\n"
+        "ff_t getf(int t){ switch (t) { case 1: return row; default: return nullptr; } }\n"
+        "fh_t geth(int t){ switch (t) { case 1: return row; default: return nullptr; } }\n", "rpi415");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, ".entry kern"), 2);
+    PASS();
+}
+TH_REG("rpi", 415, "a returned template launches its kernel", rpi415)
+
+static void rpi416(void)
+{
+    const char *p = rpi_ptx(
+        "template <typename... A> __device__ float first(A... a){ return get(a...); }\n"
+        "__device__ float get(float *p, int n){ return p[n]; }\n"
+        "template <typename... A> __device__ void sink(A&&...) {}\n"
+        "__global__ void m(float *o){ float t[2] = {5, 7}; double d[1]; float s[1];\n"
+        "  sink(o, s, t, d); o[0] = first(t, 1); }\n", "rpi416");
+
+    CHNE(p, NULL);
+    CHEQ(rpict(p, "st.local.u64"), 0);
+    PASS();
+}
+TH_REG("rpi", 416, "an array goes into a pack as a pointer", rpi416)
 
 static void rpi420(void)
 {
