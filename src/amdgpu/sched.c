@@ -10,6 +10,7 @@
  */
 
 #include "sched.h"
+#include "encode.h"
 #include <string.h>
 
 /* ---- Constants ---- */
@@ -391,7 +392,7 @@ static int build_dag(uint16_t n)
         }
 
         /* VOPC implicitly writes VCC */
-        if (op >= AMD_V_CMP_EQ_U32 && op <= AMD_V_CMP_NEQ_F32)
+        if (amd_cmp(op))
             track_def(SPEC_KEY(AMD_SPEC_VCC), i);
 
         /* v_cndmask_b32 implicitly reads VCC */
@@ -399,7 +400,7 @@ static int build_dag(uint16_t n)
             track_use(SPEC_KEY(AMD_SPEC_VCC), i);
 
         /* per CDNA3 12.11 V_DIV_FMAS_F32: scales by 2**32 if VCC is set */
-        if (op == AMD_V_DIV_FMAS_F32)
+        if (amd_dfms(op))
             track_use(SPEC_KEY(AMD_SPEC_VCC), i);
 
         /* SOPC implicitly writes SCC */

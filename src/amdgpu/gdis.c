@@ -257,7 +257,8 @@ static int psrc(minst_t *mi, uint32_t s, const uint32_t *lit, int vec)
     if (s >= 128 && s <= 192) return pshi(mi, (int32_t)s - 128);
     if (s >= 193 && s <= 208) return pshi(mi, 192 - (int32_t)s);
     if (s >= 240 && s <= 248)
-        return amd_o32(mi->op) && pshi(mi, (int32_t)amd_flt[s - 240]);
+        return amd_d64(mi->op) ? s < 248 && pshi(mi, (int32_t)amd_dfl[s - 240])
+                               : amd_o32(mi->op) && pshi(mi, (int32_t)amd_flt[s - 240]);
     if (s == 106) return pshx(mi, AMD_SPEC_VCC);
     if (s == 126) return pshx(mi, AMD_SPEC_EXEC);
     if (s == 253) return pshx(mi, AMD_SPEC_SCC);
@@ -450,13 +451,21 @@ static int dvop3(const uint32_t *w, minst_t *mi)
 {
     uint32_t s2 = (w[1] >> 18) & 0x1FF;
     const uint32_t *lit = isg9() ? NULL : &w[2];
+    uint32_t hw = (w[0] >> 16) & 0x3FF;
     int two;
 
-    mi->op = gop(AMD_FMT_VOP3, (w[0] >> 16) & 0x3FF);
+    mi->op = gop(AMD_FMT_VOP3, hw);
+    if (mi->op == AMD_OP_COUNT && hw >= 0x100 && hw < 0x140) {
+        mi->op = gop(AMD_FMT_VOP2, hw - 0x100);
+        D.hw = hw;
+        if (!amd_fmod(mi->op) || ((w[0] & 0x700u) == 0 && w[1] >> 29 == 0 && (w[1] & 0x20000u) != 0))
+            mi->op = AMD_OP_COUNT;
+    }
     two = mi->op == AMD_V_MUL_LO_U32 || mi->op == AMD_V_MUL_HI_U32
        || mi->op == AMD_V_BCNT_U32_B32 || mi->op == AMD_V_MBCNT_LO_U32_B32
-       || mi->op == AMD_V_MBCNT_HI_U32_B32;
-    if (mi->op == AMD_V_DIV_SCALE_F32) {
+       || mi->op == AMD_V_MBCNT_HI_U32_B32
+       || (mi->op >= AMD_V_ADD_F64 && mi->op <= AMD_V_LDEXP_F64);
+    if (amd_dscl(mi->op)) {
         if ((w[0] & 0x8000u) != 0 || ((w[1] >> 27) & 3u) != 0) return 0;
         mi->flags = (uint16_t)((w[1] >> 29) * AMD_FLAG_NEG0);
         return pshv(mi, w[0] & 0xFF) && pdef(mi, pdst(mi, (w[0] >> 8) & 0x7F))
@@ -466,6 +475,9 @@ static int dvop3(const uint32_t *w, minst_t *mi)
     if (amd_fmod(mi->op)) {
         if ((w[0] & 0xF800u) != 0 || ((w[1] >> 27) & 3u) != 0) return 0;
         mi->flags = (uint16_t)((w[1] >> 29) * AMD_FLAG_NEG0 + ((w[0] >> 8) & 7u) * AMD_FLAG_ABS0);
+        if (two && (mi->flags & (AMD_FLAG_NEG0 * 4u | AMD_FLAG_ABS0 * 4u)) != 0) return 0;
+        if (mi->op == AMD_V_LDEXP_F64 && (mi->flags & (AMD_FLAG_NEG0 * 2u | AMD_FLAG_ABS0 * 2u)) != 0) return 0;
+        if (amd_enc_ent(D.A, mi->op)->fmt == AMD_FMT_VOP2) mi->flags |= AMD_FLAG_E64;
     } else if ((w[0] & 0xFF00u) != 0 || w[1] >> 27 != 0) {
         return 0;
     }
@@ -664,6 +676,8 @@ static int dgood(const minst_t *mi, uint32_t fmt)
         const moperand_t *o = &mi->operands[i];
         uint32_t w = amd_opw(D.A, mi, i);
         if (fmt == AMD_FMT_FLAT && o->kind == MOP_IMM && o->imm < 0) return 0;
+        if (o->kind == MOP_IMM && w == 1 && amd_d64(mi->op) && amd_inl(mi->op, o->imm) - 240u < 8u) return 0;
+        if (o->kind == MOP_VGPR && w == 2 && amd_d64(mi->op) && isg9() && o->reg_num % 2 != 0) return 0;
         if (mi->op == AMD_INSN || (o->kind != MOP_SGPR && o->kind != MOP_VGPR)) continue;
         if (fmt == AMD_FMT_FLAT && o->kind == MOP_SGPR) return 0;
         if (sh == NULL && flat && o->kind == MOP_VGPR) w = o->nreg ? o->nreg : 1u;

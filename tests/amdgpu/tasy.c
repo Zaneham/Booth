@@ -12,7 +12,8 @@ enum {
     ASY_V2, ASY_V2_CND, ASY_V3A, ASY_V3B, ASY_VC,
     ASY_DSR, ASY_DSW, ASY_DSRTN, ASY_DSBPM,
     ASY_GLD, ASY_GLD2, ASY_GST, ASY_GST2, ASY_GATM, ASY_GCAS,
-    ASY_SLD, ASY_SST, ASY_FLD, ASY_FST
+    ASY_SLD, ASY_SST, ASY_FLD, ASY_FST,
+    ASY_D1, ASY_D2, ASY_D2I, ASY_D3, ASY_DSC, ASY_DC, ASY_DCI
 };
 
 static const uint8_t asy_sh[AMD_OP_COUNT] = {
@@ -108,7 +109,43 @@ static const uint8_t asy_sh[AMD_OP_COUNT] = {
     [AMD_GLOBAL_ATOMIC_SMAX] = ASY_GATM, [AMD_GLOBAL_ATOMIC_SWAP] = ASY_GATM,
     [AMD_GLOBAL_ATOMIC_CMPSWAP] = ASY_GCAS,
     [AMD_SCRATCH_LOAD_DWORD] = ASY_SLD, [AMD_SCRATCH_STORE_DWORD] = ASY_SST,
-    [AMD_FLAT_LOAD_DWORD] = ASY_FLD, [AMD_FLAT_STORE_DWORD] = ASY_FST
+    [AMD_FLAT_LOAD_DWORD] = ASY_FLD, [AMD_FLAT_STORE_DWORD] = ASY_FST,
+    [AMD_V_CVT_F64_I32] = ASY_V1_D64,
+    [AMD_V_CVT_F64_U32] = ASY_V1_D64,
+    [AMD_V_CVT_I32_F64] = ASY_V1_S64,
+    [AMD_V_CVT_U32_F64] = ASY_V1_S64,
+    [AMD_V_RCP_F64] = ASY_D1,
+    [AMD_V_SQRT_F64] = ASY_D1,
+    [AMD_V_RSQ_F64] = ASY_D1,
+    [AMD_V_FLOOR_F64] = ASY_D1,
+    [AMD_V_CEIL_F64] = ASY_D1,
+    [AMD_V_TRUNC_F64] = ASY_D1,
+    [AMD_V_RNDNE_F64] = ASY_D1,
+    [AMD_V_FRACT_F64] = ASY_D1,
+    [AMD_V_ADD_F64] = ASY_D2,
+    [AMD_V_MUL_F64] = ASY_D2,
+    [AMD_V_MIN_F64] = ASY_D2,
+    [AMD_V_MAX_F64] = ASY_D2,
+    [AMD_V_LDEXP_F64] = ASY_D2I,
+    [AMD_V_FMA_F64] = ASY_D3,
+    [AMD_V_DIV_SCALE_F64] = ASY_DSC,
+    [AMD_V_DIV_FMAS_F64] = ASY_D3,
+    [AMD_V_DIV_FIXUP_F64] = ASY_D3,
+    [AMD_V_CMP_EQ_F64] = ASY_DC,
+    [AMD_V_CMP_LG_F64] = ASY_DC,
+    [AMD_V_CMP_LT_F64] = ASY_DC,
+    [AMD_V_CMP_LE_F64] = ASY_DC,
+    [AMD_V_CMP_GT_F64] = ASY_DC,
+    [AMD_V_CMP_GE_F64] = ASY_DC,
+    [AMD_V_CMP_O_F64] = ASY_DC,
+    [AMD_V_CMP_U_F64] = ASY_DC,
+    [AMD_V_CMP_NLT_F64] = ASY_DC,
+    [AMD_V_CMP_NLE_F64] = ASY_DC,
+    [AMD_V_CMP_NGT_F64] = ASY_DC,
+    [AMD_V_CMP_NGE_F64] = ASY_DC,
+    [AMD_V_CMP_NEQ_F64] = ASY_DC,
+    [AMD_V_CMP_NLG_F64] = ASY_DC,
+    [AMD_V_CMP_CLASS_F64] = ASY_DCI
 };
 
 static moperand_t asy_sg(uint16_t r, uint8_t n)
@@ -137,6 +174,15 @@ static moperand_t asy_im(int32_t v)
     memset(&o, 0, sizeof(o));
     o.kind = MOP_IMM;
     o.imm = v;
+    return o;
+}
+
+static moperand_t asy_vcc(void)
+{
+    moperand_t o;
+    memset(&o, 0, sizeof(o));
+    o.kind = MOP_SPECIAL;
+    o.imm = AMD_SPEC_VCC;
     return o;
 }
 
@@ -277,6 +323,48 @@ static int asy_bld(minst_t *mi, uint16_t op, uint8_t sh)
         mi->operands[0] = asy_vg(2, 1); mi->operands[1] = asy_vg(3, 1);
         mi->operands[2] = asy_im(0);
         return 1;
+    case ASY_D1:
+        mi->num_defs = 1; mi->num_uses = 1;
+        mi->operands[0] = asy_vg(4, 2);
+        mi->operands[1] = asy_vg(2, 2);
+        return 1;
+    case ASY_D2:
+        mi->num_defs = 1; mi->num_uses = 2;
+        mi->operands[0] = asy_vg(4, 2);
+        mi->operands[1] = asy_vg(2, 2);
+        mi->operands[2] = asy_vg(6, 2);
+        return 1;
+    case ASY_D2I:
+        mi->num_defs = 1; mi->num_uses = 2;
+        mi->operands[0] = asy_vg(4, 2);
+        mi->operands[1] = asy_vg(2, 2);
+        mi->operands[2] = asy_vg(1, 1);
+        return 1;
+    case ASY_D3:
+        mi->num_defs = 1; mi->num_uses = 3;
+        mi->operands[0] = asy_vg(4, 2);
+        mi->operands[1] = asy_vg(2, 2);
+        mi->operands[2] = asy_vg(6, 2);
+        mi->operands[3] = asy_vg(8, 2);
+        return 1;
+    case ASY_DSC:
+        mi->num_defs = 2; mi->num_uses = 3;
+        mi->operands[0] = asy_vg(4, 2);
+        mi->operands[1] = asy_vcc();
+        mi->operands[2] = asy_vg(2, 2);
+        mi->operands[3] = asy_vg(6, 2);
+        mi->operands[4] = asy_vg(8, 2);
+        return 1;
+    case ASY_DC:
+        mi->num_defs = 0; mi->num_uses = 2;
+        mi->operands[0] = asy_vg(2, 2);
+        mi->operands[1] = asy_vg(6, 2);
+        return 1;
+    case ASY_DCI:
+        mi->num_defs = 0; mi->num_uses = 2;
+        mi->operands[0] = asy_vg(2, 2);
+        mi->operands[1] = asy_vg(1, 1);
+        return 1;
     default:
         return 0;
     }
@@ -324,6 +412,13 @@ static int asy_txt(char *buf, int n, uint8_t sh, const char *mn, int w64)
     case ASY_SST:    return snprintf(buf, n, "%s v2, v3, off", mn);
     case ASY_FLD:    return snprintf(buf, n, "%s v1, v[2:3]", mn);
     case ASY_FST:    return snprintf(buf, n, "%s v[2:3], v4", mn);
+    case ASY_D1:      return snprintf(buf, n, "%s v[4:5], v[2:3]", mn);
+    case ASY_D2:      return snprintf(buf, n, "%s v[4:5], v[2:3], v[6:7]", mn);
+    case ASY_D2I:     return snprintf(buf, n, "%s v[4:5], v[2:3], v1", mn);
+    case ASY_D3:      return snprintf(buf, n, "%s v[4:5], v[2:3], v[6:7], v[8:9]", mn);
+    case ASY_DSC:     return snprintf(buf, n, "%s v[4:5], %s, v[2:3], v[6:7], v[8:9]", mn, vcc);
+    case ASY_DC:      return snprintf(buf, n, "%s %s, v[2:3], v[6:7]", mn, vcc);
+    case ASY_DCI:     return snprintf(buf, n, "%s %s, v[2:3], v1", mn, vcc);
     default:         return 0;
     }
 }
@@ -1152,6 +1247,186 @@ static const asy_exp_t asy_exp[] = {
     { AMD_TARGET_GFX1200,    AMD_GLOBAL_ATOMIC_CMPSWAP, "7c000dee0000000202000000" },
     { AMD_TARGET_GFX1200,    AMD_SCRATCH_LOAD_DWORD,    "7c0005ed0100020002000000" },
     { AMD_TARGET_GFX1200,    AMD_SCRATCH_STORE_DWORD,   "7c8006ed0000820102000000" },
+    { AMD_TARGET_GFX90A,     AMD_V_CVT_F64_I32,         "0209087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_CVT_F64_U32,         "022d087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_CVT_I32_F64,         "0207027e" },
+    { AMD_TARGET_GFX90A,     AMD_V_CVT_U32_F64,         "022b027e" },
+    { AMD_TARGET_GFX90A,     AMD_V_RCP_F64,             "024b087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_SQRT_F64,            "0251087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_RSQ_F64,             "024d087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_FLOOR_F64,           "0235087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_CEIL_F64,            "0231087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_TRUNC_F64,           "022f087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_RNDNE_F64,           "0233087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_FRACT_F64,           "0265087e" },
+    { AMD_TARGET_GFX90A,     AMD_V_ADD_F64,             "040080d2020d0200" },
+    { AMD_TARGET_GFX90A,     AMD_V_MUL_F64,             "040081d2020d0200" },
+    { AMD_TARGET_GFX90A,     AMD_V_MIN_F64,             "040082d2020d0200" },
+    { AMD_TARGET_GFX90A,     AMD_V_MAX_F64,             "040083d2020d0200" },
+    { AMD_TARGET_GFX90A,     AMD_V_LDEXP_F64,           "040084d202030200" },
+    { AMD_TARGET_GFX90A,     AMD_V_FMA_F64,             "0400ccd1020d2204" },
+    { AMD_TARGET_GFX90A,     AMD_V_DIV_SCALE_F64,       "046ae1d1020d2204" },
+    { AMD_TARGET_GFX90A,     AMD_V_DIV_FMAS_F64,        "0400e3d1020d2204" },
+    { AMD_TARGET_GFX90A,     AMD_V_DIV_FIXUP_F64,       "0400dfd1020d2204" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_EQ_F64,          "020dc47c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_LG_F64,          "020dca7c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_LT_F64,          "020dc27c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_LE_F64,          "020dc67c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_GT_F64,          "020dc87c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_GE_F64,          "020dcc7c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_O_F64,           "020dce7c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_U_F64,           "020dd07c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NLT_F64,         "020ddc7c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NLE_F64,         "020dd87c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NGT_F64,         "020dd67c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NGE_F64,         "020dd27c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NEQ_F64,         "020dda7c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_NLG_F64,         "020dd47c" },
+    { AMD_TARGET_GFX90A,     AMD_V_CMP_CLASS_F64,       "0203247c" },
+    { AMD_TARGET_GFX942,     AMD_V_CVT_F64_I32,         "0209087e" },
+    { AMD_TARGET_GFX942,     AMD_V_CVT_F64_U32,         "022d087e" },
+    { AMD_TARGET_GFX942,     AMD_V_CVT_I32_F64,         "0207027e" },
+    { AMD_TARGET_GFX942,     AMD_V_CVT_U32_F64,         "022b027e" },
+    { AMD_TARGET_GFX942,     AMD_V_RCP_F64,             "024b087e" },
+    { AMD_TARGET_GFX942,     AMD_V_SQRT_F64,            "0251087e" },
+    { AMD_TARGET_GFX942,     AMD_V_RSQ_F64,             "024d087e" },
+    { AMD_TARGET_GFX942,     AMD_V_FLOOR_F64,           "0235087e" },
+    { AMD_TARGET_GFX942,     AMD_V_CEIL_F64,            "0231087e" },
+    { AMD_TARGET_GFX942,     AMD_V_TRUNC_F64,           "022f087e" },
+    { AMD_TARGET_GFX942,     AMD_V_RNDNE_F64,           "0233087e" },
+    { AMD_TARGET_GFX942,     AMD_V_FRACT_F64,           "0265087e" },
+    { AMD_TARGET_GFX942,     AMD_V_ADD_F64,             "040080d2020d0200" },
+    { AMD_TARGET_GFX942,     AMD_V_MUL_F64,             "040081d2020d0200" },
+    { AMD_TARGET_GFX942,     AMD_V_MIN_F64,             "040082d2020d0200" },
+    { AMD_TARGET_GFX942,     AMD_V_MAX_F64,             "040083d2020d0200" },
+    { AMD_TARGET_GFX942,     AMD_V_LDEXP_F64,           "040084d202030200" },
+    { AMD_TARGET_GFX942,     AMD_V_FMA_F64,             "0400ccd1020d2204" },
+    { AMD_TARGET_GFX942,     AMD_V_DIV_SCALE_F64,       "046ae1d1020d2204" },
+    { AMD_TARGET_GFX942,     AMD_V_DIV_FMAS_F64,        "0400e3d1020d2204" },
+    { AMD_TARGET_GFX942,     AMD_V_DIV_FIXUP_F64,       "0400dfd1020d2204" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_EQ_F64,          "020dc47c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_LG_F64,          "020dca7c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_LT_F64,          "020dc27c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_LE_F64,          "020dc67c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_GT_F64,          "020dc87c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_GE_F64,          "020dcc7c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_O_F64,           "020dce7c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_U_F64,           "020dd07c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NLT_F64,         "020ddc7c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NLE_F64,         "020dd87c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NGT_F64,         "020dd67c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NGE_F64,         "020dd27c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NEQ_F64,         "020dda7c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_NLG_F64,         "020dd47c" },
+    { AMD_TARGET_GFX942,     AMD_V_CMP_CLASS_F64,       "0203247c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CVT_F64_I32,         "0209087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_CVT_F64_U32,         "022d087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_CVT_I32_F64,         "0207027e" },
+    { AMD_TARGET_GFX1030,    AMD_V_CVT_U32_F64,         "022b027e" },
+    { AMD_TARGET_GFX1030,    AMD_V_RCP_F64,             "025f087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_SQRT_F64,            "0269087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_RSQ_F64,             "0263087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_FLOOR_F64,           "0235087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_CEIL_F64,            "0231087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_TRUNC_F64,           "022f087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_RNDNE_F64,           "0233087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_FRACT_F64,           "027d087e" },
+    { AMD_TARGET_GFX1030,    AMD_V_ADD_F64,             "040064d5020d0200" },
+    { AMD_TARGET_GFX1030,    AMD_V_MUL_F64,             "040065d5020d0200" },
+    { AMD_TARGET_GFX1030,    AMD_V_MIN_F64,             "040066d5020d0200" },
+    { AMD_TARGET_GFX1030,    AMD_V_MAX_F64,             "040067d5020d0200" },
+    { AMD_TARGET_GFX1030,    AMD_V_LDEXP_F64,           "040068d502030200" },
+    { AMD_TARGET_GFX1030,    AMD_V_FMA_F64,             "04004cd5020d2204" },
+    { AMD_TARGET_GFX1030,    AMD_V_DIV_SCALE_F64,       "046a6ed5020d2204" },
+    { AMD_TARGET_GFX1030,    AMD_V_DIV_FMAS_F64,        "040070d5020d2204" },
+    { AMD_TARGET_GFX1030,    AMD_V_DIV_FIXUP_F64,       "040060d5020d2204" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_EQ_F64,          "020d447c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_LG_F64,          "020d4a7c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_LT_F64,          "020d427c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_LE_F64,          "020d467c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_GT_F64,          "020d487c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_GE_F64,          "020d4c7c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_O_F64,           "020d4e7c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_U_F64,           "020d507c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NLT_F64,         "020d5c7c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NLE_F64,         "020d587c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NGT_F64,         "020d567c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NGE_F64,         "020d527c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NEQ_F64,         "020d5a7c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_NLG_F64,         "020d547c" },
+    { AMD_TARGET_GFX1030,    AMD_V_CMP_CLASS_F64,       "0203507d" },
+    { AMD_TARGET_GFX1100,    AMD_V_CVT_F64_I32,         "0209087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_CVT_F64_U32,         "022d087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_CVT_I32_F64,         "0207027e" },
+    { AMD_TARGET_GFX1100,    AMD_V_CVT_U32_F64,         "022b027e" },
+    { AMD_TARGET_GFX1100,    AMD_V_RCP_F64,             "025f087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_SQRT_F64,            "0269087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_RSQ_F64,             "0263087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_FLOOR_F64,           "0235087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_CEIL_F64,            "0231087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_TRUNC_F64,           "022f087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_RNDNE_F64,           "0233087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_FRACT_F64,           "027d087e" },
+    { AMD_TARGET_GFX1100,    AMD_V_ADD_F64,             "040027d7020d0200" },
+    { AMD_TARGET_GFX1100,    AMD_V_MUL_F64,             "040028d7020d0200" },
+    { AMD_TARGET_GFX1100,    AMD_V_MIN_F64,             "040029d7020d0200" },
+    { AMD_TARGET_GFX1100,    AMD_V_MAX_F64,             "04002ad7020d0200" },
+    { AMD_TARGET_GFX1100,    AMD_V_LDEXP_F64,           "04002bd702030200" },
+    { AMD_TARGET_GFX1100,    AMD_V_FMA_F64,             "040014d6020d2204" },
+    { AMD_TARGET_GFX1100,    AMD_V_DIV_SCALE_F64,       "046afdd6020d2204" },
+    { AMD_TARGET_GFX1100,    AMD_V_DIV_FMAS_F64,        "040038d6020d2204" },
+    { AMD_TARGET_GFX1100,    AMD_V_DIV_FIXUP_F64,       "040028d6020d2204" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_EQ_F64,          "020d447c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_LG_F64,          "020d4a7c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_LT_F64,          "020d427c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_LE_F64,          "020d467c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_GT_F64,          "020d487c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_GE_F64,          "020d4c7c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_O_F64,           "020d4e7c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_U_F64,           "020d507c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NLT_F64,         "020d5c7c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NLE_F64,         "020d587c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NGT_F64,         "020d567c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NGE_F64,         "020d527c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NEQ_F64,         "020d5a7c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_NLG_F64,         "020d547c" },
+    { AMD_TARGET_GFX1100,    AMD_V_CMP_CLASS_F64,       "0203fe7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CVT_F64_I32,         "0209087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_CVT_F64_U32,         "022d087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_CVT_I32_F64,         "0207027e" },
+    { AMD_TARGET_GFX1200,    AMD_V_CVT_U32_F64,         "022b027e" },
+    { AMD_TARGET_GFX1200,    AMD_V_RCP_F64,             "025f087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_SQRT_F64,            "0269087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_RSQ_F64,             "0263087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_FLOOR_F64,           "0235087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_CEIL_F64,            "0231087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_TRUNC_F64,           "022f087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_RNDNE_F64,           "0233087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_FRACT_F64,           "027d087e" },
+    { AMD_TARGET_GFX1200,    AMD_V_ADD_F64,             "020d0804" },
+    { AMD_TARGET_GFX1200,    AMD_V_MUL_F64,             "020d080c" },
+    { AMD_TARGET_GFX1200,    AMD_V_MIN_F64,             "020d081a" },
+    { AMD_TARGET_GFX1200,    AMD_V_MAX_F64,             "020d081c" },
+    { AMD_TARGET_GFX1200,    AMD_V_LDEXP_F64,           "04002bd702030200" },
+    { AMD_TARGET_GFX1200,    AMD_V_FMA_F64,             "040014d6020d2204" },
+    { AMD_TARGET_GFX1200,    AMD_V_DIV_SCALE_F64,       "046afdd6020d2204" },
+    { AMD_TARGET_GFX1200,    AMD_V_DIV_FMAS_F64,        "040038d6020d2204" },
+    { AMD_TARGET_GFX1200,    AMD_V_DIV_FIXUP_F64,       "040028d6020d2204" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_EQ_F64,          "020d447c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_LG_F64,          "020d4a7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_LT_F64,          "020d427c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_LE_F64,          "020d467c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_GT_F64,          "020d487c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_GE_F64,          "020d4c7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_O_F64,           "020d4e7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_U_F64,           "020d507c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NLT_F64,         "020d5c7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NLE_F64,         "020d587c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NGT_F64,         "020d567c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NGE_F64,         "020d527c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NEQ_F64,         "020d5a7c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_NLG_F64,         "020d547c" },
+    { AMD_TARGET_GFX1200,    AMD_V_CMP_CLASS_F64,       "0203fe7c" },
 };
 
 #define ASY_NEXP ((int)(sizeof(asy_exp) / sizeof(asy_exp[0])))
@@ -1293,3 +1568,138 @@ static void asy04(void)
     PASS();
 }
 TH_REG("asy", 4, "every assayed opcode renders operands", asy04)
+
+static int asy_asm(const char *chip, const char *text, uint8_t *out, int max)
+{
+    static char log[4096];
+    FILE *f = fopen("build/asy64.s", "wb");
+    int n;
+
+    if (f == NULL) return -1;
+    fprintf(f, ".amdgcn_target \"amdgcn-amd-amdhsa--%s\"\nf:\n%s    s_endpgm\n", chip, text);
+    fclose(f);
+    remove("build/asy64.o");
+    if (th_run(BC_BIN " asm build/asy64.s -o build/asy64.o", log, (int)sizeof log) != 0) return 0;
+    f = fopen("build/asy64.o", "rb");
+    if (f == NULL) return -1;
+    n = (int)fread(out, 1, (size_t)max, f);
+    fclose(f);
+    return n;
+}
+
+static const char *const asy_dln[] = {
+    "v_add_f64 v[2:3], v[4:5], 1.0",
+    "v_add_f64 v[2:3], -v[4:5], |v[6:7]|",
+    "v_fma_f64 v[2:3], -v[4:5], v[6:7], 1.0",
+    "v_mul_f64 v[2:3], 0.5, v[6:7]",
+    "v_rcp_f64 v[2:3], 1.5",
+    "v_ldexp_f64 v[2:3], -v[4:5], 64",
+    "v_cmp_lt_f64 VCC, 1.0, v[6:7]",
+    "v_cmp_class_f64 VCC, v[4:5], 3",
+    "v_div_scale_f64 v[2:3], VCC, v[4:5], 1.0, v[8:9]",
+    "v_cvt_f64_i32 v[2:3], 1.0",
+};
+
+static const struct { const char *chip, *hex; } asy_dhx[] = {
+    { "gfx90a",
+      "020080d204e50100"
+      "020280d2040d0220"
+      "0200ccd1040dca23"
+      "020081d2f00c0200"
+      "ff4a047e0000f83f"
+      "020084d204810120"
+      "f20cc27c"
+      "6a0012d004070100"
+      "026ae1d104e52104"
+      "f208047e" },
+    { "gfx942",
+      "020080d204e50100"
+      "020280d2040d0220"
+      "0200ccd1040dca23"
+      "020081d2f00c0200"
+      "ff4a047e0000f83f"
+      "020084d204810120"
+      "f20cc27c"
+      "6a0012d004070100"
+      "026ae1d104e52104"
+      "f208047e" },
+    { "gfx1030",
+      "020064d504e50100"
+      "020264d5040d0220"
+      "02004cd5040dca23"
+      "020065d5f00c0200"
+      "ff5e047e0000f83f"
+      "020068d504810120"
+      "f20c427c"
+      "6a00a8d404070100"
+      "026a6ed504e52104"
+      "f208047e" },
+    { "gfx1100",
+      "020027d704e50100"
+      "020227d7040d0220"
+      "020014d6040dca23"
+      "020028d7f00c0200"
+      "ff5e047e0000f83f"
+      "02002bd704810120"
+      "f20c427c"
+      "6a007fd404070100"
+      "026afdd604e52104"
+      "f208047e" },
+    { "gfx1200",
+      "020002d504e50100"
+      "020202d5040d0220"
+      "020014d6040dca23"
+      "f00c040c"
+      "ff5e047e0000f83f"
+      "02002bd704810120"
+      "f20c427c"
+      "6a007fd404070100"
+      "026afdd604e52104"
+      "f208047e" },
+};
+
+static void asy05(void)
+{
+    static uint8_t want[256], got[8192];
+    char text[1024];
+
+    for (size_t t = 0; t < sizeof asy_dhx / sizeof asy_dhx[0]; t++) {
+        const char *vcc = asy_dhx[t].chip[3] == '9' ? "vcc" : "vcc_lo";
+        int n = 0, nw = asy_hex(asy_dhx[t].hex, want, (int)sizeof want), ng, hit = 0;
+
+        for (size_t i = 0; i < sizeof asy_dln / sizeof asy_dln[0]; i++) {
+            const char *v = strstr(asy_dln[i], "VCC");
+            int k = v ? (int)(v - asy_dln[i]) : (int)strlen(asy_dln[i]);
+
+            n += snprintf(text + n, sizeof text - (size_t)n, "    %.*s%s%s\n", k, asy_dln[i],
+                          v ? vcc : "", v ? v + 3 : "");
+        }
+        ng = asy_asm(asy_dhx[t].chip, text, got, (int)sizeof got);
+        CHECK(nw > 0 && ng > nw);
+        for (int i = 0; i + nw <= ng; i += 4) hit += memcmp(got + i, want, (size_t)nw) == 0;
+        CHEQ(hit, 1);
+    }
+    PASS();
+}
+TH_REG("asy", 5, "a double line gives llvm-mc's bytes", asy05)
+
+static void asy06(void)
+{
+    static const struct { const char *chip, *text; } no[] = {
+        { "gfx1100", "    v_add_f64 v[2:3], v[4:5], 0.1\n" },
+        { "gfx1100", "    v_add_f64 v2, v[4:5], v[6:7]\n" },
+        { "gfx1100", "    v_ldexp_f64 v[2:3], v[4:5], 1.0\n" },
+        { "gfx1100", "    v_ldexp_f64 v[2:3], v[4:5], -v6\n" },
+        { "gfx1100", "    v_sqrt_f64 v[2:3], -v[4:5]\n" },
+        { "gfx942",  "    v_add_f64 v[2:3], v[5:6], v[6:7]\n" },
+        { "gfx942",  "    v_add_f64 v[2:3], v[4:5], 1.25\n" },
+        { "gfx1100", "    v_add_f32 v2, 1e300, v6\n" },
+    };
+    static uint8_t got[8192];
+
+    CHECK(asy_asm("gfx1100", "    v_add_f64 v[2:3], v[5:6], 1.25\n", got, (int)sizeof got) > 0);
+    for (size_t i = 0; i < sizeof no / sizeof no[0]; i++)
+        CHEQ(asy_asm(no[i].chip, no[i].text, got, (int)sizeof got), 0);
+    PASS();
+}
+TH_REG("asy", 6, "a double line that can't be is refused", asy06)
