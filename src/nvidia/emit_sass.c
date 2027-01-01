@@ -779,6 +779,8 @@ static uint32_t sansv(void)
     return (sast.low != 0u && t > SA_RLOW) ? t - SA_RLOW : 0u;
 }
 
+/* A function normally stays clear of the kernel's registers. If it runs out,
+ * it starts again from R24 and saves the ones it borrows. */
 static int salow(void)
 {
     if (sast.isfn == 0u || sast.low != 0u || sast.fbas <= SA_RLOW) return 0;
@@ -2906,6 +2908,8 @@ static void samma(const nv_minst_t *I, const nv_asm_t *A, const samm_t *m)
     for (uint32_t k = 0; k < m->nd; k++)
         samcp(sarg(&A->ops[k]), cb + k, 1u);
 }
+
+/* ---- cp.async ---- */
 
 typedef struct { uint8_t ca, pf, ty, d, s; } sacp_t;
 

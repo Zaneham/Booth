@@ -5723,6 +5723,8 @@ static int cgobj(const lower_t *L, uint32_t obj)
     return 1;
 }
 
+/* ---- Memcpy ---- */
+
 static uint32_t mcaln(const lower_t *L, uint32_t p, uint8_t *as)
 {
     uint32_t t = ref_type(L, p), a = 0u;
@@ -5804,6 +5806,8 @@ static void mcst(lower_t *L, uint32_t p, uint8_t as, uint32_t off,
     }
 }
 
+/* A misaligned load faults on the GPU, so each side is only touched in
+ * pieces as wide as its own alignment. */
 static void mccpy(lower_t *L, uint32_t dp, uint32_t sp, uint32_t n)
 {
     uint8_t  das, sas;
@@ -7921,6 +7925,10 @@ static uint32_t brto(lower_t *L, uint32_t b)
     return j;
 }
 
+/* ---- Struct ?: ---- */
+
+/* One side of a ?: can be a struct and the other a pointer to one. Copying
+ * both to locals makes them both pointers. */
 static uint32_t tslot(lower_t *L, uint32_t thn_n, uint32_t els_n,
                       uint32_t tv, uint32_t ev)
 {
@@ -11060,6 +11068,8 @@ static int ainit(lower_t *L, uint32_t node, uint32_t base, uint32_t ty,
     return 1;
 }
 
+/* ---- Member defaults ---- */
+
 static int fdput(lower_t *L, uint32_t node, uint32_t base,
                  const struct_def_t *sd, int f, int depth)
 {
@@ -13190,6 +13200,8 @@ static void ucoll(lower_t *L, uint32_t root)
         }
     }
 }
+
+/* ---- Global starting values ---- */
 
 #define GI_DEEP 16
 #define GI_MAXB 65536u

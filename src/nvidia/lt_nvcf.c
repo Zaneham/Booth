@@ -512,6 +512,8 @@ static int calm(const lt_ncf_t *c, uint32_t x, uint32_t h)
     return 0;
 }
 
+/* ---- Loop exits ---- */
+
 static int lone(const lt_ncf_t *c, uint32_t k)
 {
     assert(c != NULL);

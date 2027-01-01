@@ -63,6 +63,8 @@ typedef struct {
         uint32_t type;       /* promoted type (pointee of the ptr type) */
     } promote[M2R_MAX_PROMOTE];
     int num_promote;
+    /* Only 256 variables fit in one pass. more asks for another, and skip
+     * counts the ones that have to stay in memory. */
     uint32_t skip;
     int      more;
 
@@ -768,6 +770,8 @@ static void mshft(bir_module_t *M, const bir_func_t *F, uint32_t lim,
     }
 }
 
+/* Phis can make a function bigger than it was, so the functions after it
+ * get moved along to make room. */
 static int mroom(m2r_t *S, uint32_t need)
 {
     bir_module_t *M = S->M;
