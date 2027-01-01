@@ -11164,6 +11164,61 @@ static int rilst(lower_t *L, uint32_t il, uint32_t slot, uint32_t aty)
     return 1;
 }
 
+static int ginum(const lower_t *L, uint32_t list);
+
+static int is_char_type(const lower_t *L, uint32_t ty)
+{
+    return ty < L->M->num_types
+        && L->M->types[ty].kind == BIR_TYPE_INT
+        && L->M->types[ty].width == 8u;
+}
+
+static int uns_dim(lower_t *L, uint32_t node, uint32_t elem_t, int exp_dims,
+                   uint32_t next, const char *name, uint32_t *out)
+{
+    if (next && ND(L, next)->type == AST_INIT_LIST) {
+        int cnt = ginum(L, next);
+        if (cnt <= 0 || cnt > CE_MAXDIM) {
+            lower_error(L, node, BC_E131, name);
+            return 0;
+        }
+        *out = (uint32_t)cnt;
+        return 1;
+    }
+    if (exp_dims == 0 && next && ND(L, next)->type == AST_STRING_LIT
+        && is_char_type(L, elem_t)) {
+        char bytes[2048];
+        uint32_t blen = sdec(L->src + ND(L, next)->d.text.offset,
+                             ND(L, next)->d.text.len, bytes, sizeof bytes);
+        if (blen + 1u > CE_MAXDIM) {
+            lower_error(L, node, BC_E131, name);
+            return 0;
+        }
+        *out = blen + 1u;
+        return 1;
+    }
+    lower_error(L, node, BC_E131, name);
+    return 0;
+}
+
+static int sinit(lower_t *L, uint32_t node, uint32_t base, uint32_t elem_t,
+                 uint32_t count, uint32_t str_n, const char *nm)
+{
+    char bytes[2048];
+    uint32_t blen = sdec(L->src + ND(L, str_n)->d.text.offset,
+                         ND(L, str_n)->d.text.len, bytes, sizeof bytes);
+    if (blen + 1u > count) {
+        lower_error(L, node, BC_E660, nm);
+        return 0;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        int64_t ch = i < blen ? (int64_t)(unsigned char)bytes[i] : 0;
+        astor(L, BIR_MAKE_CONST(bir_const_int(L->M, elem_t, ch)),
+              agep(L, base, elem_t, (int64_t)i));
+    }
+    return 1;
+}
+
 static void lower_var_decl(lower_t *L, uint32_t node)
 {
     L->cur_node = node;
@@ -11263,6 +11318,29 @@ static void lower_var_decl(lower_t *L, uint32_t node)
     int ndim = 0;
     int max_dims = n->d.oper.op;  /* how many [N] the parser saw */
 
+    if (max_dims < 0 && !(n->cuda_flags & CUDA_SHARED)) {
+        int exp_dims = -max_dims - 1;
+        if (exp_dims < 0 || exp_dims >= 8) {
+            lower_error(L, node, BC_E131, name);
+            return;
+        }
+        for (int d = 0; d < exp_dims; d++) {
+            int64_t aval;
+            if (!next || ND(L, next)->type == AST_INIT_LIST
+                || !cival(L, next, &aval) || aval < 0 || aval > CE_MAXDIM) {
+                char an[96];
+                abnm(L, name, next ? next : node, an, (int)sizeof an);
+                if (!sdemt(L, node)) lower_error(L, node, BC_E131, an);
+                return;
+            }
+            dims[d + 1] = (uint32_t)aval;
+            next = ND(L, next)->next_sibling;
+        }
+        if (!uns_dim(L, node, elem_t, exp_dims, next, name, &dims[0])) return;
+        ndim = exp_dims + 1;
+        is_array = 1;
+    }
+
     while (next && ndim < 8 && ndim < max_dims) {
         int64_t aval;
         if (ND(L, next)->type == AST_INIT_LIST) break;
@@ -11313,9 +11391,15 @@ static void lower_var_decl(lower_t *L, uint32_t node)
         if (next && ND(L, next)->type == AST_INIT_LIST) {
             L->nzst = 0;
             ainit(L, node, BIR_MAKE_VAL(alloca), arr_t, next, 0, name);
+        } else if (next && ND(L, next)->type == AST_STRING_LIT
+                   && ndim == 1 && is_char_type(L, elem_t)) {
+            sinit(L, node, BIR_MAKE_VAL(alloca), elem_t, dims[0], next, name);
         } else if (!next || ND(L, next)->type == AST_NONE) {
             L->nzst = 0;
             fdini(L, node, BIR_MAKE_VAL(alloca), arr_t, 0);
+        } else {
+            lower_error(L, node, BC_E661,
+                        "an array initialiser Booth does not support");
         }
         return;
     }
@@ -13348,12 +13432,13 @@ static void collect_global_var(lower_t *L, uint32_t node)
 
     uint32_t next = ND(L, name_n)->next_sibling;
     int ndcl = ND(L, node)->d.oper.op, ndim = 0;
+    int exp_dims = ndcl < 0 ? -ndcl - 1 : ndcl;
     uint32_t dims[8];
-    if (ndcl > 8) {
+    if (exp_dims < 0 || exp_dims >= (ndcl < 0 ? 8 : 9)) {
         lower_error(L, node, BC_E131, gname);
         return;
     }
-    while (next && ndim < ndcl && ND(L, next)->type != AST_INIT_LIST) {
+    while (next && ndim < exp_dims && ND(L, next)->type != AST_INIT_LIST) {
         int64_t aval;
         if (!cival(L, next, &aval) || aval < 0 || aval > CE_MAXDIM) {
             lower_error(L, node, BC_E131, gname);

@@ -123,7 +123,7 @@ static uint32_t st_ptr(sema_ctx_t *S, uint32_t pointee)
 
 static uint32_t st_dims(sema_ctx_t *S, uint32_t t, int nd)
 {
-    if (nd < 0) nd = 1;
+    if (nd < 0) nd = -nd;
     for (int i = 0; i < nd && i < 8; i++) t = st_ptr(S, t);
     return t;
 }
@@ -1429,6 +1429,20 @@ static void check_var_decl(sema_ctx_t *S, uint32_t node)
             if (init_n) check_expr(S, init_n);
             return;
         }
+    }
+
+    if (pdims < 0) {
+        int total = -pdims;
+        uint32_t cur = next;
+        annotate(S, node, st_array(S, var_type, 0));
+        add_sym(S, name, st_dims(S, var_type, total), node, SYM_VAR,
+                n->cuda_flags);
+        for (int d = 0; d < total - 1 && d < 8 && cur; d++) {
+            check_expr(S, cur);
+            cur = ND(S, cur)->next_sibling;
+        }
+        if (cur && ND(S, cur)->type != AST_NONE) check_expr(S, cur);
+        return;
     }
 
     annotate(S, node, var_type);
