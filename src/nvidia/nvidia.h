@@ -178,6 +178,7 @@ typedef enum {
     NV_TRAP,          /* trap; */
     NV_CVTA_GLB,
     NV_CVTA_LOC,
+    NV_CVTA_SHR,
     NV_CALL,
     NV_ST_RETP,
     NV_CVT_U32_U16,
@@ -268,6 +269,7 @@ extern const nv_mmash_t nv_mmash[NV_MMA_NSHAPE];
 #define NV_WM_BLAY(f) (((unsigned)(f) >> 6) & 1u)
 #define NV_WM_ROLE(f) (((unsigned)(f) >> 7) & 3u)
 #define NV_WM_BOP(f)  (((unsigned)(f) >> 9) & 1u)
+#define NV_WM_SHR     0x400u
 
 uint8_t nv_wmrf(uint32_t row);
 
@@ -337,6 +339,7 @@ typedef struct {
 #define NV_RFSZ(rf) (((rf) == NV_RF_U64 || (rf) == NV_RF_F64) ? 8u : \
                      ((rf) == NV_RF_U16 || (rf) == NV_RF_F16) ? 2u : 4u)
 #define NV_PAGG(P)  ((P)->size != 0u)
+#define NV_PBYT(P)  ((P)->size == 0u && (P)->algn == 1u)
 
 typedef struct {
     uint32_t    name;        /* string table offset */

@@ -45,6 +45,9 @@ Booth — Changelog
 
 ### Backends
 
+- #506: All 187 files of ggml's CUDA backend compile for NVIDIA, from its own
+  source (Zane Hambly, 2027-01-01)
+
 - #505: `sinf`, `cosf` and `tanf` are right on NVIDIA cards through SASS.
   They were given radians, and the card counts in turns
   (Zane Hambly, 2027-01-01)

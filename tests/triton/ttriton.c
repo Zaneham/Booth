@@ -679,7 +679,7 @@ TH_REG("tri", 31, "zeros and full refuse a bad dtype or shape", tri31)
 
 static int tt_seq(const char *path, const char *const *pat, int n)
 {
-    static char fbuf[65536];
+    static char fbuf[131072];
     const char *p = fbuf;
     size_t len;
     int i;

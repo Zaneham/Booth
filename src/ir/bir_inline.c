@@ -9,6 +9,7 @@
  */
 
 #include "bir_inline.h"
+#include "bir_insert.h"
 #include "backend.h"
 #include <string.h>
 #include <stdio.h>
@@ -445,7 +446,65 @@ static uint32_t aspass(const bir_module_t *M)
     return hit;
 }
 
-int bir_asfix(bir_module_t *M)
+static int asnar(const bir_module_t *M, uint32_t v)
+{
+    uint32_t t;
+
+    if (v == BIR_VAL_NONE || BIR_VAL_IS_CONST(v)
+        || BIR_VAL_INDEX(v) >= M->num_insts) return 0;
+    t = M->insts[BIR_VAL_INDEX(v)].type;
+    return t < M->num_types && M->types[t].kind == BIR_TYPE_PTR
+        && (M->types[t].addrspace == BIR_AS_SHARED
+         || M->types[t].addrspace == BIR_AS_PRIVATE);
+}
+
+static int asput(bir_module_t *M, uint32_t b, uint32_t j, uint32_t k)
+{
+    const bir_inst_t *I = &M->insts[M->blocks[b].first_inst + j];
+    int ph = I->op == BIR_PHI;
+    uint32_t v = asopv(M, I, k), pb = ph ? asopv(M, I, k - 1u) : b;
+    uint32_t at;
+    bir_inst_t c, *J;
+
+    if (!asnar(M, v) || pb >= M->num_blocks) return 0;
+    if (ph && M->blocks[pb].num_insts == 0u) return 0;
+    memset(&c, 0, sizeof c);
+    c.op = BIR_BITCAST;
+    c.num_operands = 1;
+    c.type = I->type;
+    at = bir_insert(M, pb, ph ? M->blocks[pb].num_insts - 1u : j, &c, 1u);
+    if (at == BIR_VAL_NONE) return 0;
+    if (BIR_VAL_INDEX(v) >= at) v = BIR_MAKE_VAL(BIR_VAL_INDEX(v) + 1u);
+    M->insts[at].operands[0] = v;
+    J = &M->insts[M->blocks[b].first_inst + j + (ph ? 0u : 1u)];
+    if (J->num_operands == BIR_OPERANDS_OVERFLOW)
+        M->extra_operands[J->operands[0] + k] = BIR_MAKE_VAL(at);
+    else
+        J->operands[k] = BIR_MAKE_VAL(at);
+    return !ph;
+}
+
+static void asgen(bir_module_t *M)
+{
+    for (uint32_t b = 0; b < M->num_blocks; b++) {
+        for (uint32_t j = 0; j < M->blocks[b].num_insts; j++) {
+            const bir_inst_t *I = &M->insts[M->blocks[b].first_inst + j];
+            uint32_t t = I->type, n;
+
+            if (I->op != BIR_SELECT && I->op != BIR_PHI) continue;
+            if (t >= M->num_types || M->types[t].kind != BIR_TYPE_PTR
+                || M->types[t].addrspace != BIR_AS_GENERIC) continue;
+            n = (I->num_operands == BIR_OPERANDS_OVERFLOW)
+              ? I->operands[1] : I->num_operands;
+            for (uint32_t k = 1; k < n; k += (I->op == BIR_PHI) ? 2u : 1u) {
+                j += (uint32_t)asput(M, b, j, k);
+                I = &M->insts[M->blocks[b].first_inst + j];
+            }
+        }
+    }
+}
+
+int bir_asfix(bir_module_t *M, int gen)
 {
     uint32_t n = 0;
 
@@ -457,12 +516,15 @@ int bir_asfix(bir_module_t *M)
         bir_inst_t *I = &M->insts[ni];
         uint32_t t = I->type;
 
-        if (!asder(I->op) || ASST[ni] >= AS_MIX) continue;
+        if (!asder(I->op) || ASST[ni] == AS_UNK) continue;
+        if (ASST[ni] == AS_MIX && !gen) continue;
+        if (ASST[ni] == AS_MIX) ASST[ni] = BIR_AS_GENERIC;
         if (t >= M->num_types || M->types[t].kind != BIR_TYPE_PTR) continue;
         if (M->types[t].addrspace == ASST[ni]) continue;
         I->type = bir_type_ptr(M, M->types[t].inner, (int)ASST[ni]);
         n++;
     }
+    if (gen) asgen(M);
     return (int)n;
 }
 

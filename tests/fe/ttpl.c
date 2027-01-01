@@ -1,5 +1,6 @@
 /* ttpl.c -- class templates, template-ids and the C++ around them */
 
+#include <stdint.h>
 #include "tharns.h"
 
 static char obuf[1 << 16];
@@ -524,3 +525,45 @@ static void tpl36(void)
     PASS();
 }
 TH_REG("tpl", 36, "a namespace picks its own template overload", tpl36)
+
+static void tpl37(void)
+{
+    int32_t o[8] = {0};
+    FILE *f;
+    size_t got;
+
+    remove("build/tpl37.bin");
+    CHEQ(tprun("struct S { int a; int b; };\n"
+               "template<typename T>\n"
+               "__device__ void fill(T * const v, int n)\n"
+               "{ for (int i = 1; i < 4; i++) v[i] = v[i - 1] + n; }\n"
+               "template<typename T>\n"
+               "__device__ int sum(T v, int n)\n"
+               "{ int s = 0; for (int i = 0; i < n; i++) s += v[i]; return s; }\n"
+               "template<typename T>\n"
+               "__device__ void pick(T * const v, int i) { v[0] = v[i]; }\n"
+               "template<typename T>\n"
+               "__device__ void half_(T *v) { *v = *v / 2; }\n"
+               "__global__ void k(int *o)\n"
+               "{\n"
+               "    int t = threadIdx.x;\n"
+               "    int a[4];\n"
+               "    double d[4];\n"
+               "    S s[3];\n"
+               "    a[0] = t; fill(a, 3);\n"
+               "    d[0] = 0.5; fill(d, 1);\n"
+               "    for (int i = 0; i < 3; i++) { s[i].a = i; s[i].b = 100 * i + t; }\n"
+               "    pick(s, 2);\n"
+               "    half_(&d[2]);\n"
+               "    o[t] = sum(a, 4) + 1000 * s[0].b + (int)(d[2] * 4.0) * 1000000;\n"
+               "}\n",
+               "run --cpu --grid 1 --block 8 out:build/tpl37.bin:32"), 0);
+    f = fopen("build/tpl37.bin", "rb");
+    CHNE(f, NULL);
+    got = fread(o, sizeof o[0], 8, f);
+    fclose(f);
+    CHEQ(got, 8);
+    for (int t = 0; t < 8; t++) CHEQ(o[t], 5200018 + 1004 * t);
+    PASS();
+}
+TH_REG("tpl", 37, "an array argument deduces as a pointer", tpl37)

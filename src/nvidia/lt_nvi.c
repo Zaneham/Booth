@@ -416,6 +416,13 @@ lt_nvstg(uint64_t *w, uint32_t ra, uint32_t rb, uint32_t off, uint32_t ty,
 }
 
 void
+lt_nvgen(uint64_t *w, int st)
+{
+    lt_nvput(w, 11u, 0u, st ? 0x985u : 0x980u);
+    if (!st) lt_nvput(w, 83u, 81u, 0u);
+}
+
+void
 lt_nvldg(uint64_t *w, uint32_t dst, uint32_t ra, uint32_t off, uint32_t ty,
          uint32_t ord)
 {
@@ -691,7 +698,80 @@ lt_nvsyn(uint64_t *w)
     assert(w != NULL);
 
     head(w, 0xB1Du, 0u);
+    lt_nvput(w, 108u, 105u, 6u);
     lt_nvput(w, 109u, 109u, 1u);
+}
+
+void
+lt_nvwsy(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x148u, 4u);
+    lt_nvput(w, 63u, 32u, 0xFFFFFFFFu);
+    lt_nvput(w, 89u, 87u, 7u);
+}
+
+void
+lt_nvcpa(uint64_t *w, uint32_t rs, uint32_t ra, uint32_t ty, uint32_t ca,
+         uint32_t pf)
+{
+    assert(w != NULL);
+    assert(rs < 256u && ra < 256u && ty < 8u && ca < 2u && pf < 4u);
+
+    head(w, 0xFAEu, 0u);
+    lt_nvput(w, 23u, 16u, rs);
+    lt_nvput(w, 31u, 24u, ra);
+    lt_nvput(w, 69u, 64u, LT_NV_URZ);
+    lt_nvput(w, 70u, 70u, 1u);
+    lt_nvput(w, 72u, 71u, pf);
+    lt_nvput(w, 75u, 73u, ty);
+    lt_nvput(w, 81u, 81u, ca);
+    lt_nvput(w, 84u, 84u, 1u);
+    lt_nvput(w, 89u, 87u, LT_NV_PT);
+    lt_nvput(w, 91u, 91u, 1u);
+}
+
+void
+lt_nvcpc(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x9AFu, 0u);
+}
+
+void
+lt_nvcpw(uint64_t *w)
+{
+    assert(w != NULL);
+
+    head(w, 0x91Au, 0u);
+    lt_nvput(w, 47u, 47u, 1u);
+}
+
+void
+lt_nvbrd(uint64_t *w, uint32_t op, uint32_t p)
+{
+    assert(w != NULL);
+    assert(op < 3u && p < 8u);
+
+    lt_nvsyn(w);
+    lt_nvput(w, 76u, 74u, op);
+    lt_nvput(w, 79u, 77u, 2u);
+    lt_nvput(w, 80u, 80u, 1u);
+    lt_nvput(w, 89u, 87u, p);
+}
+
+void
+lt_nvbrr(uint64_t *w, uint32_t d, uint32_t pd)
+{
+    assert(w != NULL);
+    assert(d < 256u && pd < 8u);
+
+    head(w, 0x11Cu, 1u);
+    lt_nvput(w, 23u, 16u, d);
+    lt_nvput(w, 78u, 78u, 1u);
+    lt_nvput(w, 83u, 81u, pd);
 }
 
 void
