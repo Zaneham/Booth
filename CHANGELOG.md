@@ -43,6 +43,9 @@ Booth — Changelog
 - #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
   (Zane Hambly, 2026-12-24)
 
+- #258: Two `kath run`s at the same time no longer trip over each other's
+  files (jay23606, 2027-01-02)
+
 ### Backends
 
 - #524: The AMD assembler, `kath asm`, can write instructions for doubles now
