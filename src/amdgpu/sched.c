@@ -305,6 +305,7 @@ static int build_dag(uint16_t n)
          * (exec=0), which is how we learned this the hard way. */
         nd->is_barrier = 0;
         if (op == AMD_S_BARRIER || op == AMD_MCALL ||
+            op == AMD_S_BARRIER_SIGNAL || op == AMD_S_BARRIER_WAIT ||
             op == AMD_S_AND_SAVEEXEC_B32 ||
             op == AMD_S_AND_SAVEEXEC_B64)
             nd->is_barrier = 1;

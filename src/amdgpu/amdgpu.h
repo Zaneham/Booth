@@ -109,6 +109,7 @@ typedef enum {
     AMD_S_AND_SAVEEXEC_B64,
     AMD_S_SETPC_B64,
     AMD_S_SWAPPC_B64,
+    AMD_S_BARRIER_SIGNAL, /* GFX12: this wave has reached the barrier */
     AMD_S_GETPC_B64,
 
     /* -- SOPC: scalar compare -- */
@@ -140,6 +141,7 @@ typedef enum {
     AMD_S_WAIT_STORECNT,  /* GFX12: wait for VMEM stores */
     AMD_S_WAIT_DSCNT,     /* GFX12: wait for DS/LDS */
     AMD_S_WAIT_KMCNT,     /* GFX12: wait for scalar memory */
+    AMD_S_BARRIER_WAIT,   /* GFX12: wait for the other waves to signal */
 
     /* -- SMEM: scalar memory -- */
     AMD_S_LOAD_DWORD,

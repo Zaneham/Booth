@@ -97,6 +97,8 @@ const amd_enc_entry_t *amd_enc_ent(const amd_module_t *A, uint16_t op)
     if (op >= AMD_OP_COUNT) return &amd_enc_null;
     if (A->target >= AMD_TARGET_GFX1200 && amd_enc_ovr_gfx12[op].mnemonic)
         return &amd_enc_ovr_gfx12[op];
+    /* per RDNA4 5.6: S_BARRIER is gone, signal and wait took its place */
+    if (A->target >= AMD_TARGET_GFX1200 && op == AMD_S_BARRIER) return &amd_enc_null;
     return &get_enc_table(A)[op];
 }
 

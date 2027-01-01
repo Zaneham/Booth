@@ -165,6 +165,8 @@ Booth — Changelog
   (trxphxle, 2026-12-26)
 - #290: AVX2 dot products on the CPU with `-ffast-math`, `--cpu-base` to
   turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
+- #504: `__syncthreads` works on RDNA 4, which signals a barrier and then waits
+  for it (Zane Hambly, 2027-01-01)
 
 ### Tenstorrent
 
