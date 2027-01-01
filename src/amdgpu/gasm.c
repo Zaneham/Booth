@@ -1,5 +1,6 @@
 #include "encode.h"
 #include "barracuda.h"
+#include <float.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -39,6 +40,7 @@ typedef struct {
     uint16_t reg;
     int32_t  imm;
     uint32_t sym;
+    double   dbl;
 } yopn_t;
 
 typedef struct {
@@ -188,7 +190,7 @@ static int digs(const char *s, uint32_t n, int neg, int64_t *v)
     return 1;
 }
 
-static int numb(int64_t *v, int *flt)
+static int numb(int64_t *v, int *flt, double *d)
 {
     char t[64], *end;
     const char *s;
@@ -205,6 +207,7 @@ static int numb(int64_t *v, int *flt)
                            && (G.p[-1] == 'e' || G.p[-1] == 'E'))) G.p++;
     n = (uint32_t)(G.p - s);
     *flt = 0;
+    *d = 0.0;
     if (digs(s + neg, n - (uint32_t)neg, neg, v)) return 1;
     if (n >= sizeof t) return gerr("'%.40s' is too long for a number", s);
     memcpy(t, s, n);
@@ -213,8 +216,9 @@ static int numb(int64_t *v, int *flt)
         return gerr("expected a 32-bit number, found '%.40s'", n ? t : G.p);
     x = strtof(t, &end);
     memcpy(&bits, &x, 4);
-    if (*end != '\0' || (bits & 0x7F800000u) == 0x7F800000u)
-        return gerr("'%s' is not a number a 32-bit float can hold", t);
+    *d = strtod(t, NULL);
+    if (*end != '\0' || *d > DBL_MAX || *d < -DBL_MAX)
+        return gerr("'%s' is not a number a float can hold", t);
     *v = (int64_t)bits;
     *flt = 1;
     return 1;
@@ -223,8 +227,9 @@ static int numb(int64_t *v, int *flt)
 static int whole(int64_t lo, int64_t hi, int64_t *v)
 {
     int flt = 0;
+    double d;
 
-    if (!numb(v, &flt)) return 0;
+    if (!numb(v, &flt, &d)) return 0;
     if (flt) return gerr("expected a whole number");
     if (*v < lo || *v > hi)
         return gerr("%" PRId64 " is out of range, it goes from %" PRId64 " to %" PRId64, *v, lo, hi);
@@ -343,7 +348,7 @@ static int oper(yopn_t *o)
         return omod(o);
     if (*G.p == '-' || (*G.p >= '0' && *G.p <= '9')
         || (*G.p == '.' && G.p[1] >= '0' && G.p[1] <= '9')) {
-        if (!numb(&v, &flt)) return 0;
+        if (!numb(&v, &flt, &o->dbl)) return 0;
         o->k = flt ? T_FLT : T_IMM;
         o->imm = (int32_t)(uint32_t)v;
         return 1;
@@ -445,7 +450,36 @@ static int fitw(const yopn_t *o, uint32_t at, uint8_t w)
     if (o->k == T_S && w > 1 && o->reg % (w > 2 ? 4 : 2) != 0)
         return gerr("operand %u has to start on a multiple of %d, s%u does not", (unsigned)at,
                     w > 2 ? 4 : 2, (unsigned)o->reg);
+    if (o->k == T_V && w > 1 && o->reg % 2 != 0 && G.A->target <= AMD_TARGET_GFX942)
+        return gerr("operand %u has to start on an even register on %s, v%u does not", (unsigned)at,
+                    G.A->chip_name, (unsigned)o->reg);
     return 1;
+}
+
+static int numd(const minst_t *mi, const yopn_t *o, uint32_t at, uint8_t w, int32_t *v)
+{
+    uint64_t b;
+
+    *v = o->imm;
+    if (o->k == T_FLT && !amd_d64(mi->op)) {
+        if (!amd_o32(mi->op))
+            return gerr("operand %u is not 32 bits wide, so a float cannot be read there", (unsigned)at);
+        return ((uint32_t)o->imm & 0x7F800000u) != 0x7F800000u
+            || gerr("operand %u is not a number a 32-bit float can hold", (unsigned)at);
+    }
+    if (o->k != T_IMM && o->k != T_FLT) return 1;
+    if (!amd_d64(mi->op)) return 1;
+    if (w == 1)
+        return (o->k == T_IMM && amd_inl(mi->op, o->imm) - 240u >= 8u)
+            || gerr("operand %u is a whole number here, and this one cannot be written", (unsigned)at);
+    if (o->k == T_IMM) return 1;
+    memcpy(&b, &o->dbl, 8);
+    if ((uint32_t)b != 0)
+        return gerr("operand %u needs all 64 bits of a double, and only the top 32 fit in an instruction",
+                    (unsigned)at);
+    *v = (int32_t)(uint32_t)(b >> 32);
+    return *v == 0 || amd_inl(mi->op, *v) >= 240
+        || gerr("operand %u is too small a double to write here", (unsigned)at);
 }
 
 static int bind(minst_t *mi, const char *sig, const yopn_t *o, uint32_t n, const uint8_t *w)
@@ -461,16 +495,15 @@ static int bind(minst_t *mi, const char *sig, const yopn_t *o, uint32_t n, const
         moperand_t *m = &mi->operands[i];
         if (!fitk(&o[i], sig[i])) return gerr("operand %u should be %s", (unsigned)i + 1, wants(sig[i]));
         if (!fitw(&o[i], i + 1, w[i])) return 0;
-        if (o[i].k == T_FLT && !amd_o32(mi->op))
-            return gerr("operand %u is not 32 bits wide, so a float cannot be read there", (unsigned)i + 1);
-        if (o[i].mod != 0 && (!amd_fmod(mi->op) || i < mi->num_defs || i - mi->num_defs > 2))
+        if (!numd(mi, &o[i], i + 1, w[i], &m->imm)) return 0;
+        if (o[i].mod != 0 && (!amd_fmod(mi->op) || i < mi->num_defs || i - mi->num_defs > 2
+                              || (amd_d64(mi->op) && w[i] == 1)))
             return gerr("operand %u is not a float source, so it takes no - or | |", (unsigned)i + 1);
         if (o[i].mod & M_NEG) mi->flags |= (uint16_t)(AMD_FLAG_NEG0 << (i - mi->num_defs));
         if (o[i].mod & M_ABS) mi->flags |= (uint16_t)(AMD_FLAG_ABS0 << (i - mi->num_defs));
         m->kind    = kind[o[i].k];
         m->nreg    = o[i].k == T_SPEC ? 0 : o[i].n;
         m->reg_num = o[i].reg;
-        m->imm     = o[i].imm;
         if (m->kind != MOP_IMM || sig[i] == 'i' || amd_inl(mi->op, m->imm) != 255) continue;
         if (lits > 0 && one != m->imm) return gerr("one instruction carries at most one literal");
         lits++;
@@ -634,7 +667,8 @@ static const char *sigof(uint16_t op, uint8_t fmt, int e64)
         return e64 ? "vxx" : "vxv";
     case AMD_FMT_VOPC: return e64 ? "mxx" : "xv";
     case AMD_FMT_VOP3:
-        if (op == AMD_V_DIV_SCALE_F32) return "vmxxx";
+        if (amd_dscl(op)) return "vmxxx";
+        if (op >= AMD_V_ADD_F64 && op <= AMD_V_LDEXP_F64) return "vxx";
         return op == AMD_V_MUL_LO_U32 || op == AMD_V_MUL_HI_U32 || op == AMD_V_BCNT_U32_B32
              ? "vxx" : "vxxx";
     case AMD_FMT_VOP3P_MAI: return "vxxx";
@@ -663,6 +697,7 @@ static int wide(const minst_t *mi, uint8_t fmt, int suf, yopn_t *o, uint32_t *n)
         return 1;
     }
     if (suf == X_E32) return 0;
+    if (fmt == AMD_FMT_VOP2 && *n == 3 && (o[1].mod | o[2].mod) != 0 && amd_fmod(mi->op)) return 1;
     if (fmt == AMD_FMT_VOP2 && *n == (cnd ? 4u : 3u)) return o[2].k != T_V || (cnd && !isvcc(&o[3]));
     if (fmt == AMD_FMT_VOPC && *n == 3) return !isvcc(&o[0]) || o[2].k != T_V;
     return 0;
@@ -680,14 +715,14 @@ static int gvop(minst_t *mi, uint8_t fmt, int suf, yopn_t *o, uint32_t n)
         memmove(o, o + 1, 2 * sizeof *o);
         n = 2;
     }
+    mi->num_defs = fmt != AMD_FMT_VOPC || e64;
+    if (amd_dscl(mi->op)) mi->num_defs = 2;
     for (uint32_t i = 0; i < MINST_MAX_OPS; i++) {
         w[i] = amd_opw(G.A, mi, i);
         if (sh != NULL) w[i] = i == 1 ? sh->wa : i == 2 ? sh->wb : sh->wd;
     }
     if (fmt == AMD_FMT_VOPC && e64) w[0] = m;
     if (e64) mi->flags |= AMD_FLAG_E64;
-    mi->num_defs = fmt != AMD_FMT_VOPC || e64;
-    if (mi->op == AMD_V_DIV_SCALE_F32) mi->num_defs = 2;
     return bind(mi, sigof(mi->op, fmt, e64), o, n, w) && push(mi);
 }
 

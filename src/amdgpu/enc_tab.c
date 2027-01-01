@@ -226,6 +226,44 @@ const amd_enc_entry_t amd_enc_table[AMD_OP_COUNT] = {
     [AMD_PSEUDO_PHI]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_PHI"  },
     [AMD_PSEUDO_COPY]            = { AMD_FMT_PSEUDO, 0, "PSEUDO_COPY" },
     [AMD_PSEUDO_DEF]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_DEF"  },
+
+    /* Doubles */
+    [AMD_V_CVT_F64_I32]        = { AMD_FMT_VOP1, 0x04, "v_cvt_f64_i32"       },
+    [AMD_V_CVT_F64_U32]        = { AMD_FMT_VOP1, 0x16, "v_cvt_f64_u32"       },
+    [AMD_V_CVT_I32_F64]        = { AMD_FMT_VOP1, 0x03, "v_cvt_i32_f64"       },
+    [AMD_V_CVT_U32_F64]        = { AMD_FMT_VOP1, 0x15, "v_cvt_u32_f64"       },
+    [AMD_V_RCP_F64]            = { AMD_FMT_VOP1, 0x2F, "v_rcp_f64"           },
+    [AMD_V_SQRT_F64]           = { AMD_FMT_VOP1, 0x34, "v_sqrt_f64"          },
+    [AMD_V_RSQ_F64]            = { AMD_FMT_VOP1, 0x31, "v_rsq_f64"           },
+    [AMD_V_FLOOR_F64]          = { AMD_FMT_VOP1, 0x1A, "v_floor_f64"         },
+    [AMD_V_CEIL_F64]           = { AMD_FMT_VOP1, 0x18, "v_ceil_f64"          },
+    [AMD_V_TRUNC_F64]          = { AMD_FMT_VOP1, 0x17, "v_trunc_f64"         },
+    [AMD_V_RNDNE_F64]          = { AMD_FMT_VOP1, 0x19, "v_rndne_f64"         },
+    [AMD_V_FRACT_F64]          = { AMD_FMT_VOP1, 0x3E, "v_fract_f64"         },
+    [AMD_V_ADD_F64]            = { AMD_FMT_VOP3, 0x327, "v_add_f64"           },
+    [AMD_V_MUL_F64]            = { AMD_FMT_VOP3, 0x328, "v_mul_f64"           },
+    [AMD_V_MIN_F64]            = { AMD_FMT_VOP3, 0x329, "v_min_f64"           },
+    [AMD_V_MAX_F64]            = { AMD_FMT_VOP3, 0x32A, "v_max_f64"           },
+    [AMD_V_LDEXP_F64]          = { AMD_FMT_VOP3, 0x32B, "v_ldexp_f64"         },
+    [AMD_V_FMA_F64]            = { AMD_FMT_VOP3, 0x214, "v_fma_f64"           },
+    [AMD_V_DIV_SCALE_F64]      = { AMD_FMT_VOP3, 0x2FD, "v_div_scale_f64"     },
+    [AMD_V_DIV_FMAS_F64]       = { AMD_FMT_VOP3, 0x238, "v_div_fmas_f64"      },
+    [AMD_V_DIV_FIXUP_F64]      = { AMD_FMT_VOP3, 0x228, "v_div_fixup_f64"     },
+    [AMD_V_CMP_EQ_F64]         = { AMD_FMT_VOPC, 0x22, "v_cmp_eq_f64"        },
+    [AMD_V_CMP_LG_F64]         = { AMD_FMT_VOPC, 0x25, "v_cmp_lg_f64"        },
+    [AMD_V_CMP_LT_F64]         = { AMD_FMT_VOPC, 0x21, "v_cmp_lt_f64"        },
+    [AMD_V_CMP_LE_F64]         = { AMD_FMT_VOPC, 0x23, "v_cmp_le_f64"        },
+    [AMD_V_CMP_GT_F64]         = { AMD_FMT_VOPC, 0x24, "v_cmp_gt_f64"        },
+    [AMD_V_CMP_GE_F64]         = { AMD_FMT_VOPC, 0x26, "v_cmp_ge_f64"        },
+    [AMD_V_CMP_O_F64]          = { AMD_FMT_VOPC, 0x27, "v_cmp_o_f64"         },
+    [AMD_V_CMP_U_F64]          = { AMD_FMT_VOPC, 0x28, "v_cmp_u_f64"         },
+    [AMD_V_CMP_NLT_F64]        = { AMD_FMT_VOPC, 0x2E, "v_cmp_nlt_f64"       },
+    [AMD_V_CMP_NLE_F64]        = { AMD_FMT_VOPC, 0x2C, "v_cmp_nle_f64"       },
+    [AMD_V_CMP_NGT_F64]        = { AMD_FMT_VOPC, 0x2B, "v_cmp_ngt_f64"       },
+    [AMD_V_CMP_NGE_F64]        = { AMD_FMT_VOPC, 0x29, "v_cmp_nge_f64"       },
+    [AMD_V_CMP_NEQ_F64]        = { AMD_FMT_VOPC, 0x2D, "v_cmp_neq_f64"       },
+    [AMD_V_CMP_NLG_F64]        = { AMD_FMT_VOPC, 0x2A, "v_cmp_nlg_f64"       },
+    [AMD_V_CMP_CLASS_F64]      = { AMD_FMT_VOPC, 0x7F, "v_cmp_class_f64"     },
 };
 
 /* ---- GFX12 Opcode Overrides (gfx1200/gfx1201, RDNA 4) ---- */
@@ -239,6 +277,10 @@ const amd_enc_entry_t amd_enc_ovr_gfx12[AMD_OP_COUNT] = {
     [AMD_S_BARRIER_SIGNAL]   = { AMD_FMT_SOP1, 0x4E, "s_barrier_signal"   },
     /* per RDNA4 16.5: SOPP S_BARRIER_WAIT = 20 */
     [AMD_S_BARRIER_WAIT]     = { AMD_FMT_SOPP, 0x14, "s_barrier_wait"     },
+    [AMD_V_ADD_F64]            = { AMD_FMT_VOP2, 0x02, "v_add_f64"           },
+    [AMD_V_MUL_F64]            = { AMD_FMT_VOP2, 0x06, "v_mul_f64"           },
+    [AMD_V_MIN_F64]            = { AMD_FMT_VOP2, 0x0D, "v_min_num_f64"       },
+    [AMD_V_MAX_F64]            = { AMD_FMT_VOP2, 0x0E, "v_max_num_f64"       },
 };
 
 /* ---- GFX10 Encoding Table (gfx1030, RDNA 2) ---- */
@@ -482,6 +524,44 @@ const amd_enc_entry_t amd_enc_table_gfx10[AMD_OP_COUNT] = {
     [AMD_PSEUDO_PHI]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_PHI"  },
     [AMD_PSEUDO_COPY]            = { AMD_FMT_PSEUDO, 0, "PSEUDO_COPY" },
     [AMD_PSEUDO_DEF]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_DEF"  },
+
+    /* Doubles */
+    [AMD_V_CVT_F64_I32]        = { AMD_FMT_VOP1, 0x04, "v_cvt_f64_i32"       },
+    [AMD_V_CVT_F64_U32]        = { AMD_FMT_VOP1, 0x16, "v_cvt_f64_u32"       },
+    [AMD_V_CVT_I32_F64]        = { AMD_FMT_VOP1, 0x03, "v_cvt_i32_f64"       },
+    [AMD_V_CVT_U32_F64]        = { AMD_FMT_VOP1, 0x15, "v_cvt_u32_f64"       },
+    [AMD_V_RCP_F64]            = { AMD_FMT_VOP1, 0x2F, "v_rcp_f64"           },
+    [AMD_V_SQRT_F64]           = { AMD_FMT_VOP1, 0x34, "v_sqrt_f64"          },
+    [AMD_V_RSQ_F64]            = { AMD_FMT_VOP1, 0x31, "v_rsq_f64"           },
+    [AMD_V_FLOOR_F64]          = { AMD_FMT_VOP1, 0x1A, "v_floor_f64"         },
+    [AMD_V_CEIL_F64]           = { AMD_FMT_VOP1, 0x18, "v_ceil_f64"          },
+    [AMD_V_TRUNC_F64]          = { AMD_FMT_VOP1, 0x17, "v_trunc_f64"         },
+    [AMD_V_RNDNE_F64]          = { AMD_FMT_VOP1, 0x19, "v_rndne_f64"         },
+    [AMD_V_FRACT_F64]          = { AMD_FMT_VOP1, 0x3E, "v_fract_f64"         },
+    [AMD_V_ADD_F64]            = { AMD_FMT_VOP3, 0x164, "v_add_f64"           },
+    [AMD_V_MUL_F64]            = { AMD_FMT_VOP3, 0x165, "v_mul_f64"           },
+    [AMD_V_MIN_F64]            = { AMD_FMT_VOP3, 0x166, "v_min_f64"           },
+    [AMD_V_MAX_F64]            = { AMD_FMT_VOP3, 0x167, "v_max_f64"           },
+    [AMD_V_LDEXP_F64]          = { AMD_FMT_VOP3, 0x168, "v_ldexp_f64"         },
+    [AMD_V_FMA_F64]            = { AMD_FMT_VOP3, 0x14C, "v_fma_f64"           },
+    [AMD_V_DIV_SCALE_F64]      = { AMD_FMT_VOP3, 0x16E, "v_div_scale_f64"     },
+    [AMD_V_DIV_FMAS_F64]       = { AMD_FMT_VOP3, 0x170, "v_div_fmas_f64"      },
+    [AMD_V_DIV_FIXUP_F64]      = { AMD_FMT_VOP3, 0x160, "v_div_fixup_f64"     },
+    [AMD_V_CMP_EQ_F64]         = { AMD_FMT_VOPC, 0x22, "v_cmp_eq_f64"        },
+    [AMD_V_CMP_LG_F64]         = { AMD_FMT_VOPC, 0x25, "v_cmp_lg_f64"        },
+    [AMD_V_CMP_LT_F64]         = { AMD_FMT_VOPC, 0x21, "v_cmp_lt_f64"        },
+    [AMD_V_CMP_LE_F64]         = { AMD_FMT_VOPC, 0x23, "v_cmp_le_f64"        },
+    [AMD_V_CMP_GT_F64]         = { AMD_FMT_VOPC, 0x24, "v_cmp_gt_f64"        },
+    [AMD_V_CMP_GE_F64]         = { AMD_FMT_VOPC, 0x26, "v_cmp_ge_f64"        },
+    [AMD_V_CMP_O_F64]          = { AMD_FMT_VOPC, 0x27, "v_cmp_o_f64"         },
+    [AMD_V_CMP_U_F64]          = { AMD_FMT_VOPC, 0x28, "v_cmp_u_f64"         },
+    [AMD_V_CMP_NLT_F64]        = { AMD_FMT_VOPC, 0x2E, "v_cmp_nlt_f64"       },
+    [AMD_V_CMP_NLE_F64]        = { AMD_FMT_VOPC, 0x2C, "v_cmp_nle_f64"       },
+    [AMD_V_CMP_NGT_F64]        = { AMD_FMT_VOPC, 0x2B, "v_cmp_ngt_f64"       },
+    [AMD_V_CMP_NGE_F64]        = { AMD_FMT_VOPC, 0x29, "v_cmp_nge_f64"       },
+    [AMD_V_CMP_NEQ_F64]        = { AMD_FMT_VOPC, 0x2D, "v_cmp_neq_f64"       },
+    [AMD_V_CMP_NLG_F64]        = { AMD_FMT_VOPC, 0x2A, "v_cmp_nlg_f64"       },
+    [AMD_V_CMP_CLASS_F64]      = { AMD_FMT_VOPC, 0xA8, "v_cmp_class_f64"     },
 };
 
 /* ---- GFX9 Encoding Table (gfx90a, CDNA 2, Wave64) ---- */
@@ -746,6 +826,44 @@ const amd_enc_entry_t amd_enc_table_gfx9[AMD_OP_COUNT] = {
     [AMD_PSEUDO_PHI]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_PHI"  },
     [AMD_PSEUDO_COPY]            = { AMD_FMT_PSEUDO, 0, "PSEUDO_COPY" },
     [AMD_PSEUDO_DEF]             = { AMD_FMT_PSEUDO, 0, "PSEUDO_DEF"  },
+
+    /* Doubles */
+    [AMD_V_CVT_F64_I32]        = { AMD_FMT_VOP1, 0x04, "v_cvt_f64_i32"       },
+    [AMD_V_CVT_F64_U32]        = { AMD_FMT_VOP1, 0x16, "v_cvt_f64_u32"       },
+    [AMD_V_CVT_I32_F64]        = { AMD_FMT_VOP1, 0x03, "v_cvt_i32_f64"       },
+    [AMD_V_CVT_U32_F64]        = { AMD_FMT_VOP1, 0x15, "v_cvt_u32_f64"       },
+    [AMD_V_RCP_F64]            = { AMD_FMT_VOP1, 0x25, "v_rcp_f64"           },
+    [AMD_V_SQRT_F64]           = { AMD_FMT_VOP1, 0x28, "v_sqrt_f64"          },
+    [AMD_V_RSQ_F64]            = { AMD_FMT_VOP1, 0x26, "v_rsq_f64"           },
+    [AMD_V_FLOOR_F64]          = { AMD_FMT_VOP1, 0x1A, "v_floor_f64"         },
+    [AMD_V_CEIL_F64]           = { AMD_FMT_VOP1, 0x18, "v_ceil_f64"          },
+    [AMD_V_TRUNC_F64]          = { AMD_FMT_VOP1, 0x17, "v_trunc_f64"         },
+    [AMD_V_RNDNE_F64]          = { AMD_FMT_VOP1, 0x19, "v_rndne_f64"         },
+    [AMD_V_FRACT_F64]          = { AMD_FMT_VOP1, 0x32, "v_fract_f64"         },
+    [AMD_V_ADD_F64]            = { AMD_FMT_VOP3, 0x280, "v_add_f64"           },
+    [AMD_V_MUL_F64]            = { AMD_FMT_VOP3, 0x281, "v_mul_f64"           },
+    [AMD_V_MIN_F64]            = { AMD_FMT_VOP3, 0x282, "v_min_f64"           },
+    [AMD_V_MAX_F64]            = { AMD_FMT_VOP3, 0x283, "v_max_f64"           },
+    [AMD_V_LDEXP_F64]          = { AMD_FMT_VOP3, 0x284, "v_ldexp_f64"         },
+    [AMD_V_FMA_F64]            = { AMD_FMT_VOP3, 0x1CC, "v_fma_f64"           },
+    [AMD_V_DIV_SCALE_F64]      = { AMD_FMT_VOP3, 0x1E1, "v_div_scale_f64"     },
+    [AMD_V_DIV_FMAS_F64]       = { AMD_FMT_VOP3, 0x1E3, "v_div_fmas_f64"      },
+    [AMD_V_DIV_FIXUP_F64]      = { AMD_FMT_VOP3, 0x1DF, "v_div_fixup_f64"     },
+    [AMD_V_CMP_EQ_F64]         = { AMD_FMT_VOPC, 0x62, "v_cmp_eq_f64"        },
+    [AMD_V_CMP_LG_F64]         = { AMD_FMT_VOPC, 0x65, "v_cmp_lg_f64"        },
+    [AMD_V_CMP_LT_F64]         = { AMD_FMT_VOPC, 0x61, "v_cmp_lt_f64"        },
+    [AMD_V_CMP_LE_F64]         = { AMD_FMT_VOPC, 0x63, "v_cmp_le_f64"        },
+    [AMD_V_CMP_GT_F64]         = { AMD_FMT_VOPC, 0x64, "v_cmp_gt_f64"        },
+    [AMD_V_CMP_GE_F64]         = { AMD_FMT_VOPC, 0x66, "v_cmp_ge_f64"        },
+    [AMD_V_CMP_O_F64]          = { AMD_FMT_VOPC, 0x67, "v_cmp_o_f64"         },
+    [AMD_V_CMP_U_F64]          = { AMD_FMT_VOPC, 0x68, "v_cmp_u_f64"         },
+    [AMD_V_CMP_NLT_F64]        = { AMD_FMT_VOPC, 0x6E, "v_cmp_nlt_f64"       },
+    [AMD_V_CMP_NLE_F64]        = { AMD_FMT_VOPC, 0x6C, "v_cmp_nle_f64"       },
+    [AMD_V_CMP_NGT_F64]        = { AMD_FMT_VOPC, 0x6B, "v_cmp_ngt_f64"       },
+    [AMD_V_CMP_NGE_F64]        = { AMD_FMT_VOPC, 0x69, "v_cmp_nge_f64"       },
+    [AMD_V_CMP_NEQ_F64]        = { AMD_FMT_VOPC, 0x6D, "v_cmp_neq_f64"       },
+    [AMD_V_CMP_NLG_F64]        = { AMD_FMT_VOPC, 0x6A, "v_cmp_nlg_f64"       },
+    [AMD_V_CMP_CLASS_F64]      = { AMD_FMT_VOPC, 0x12, "v_cmp_class_f64"     },
 };
 
 static const amd_mfma_t mfma_shapes[] = {
@@ -803,20 +921,49 @@ static int isb64(uint16_t op)
         || (op >= AMD_S_MOV_B64 && op <= AMD_S_GETPC_B64);
 }
 
+const uint32_t amd_dfl[8] = {
+    0x3FE00000u, 0xBFE00000u, 0x3FF00000u, 0xBFF00000u, 0x40000000u,
+    0xC0000000u, 0x40100000u, 0xC0100000u
+};
+
+int amd_d64(uint16_t op)
+{
+    return op == AMD_V_CVT_F32_F64 || (op >= AMD_V_CVT_I32_F64 && op <= AMD_V_FRACT_F64)
+        || (op >= AMD_V_ADD_F64 && op <= AMD_V_DIV_FIXUP_F64)
+        || (op >= AMD_V_CMP_EQ_F64 && op <= AMD_V_CMP_CLASS_F64);
+}
+
 int amd_o32(uint16_t op)
 {
     return !isb64(op) && op != AMD_V_CVT_F32_F16 && op != AMD_V_CVT_F32_BF16
-        && op != AMD_V_CVT_F32_F64 && amd_mfsh(op) == NULL;
+        && !amd_d64(op) && amd_mfsh(op) == NULL;
 }
+
+int amd_cmp(uint16_t op) { return op >= AMD_V_CMP_EQ_U32 && op <= AMD_V_CMP_CLASS_F64; }
+
+int amd_dscl(uint16_t op) { return op == AMD_V_DIV_SCALE_F32 || op == AMD_V_DIV_SCALE_F64; }
+
+int amd_dfms(uint16_t op) { return op == AMD_V_DIV_FMAS_F32 || op == AMD_V_DIV_FMAS_F64; }
 
 int amd_fmod(uint16_t op)
 {
-    return op >= AMD_V_FMA_F32 && op <= AMD_V_DIV_FIXUP_F32;
+    return op >= AMD_V_FMA_F32 && op <= AMD_V_DIV_FIXUP_F64;
+}
+
+static uint8_t opwd(const amd_module_t *A, const minst_t *mi, uint32_t k)
+{
+    if (k < mi->num_defs && (k == 1 || amd_cmp(mi->op)))
+        return A->target <= AMD_TARGET_GFX942 ? 2 : 1;
+    if (k == 0 && (mi->op == AMD_V_CVT_I32_F64 || mi->op == AMD_V_CVT_U32_F64)) return 1;
+    return k == mi->num_defs + 1u
+        && (mi->op == AMD_V_LDEXP_F64 || mi->op == AMD_V_CMP_CLASS_F64) ? 1 : 2;
 }
 
 uint8_t amd_opw(const amd_module_t *A, const minst_t *mi, uint32_t k)
 {
     if (isb64(mi->op)) return 2;
+    if (mi->op == AMD_V_CVT_F64_I32 || mi->op == AMD_V_CVT_F64_U32) return k == 0 ? 2 : 1;
+    if (amd_d64(mi->op) && mi->op != AMD_V_CVT_F32_F64) return opwd(A, mi, k);
     if (mi->op == AMD_V_CVT_F64_F32) return k == 0 ? 2 : 1;
     if (mi->op == AMD_V_CVT_F32_F64) return k == 1 ? 2 : 1;
     if (mi->op == AMD_V_CNDMASK_B32)

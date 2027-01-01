@@ -19,6 +19,8 @@ uint32_t amd_inl(uint16_t op, int32_t val)
     if (val >= -16 && val <= -1) return (uint32_t)(192 - val);
     for (uint32_t i = 0; i < 9 && amd_o32(op); i++)
         if (amd_flt[i] == (uint32_t)val) return 240u + i;
+    for (uint32_t i = 0; i < 8 && amd_d64(op); i++)
+        if (amd_dfl[i] == (uint32_t)val) return 240u + i;
     return 255;
 }
 
@@ -321,7 +323,7 @@ static void encode_vop3(amd_module_t *A, const minst_t *mi, uint16_t hw_op)
     uint32_t mid = amd_fmod(mi->op) ? (mi->flags / AMD_FLAG_ABS0) & 7u : 0;
 
     /* VOP3B keeps a scalar destination in [14:8], where VOP3A keeps ABS and CLAMP */
-    if (mi->op == AMD_V_DIV_SCALE_F32) {
+    if (amd_dscl(mi->op)) {
         if (mi->num_defs != 2 || mid != 0) A->enc_err = 1;
         mid = encode_sdst(A, &mi->operands[1]);
     }

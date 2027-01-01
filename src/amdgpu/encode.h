@@ -47,8 +47,12 @@ uint32_t amd_kdget(const amd_kernel_descriptor_t *kd, uint32_t i);
 void     amd_kdini(amd_target_t t, amd_kernel_descriptor_t *kd);
 void     amd_kdreg(const mfunc_t *F, amd_kernel_descriptor_t *kd);
 
-extern const uint32_t amd_flt[9];
+extern const uint32_t amd_flt[9], amd_dfl[8];
 int     amd_o32(uint16_t op);
+int     amd_d64(uint16_t op);
+int     amd_cmp(uint16_t op);
+int     amd_dscl(uint16_t op);
+int     amd_dfms(uint16_t op);
 int     amd_fmod(uint16_t op);
 uint8_t amd_opw(const amd_module_t *A, const minst_t *mi, uint32_t k);
 

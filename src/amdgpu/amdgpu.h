@@ -197,6 +197,18 @@ typedef enum {
     AMD_V_FFBL_B32,     /* gfx11 renamed it v_ctz_i32_b32, same encoding */
     AMD_V_FFBH_U32,     /* gfx11 renamed it v_clz_i32_u32 */
     AMD_V_BFREV_B32,
+    AMD_V_CVT_F64_I32,
+    AMD_V_CVT_F64_U32,
+    AMD_V_CVT_I32_F64,
+    AMD_V_CVT_U32_F64,
+    AMD_V_RCP_F64,
+    AMD_V_SQRT_F64,
+    AMD_V_RSQ_F64,
+    AMD_V_FLOOR_F64,
+    AMD_V_CEIL_F64,
+    AMD_V_TRUNC_F64,
+    AMD_V_RNDNE_F64,
+    AMD_V_FRACT_F64,
 
     /* -- VOP3: vector three-input -- */
     AMD_V_BCNT_U32_B32, /* popcount(src0) + src1, so pass 0 for a plain count */
@@ -214,6 +226,15 @@ typedef enum {
     AMD_V_DIV_SCALE_F32,
     AMD_V_DIV_FMAS_F32,
     AMD_V_DIV_FIXUP_F32,
+    AMD_V_ADD_F64,
+    AMD_V_MUL_F64,
+    AMD_V_MIN_F64,
+    AMD_V_MAX_F64,
+    AMD_V_LDEXP_F64,
+    AMD_V_FMA_F64,
+    AMD_V_DIV_SCALE_F64,
+    AMD_V_DIV_FMAS_F64,
+    AMD_V_DIV_FIXUP_F64,
 
     /* -- VOPC: vector compare -- */
     AMD_V_CMP_EQ_U32,
@@ -241,6 +262,21 @@ typedef enum {
     AMD_V_CMP_NGT_F32,
     AMD_V_CMP_NGE_F32,
     AMD_V_CMP_NEQ_F32,
+    AMD_V_CMP_EQ_F64,
+    AMD_V_CMP_LG_F64,
+    AMD_V_CMP_LT_F64,
+    AMD_V_CMP_LE_F64,
+    AMD_V_CMP_GT_F64,
+    AMD_V_CMP_GE_F64,
+    AMD_V_CMP_O_F64,
+    AMD_V_CMP_U_F64,
+    AMD_V_CMP_NLT_F64,
+    AMD_V_CMP_NLE_F64,
+    AMD_V_CMP_NGT_F64,
+    AMD_V_CMP_NGE_F64,
+    AMD_V_CMP_NEQ_F64,
+    AMD_V_CMP_NLG_F64,
+    AMD_V_CMP_CLASS_F64,
 
     /* -- DS: data share (LDS) -- */
     AMD_DS_READ_B32,

@@ -3016,7 +3016,8 @@ static int hzvmem(const amd_module_t *A, const minst_t *mi)
 
 static int hztrn(uint16_t op)
 {
-    return op >= AMD_V_RCP_F32 && op <= AMD_V_COS_F32;
+    return (op >= AMD_V_RCP_F32 && op <= AMD_V_COS_F32)
+        || (op >= AMD_V_RCP_F64 && op <= AMD_V_RSQ_F64);
 }
 
 static int hzvcc(const moperand_t *o)
@@ -3044,7 +3045,7 @@ static int hzrvcc(const minst_t *c)
     int named = 0;
 
     if (tot > MINST_MAX_OPS) tot = MINST_MAX_OPS;
-    if (c->op == AMD_V_DIV_FMAS_F32) return 1;
+    if (amd_dfms(c->op)) return 1;
     for (uint32_t u = c->num_defs; u < tot; u++) {
         if (hzvcc(&c->operands[u])) return 1;
         named |= c->operands[u].kind == MOP_SGPR;
@@ -3066,7 +3067,7 @@ static uint32_t hzneed(const amd_module_t *A, const minst_t *c, const hzwin_t *h
         int cmp, pvcc;
 
         if (!h->on[k] || !hzvalu(A, p)) continue;
-        cmp = p->op >= AMD_V_CMP_EQ_U32 && p->op <= AMD_V_CMP_NEQ_F32;
+        cmp = amd_cmp(p->op);
         pvcc = cmp && p->num_defs == 0;
         for (uint32_t d = 0; d < p->num_defs && d < MINST_MAX_OPS; d++) {
             const moperand_t *o = &p->operands[d];
@@ -3082,7 +3083,7 @@ static uint32_t hzneed(const amd_module_t *A, const minst_t *c, const hzwin_t *h
             }
             pvcc |= hzvcc(o);
         }
-        if (pvcc && g9 && c->op == AMD_V_DIV_FMAS_F32) w = w > 4 ? w : 4;
+        if (pvcc && g9 && amd_dfms(c->op)) w = w > 4 ? w : 4;
         else if (pvcc && g94 && cv && hzrvcc(c)) w = w > 2 ? w : 2;
         if (w > k && w - k > need) need = w - k;
     }
