@@ -56,8 +56,8 @@ __pycache__/
 # Line-splicing fixtures. The suite writes these itself because
 # .gitattributes checks the tree out as eol=lf, so a committed CRLF
 # fixture would arrive as an LF one and test nothing.
-/tests/spl_lf.cu
-/tests/spl_crlf.cu
+/tests/fe/kernels/spl_lf.cu
+/tests/fe/kernels/spl_crlf.cu
 
 # Ad-hoc test kernels and runners that piled up during the Moa GPU
 # port and the parameter-count and scratch-allocation investigations.
@@ -185,6 +185,7 @@ tdf_flag_out.txt
 # Mutation harness scratch copy. Removed on exit, but an interrupted run
 # can leave it behind.
 /.mutscratch/
+/.mutlast
 
 src/mlir/
 tests/mlir/

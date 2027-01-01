@@ -53,13 +53,13 @@ endif
 
 SOURCES = src/main.c src/kauri_impl.c \
           src/fe/bc_err.c src/fe/bc_render.c src/fe/preproc.c src/fe/lexer.c src/fe/parser.c src/fe/sema.c \
-          src/ir/bir.c src/ir/bir_print.c src/ir/bir_lower.c src/ir/bir_mem2reg.c src/ir/bir_cfold.c src/ir/bir_dce.c src/ir/bir_cse.c src/ir/bir_licm.c src/ir/bir_struct.c src/ir/bir_insert.c src/ir/bir_sroa.c src/ir/bir_inline.c src/ir/bir_wide.c \
+          src/ir/bir.c src/ir/bir_print.c src/ir/bir_lower.c src/ir/bir_mem2reg.c src/ir/bir_cfold.c src/ir/bir_dce.c src/ir/bir_cse.c src/ir/bir_licm.c src/ir/bir_struct.c src/ir/bir_insert.c src/ir/bir_sroa.c src/ir/bir_inline.c src/ir/bir_wide.c src/ir/bir_prim.c \
           src/tdf/tdf.c src/tdf/tdf_lower.c src/tdf/tdf_fission.c src/tdf/tdf_place.c src/tdf/tdf_noc.c \
           src/backend/backends.c \
           src/build/booth_build.c src/build/bir_parse.c \
           src/amdgpu/amd_rplan.c src/amdgpu/isel.c src/amdgpu/emit.c src/amdgpu/ra_ssa.c src/amdgpu/encode.c src/amdgpu/gdis.c src/amdgpu/gasm.c src/amdgpu/gcntab.c src/amdgpu/enc_tab.c src/amdgpu/sched.c src/amdgpu/verify.c src/amdgpu/amd_be.c \
           src/tensix/isel.c src/tensix/emit.c src/tensix/coarsen.c src/tensix/datamov.c src/tensix/noc.c \
-          src/tensix/rv_enc.c src/tensix/rv_buf.c src/tensix/rv_elf.c src/tensix/rv_isel.c src/tensix/tensix_be.c src/cpu/cpu_emit.c src/cpu/cpu_ra.c src/cpu/cpu_elf.c src/cpu/rv64_emit.c src/cpu/rv64_elf.c src/cpu/cpu_be.c \
+          src/tensix/rv_enc.c src/tensix/rv_buf.c src/tensix/rv_elf.c src/tensix/rv_isel.c src/tensix/tensix_be.c src/cpu/cpu_emit.c src/cpu/cpu_ra.c src/cpu/cpu_elf.c src/cpu/rv64_emit.c src/cpu/rv64_elf.c src/cpu/cpu_be.c src/cpu/cx_feat.c src/cpu/cx_dot.c src/cpu/cx_loop.c \
           src/nvidia/isel.c src/nvidia/emit.c src/nvidia/nv_be.c src/nvidia/emit_sass.c src/nvidia/verify.c \
           src/nvidia/lt_nvi.c src/nvidia/lt_nv.c src/nvidia/lt_nvcf.c src/nvidia/nv_note.c src/nvidia/sastab.c \
           src/metal/emit.c src/metal/metal_be.c \
@@ -69,14 +69,14 @@ SOURCES = src/main.c src/kauri_impl.c \
           src/host/hgen.c \
           runtime/host/cuda/nv_rt.c runtime/host/cuda/nv_exec.c
 
-ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S
+ASMSRC  = src/exec/ce_x64.S src/exec/ce_rv64.S src/cpu/cx_id.S src/cpu/cx_dotv.S
 OBJECTS = $(SOURCES:%.c=$(OBJDIR)/%.o) $(ASMSRC:%.S=$(OBJDIR)/%.o)
 TARGET  = kath
 
 # The examples and the NVIDIA harness: compiled, never linked, so they meet the
 # strict flags without libhsa or libcuda.
 EXAMPLE_SRC = $(wildcard examples/*.c)
-HOSTCHK     = $(OBJDIR)/tests/tnv_rt.o $(OBJDIR)/tests/tnv_sass.o $(OBJDIR)/tests/tnv_i1.o $(OBJDIR)/tests/tnv_bstr.o $(OBJDIR)/tests/tnv_sret.o $(OBJDIR)/tests/tnv_call.o $(OBJDIR)/tests/tnv_grid.o $(OBJDIR)/tests/gpu_tid.o $(OBJDIR)/tests/gpu_mma.o $(OBJDIR)/tests/gpu_wmma.o $(OBJDIR)/tests/gpu_hcvt.o $(patsubst examples/%.c,$(OBJDIR)/examples/%.o,$(EXAMPLE_SRC))
+HOSTCHK     = $(OBJDIR)/tests/nvidia/tnv_rt.o $(OBJDIR)/tests/nvidia/tnv_sass.o $(OBJDIR)/tests/nvidia/tnv_i1.o $(OBJDIR)/tests/nvidia/tnv_bstr.o $(OBJDIR)/tests/nvidia/tnv_sret.o $(OBJDIR)/tests/nvidia/tnv_call.o $(OBJDIR)/tests/nvidia/tnv_grid.o $(OBJDIR)/tests/nvidia/gpu_tid.o $(OBJDIR)/tests/nvidia/gpu_mma.o $(OBJDIR)/tests/nvidia/gpu_wmma.o $(OBJDIR)/tests/nvidia/gpu_hcvt.o $(patsubst examples/%.c,$(OBJDIR)/examples/%.o,$(EXAMPLE_SRC))
 all: $(TARGET) $(ALT_RT) $(HOSTCHK)
 
 $(TARGET): $(OBJECTS)
@@ -91,50 +91,54 @@ $(OBJDIR)/%.o: %.S
 	$(CC) -c $< -o $@
 
 # ---- Test Suite ----
-TCFLAGS = -std=c99 -MMD -MP -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O0 -g \
+TCFLAGS = -std=c99 -MMD -MP -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O0 -g -Itests/harness \
           -Isrc -Isrc/fe -Isrc/ir -Isrc/tdf -Isrc/backend -Isrc/amdgpu -Isrc/tensix -Isrc/nvidia -Isrc/metal -Isrc/intel -Isrc/triton -Isrc/cpu -Isrc/build -Isrc/exec \
           -Iruntime/include $(COVFLAGS)
-TSRC    = tests/tmain.c tests/tsmoke.c tests/tcomp.c tests/tenc.c \
-          tests/tasy.c \
-          tests/ttabs.c tests/ttypes.c tests/terrs.c tests/tphase.c \
-          tests/tdce.c \
-          tests/tcfold.c \
-          tests/tcse.c \
-          tests/tstruct.c \
-          tests/tinsert.c \
-          tests/tsroa.c \
-          tests/tinline.c \
-          tests/tsched.c \
-          tests/twarpsize.c \
-          tests/tabend.c \
-          tests/tregalloc.c \
-          tests/tra_ssa.c \
-          tests/tguard.c \
-          tests/ttriton.c \
-          tests/tmma.c \
-          tests/ttdf.c \
-          tests/ttmc.c \
-          tests/trv_enc.c tests/trv_buf.c tests/trv_elf.c tests/trv_isel.c \
-          tests/tcbsync.c \
-          tests/tsoft_fp.c \
-          tests/tsysprint.c \
-          tests/tbackend.c \
-          tests/tordr.c \
-          tests/trpi.c \
-          tests/tiss.c \
-          tests/tdif.c \
-          tests/tbir.c \
-          tests/tocm.c \
-          tests/tpack.c \
-          tests/tmtu.c \
-          tests/tcxp.c \
-          tests/ttpl.c \
-          tests/tvec.c \
-          tests/tref.c tests/ttyc.c tests/tcpp.c \
-          tests/tmof.c tests/tasm.c tests/thost.c
+TSRC    = tests/harness/tmain.c tests/shared/tsmoke.c tests/shared/tcomp.c tests/amdgpu/tenc.c \
+          tests/amdgpu/tasy.c \
+          tests/fe/ttabs.c tests/fe/ttypes.c tests/fe/terrs.c tests/fe/tphase.c \
+          tests/ir/tdce.c \
+          tests/ir/tcfold.c \
+          tests/ir/tcse.c \
+          tests/ir/tstruct.c \
+          tests/amdgpu/tinsert.c \
+          tests/ir/tsroa.c \
+          tests/ir/tinline.c \
+          tests/amdgpu/tsched.c \
+          tests/amdgpu/twarpsize.c \
+          tests/exec/tabend.c \
+          tests/amdgpu/tregalloc.c \
+          tests/amdgpu/tra_ssa.c \
+          tests/amdgpu/tguard.c \
+          tests/triton/ttriton.c \
+          tests/shared/tmma.c \
+          tests/tdf/ttdf.c \
+          tests/tensix/ttmc.c \
+          tests/tensix/trv_enc.c tests/tensix/trv_buf.c tests/tensix/trv_elf.c tests/tensix/trv_isel.c \
+          tests/nvidia/tcbsync.c \
+          tests/exec/tsoft_fp.c \
+          tests/exec/tsysprint.c \
+          tests/shared/tbackend.c \
+          tests/harness/tordr.c \
+          tests/nvidia/trpi.c \
+          tests/shared/tiss.c \
+          tests/nvidia/tiss_ptx.c tests/nvidia/tiss_sass.c tests/amdgpu/tiss_amd.c tests/metal/tiss_metal.c \
+          tests/tensix/tiss_tensix.c tests/cpu/tiss_cpu.c tests/ir/tiss_ir.c tests/triton/tiss_tri.c \
+          tests/host/tiss_cuda.c tests/host/tiss_hip.c tests/ocaml/tiss_ocaml.c \
+          tests/intel/tiss_intel.c \
+          tests/cpu/tdif.c \
+          tests/ir/tbir.c \
+          tests/ocaml/tocm.c \
+          tests/fe/tpack.c \
+          tests/fe/tmtu.c \
+          tests/nvidia/tcxp.c \
+          tests/fe/ttpl.c \
+          tests/fe/tvec.c \
+          tests/fe/tref.c tests/fe/ttyc.c tests/fe/tcpp.c \
+          tests/fe/tmof.c tests/fe/tasm.c tests/host/thost.c tests/cpu/tcpu.c
 
 TOBJS   = $(TSRC:%.c=$(OBJDIR)/%.o)
-COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o \
+COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir_print.o $(OBJDIR)/src/ir/bir_lower.o $(OBJDIR)/src/ir/bir_mem2reg.o $(OBJDIR)/src/ir/bir_cfold.o $(OBJDIR)/src/ir/bir_dce.o $(OBJDIR)/src/ir/bir_cse.o $(OBJDIR)/src/ir/bir_licm.o $(OBJDIR)/src/ir/bir_struct.o $(OBJDIR)/src/ir/bir_insert.o $(OBJDIR)/src/ir/bir_sroa.o $(OBJDIR)/src/ir/bir_inline.o $(OBJDIR)/src/ir/bir_wide.o $(OBJDIR)/src/ir/bir_prim.o \
           $(OBJDIR)/src/tdf/tdf.o $(OBJDIR)/src/tdf/tdf_lower.o $(OBJDIR)/src/tdf/tdf_fission.o $(OBJDIR)/src/tdf/tdf_place.o $(OBJDIR)/src/tdf/tdf_noc.o \
           $(OBJDIR)/src/tensix/rv_enc.o $(OBJDIR)/src/tensix/rv_buf.o $(OBJDIR)/src/tensix/rv_elf.o $(OBJDIR)/src/tensix/rv_isel.o $(OBJDIR)/src/tensix/noc.o $(OBJDIR)/src/tensix/emit.o \
           $(OBJDIR)/runtime/device/soft_fp.o $(OBJDIR)/runtime/host/sysprint.o \
@@ -150,17 +154,19 @@ COBJS   = $(OBJDIR)/src/kauri_impl.o $(OBJDIR)/src/ir/bir.o $(OBJDIR)/src/ir/bir
           $(OBJDIR)/src/nvidia/lt_nvi.o $(OBJDIR)/src/nvidia/lt_nv.o $(OBJDIR)/src/nvidia/lt_nvcf.o $(OBJDIR)/src/nvidia/nv_note.o $(OBJDIR)/src/nvidia/sastab.o \
           $(OBJDIR)/src/cpu/cpu_emit.o $(OBJDIR)/src/cpu/cpu_ra.o $(OBJDIR)/src/cpu/cpu_elf.o \
           $(OBJDIR)/src/cpu/rv64_emit.o $(OBJDIR)/src/cpu/rv64_elf.o \
+          $(OBJDIR)/src/cpu/cx_feat.o $(OBJDIR)/src/cpu/cx_dot.o $(OBJDIR)/src/cpu/cx_loop.o $(OBJDIR)/src/cpu/cx_id.o $(OBJDIR)/src/cpu/cx_dotv.o \
           $(OBJDIR)/src/tensix/isel.o $(OBJDIR)/src/tensix/coarsen.o $(OBJDIR)/src/tensix/datamov.o \
           $(OBJDIR)/src/metal/emit.o $(OBJDIR)/src/intel/emit.o
 
 rules:
-	@sh tests/rules.sh ratchet
+	@sh tests/tools/rules.sh ratchet
 
 LTAS ?= ltas
-SASRC = udiv32 urem32 sdiv32 srem32 fdiv32
+SASRC = udiv32 urem32 sdiv32 srem32 fdiv32 frem32
 
 sastab:
-	@{ echo '/* Generated by make sastab from the .s files here. Do not edit. */'; \
+	@{ echo '/* Generated by make sastab from the .s files here. Do not edit.'; \
+	echo " * If you edit this file you're a dingus, it's generated with Latimer. */"; \
 	echo; echo '#include "lt_nv.h"'; \
 	for f in $(SASRC); do \
 	  $(LTAS) src/nvidia/$$f.s $$f.bin || exit 1; \
@@ -171,32 +177,43 @@ sastab:
 	  rm -f $$f.bin; \
 	done; } > sastab.tmp && mv sastab.tmp src/nvidia/sastab.c
 
-GCNSRC = udiv32 urem32 sdiv32 srem32 udiv64 urem64 sdiv64 srem64
+GCNSRC = udiv32 urem32 sdiv32 srem32 fdiv32 udiv64 urem64 sdiv64 srem64 frem32 tanh32 sin32 cos32 exp32 pow32 erf32 exm32 lgp32
 
 gcntab:
 	@{ echo '/* Generated by make gcntab from the .s files here. Do not edit. */'; \
 	echo; echo '#include "encode.h"'; echo; echo 'const amd_rtn_t amd_rtns[] = {'; \
 	for f in $(GCNSRC); do \
 	  printf '    { "%s",\n' $$f; \
-	  awk '{sub(/[ \t]*;.*/, "")} $$0 != "" {printf "      %c%s%cn%c%c", 34, $$0, 92, 34, 10}' src/amdgpu/$$f.s; \
+	  awk '{sub(/[ \t]*;.*/, ""); sub(/^[ \t]+/, "")} $$0 != "" {printf "      %c%s%cn%c%c", 34, $$0, 92, 34, 10}' src/amdgpu/$$f.s; \
 	  echo '    },'; \
 	done; echo '};'; echo; \
 	echo 'const uint32_t amd_nrtn = sizeof amd_rtns / sizeof amd_rtns[0];'; } > gcntab.tmp && mv gcntab.tmp src/amdgpu/gcntab.c
 
 test: $(TARGET) trunner
-	@sh tests/rules.sh
+	@sh tests/tools/rules.sh
 	./trunner --all
+	@sh tests/tools/mutate.sh --last
 
 # Bends one line at a time in a scratch copy and checks the suite notices.
-# See tests/mutants.tbl.
-mutate: $(TARGET) trunner
-	sh tests/mutate.sh
+# See tests/tools/mutants.tbl. mutate is only what changed since MUTBASE.
+MUTBASE ?= $(shell git merge-base HEAD origin/master 2>/dev/null)
 
-mutate-discover: $(TARGET) trunner
-	sh tests/mutate.sh --discover
+mutate:
+	@test -n "$(MUTBASE)" || { echo "no origin/master here, try make mutate MUTBASE=<commit>"; exit 1; }
+	@was=$$(sh tests/tools/mutate.sh --sum); \
+	sh tests/tools/mutate.sh --proof $(MUTBASE) && \
+	sh tests/tools/mutate.sh --since $(MUTBASE) && \
+	echo "$$(date +%s) $$was" > .mutlast
+
+mutate-all:
+	@was=$$(sh tests/tools/mutate.sh --sum); \
+	sh tests/tools/mutate.sh && echo "$$(date +%s) $$was" > .mutlast
+
+mutate-discover:
+	sh tests/tools/mutate.sh --discover
 
 repro: $(TARGET)
-	tests/reprocheck.sh
+	tests/tools/reprocheck.sh
 
 trunner: $(TOBJS) $(COBJS)
 	$(CC) $(TCFLAGS) -o $@ $^ $(LIBS) $(DL_LIB)
@@ -294,4 +311,4 @@ clean:
 # Header deps from -MMD, so a header edit rebuilds what includes it.
 -include $(OBJECTS:.o=.d) $(TOBJS:.o=.d) $(HOSTRT:.o=.d)
 
-.PHONY: all clean test rules sastab gcntab repro mutate mutate-discover install uninstall coverage hostchk
+.PHONY: all clean test rules sastab gcntab repro mutate mutate-all mutate-discover install uninstall coverage hostchk

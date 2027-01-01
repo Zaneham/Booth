@@ -10,6 +10,7 @@
 #include "bir_cfold.h"
 #include "bir_dce.h"
 #include "bir_wide.h"
+#include "bir_prim.h"
 #include "bir_cse.h"
 #include "bir_licm.h"
 #include "amdgpu.h"
@@ -138,19 +139,43 @@ static int run_bir_backends(bir_module_t *bir, const backend_cfg_t *cfg)
         }
     }
 
+    const int sign = be_active() != NULL
+                  && (be_active()->feats & BE_F_SIGN) != 0;
+    {
+        const be_desc_t *pb = be_active();
+        if (bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                          & ~(uint32_t)cfg->plain, 1) < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+    }
+
     /* Optimisation passes: same shape regardless of frontend. */
     if (!cfg->no_sroa)    bir_sroa(bir);
     if (!cfg->no_mem2reg) bir_mem2reg(bir);
     (void)bir_asfix(bir);
-    if (!cfg->no_cfold)   bir_cfold(bir);
+    if (!cfg->no_cfold)   bir_cfold(bir, sign);
     if (!cfg->no_dce)     bir_dce(bir);
     if (cfg->wide >= 0 ? cfg->wide
         : (be_active() != NULL && (be_active()->feats & BE_F_WIDE) != 0)) {
         rc = bir_wide(bir, be_active() != NULL
                            && (be_active()->feats & BE_F_WIDE) != 0);
         if (rc != BC_OK) { (void)bir_pchk(bir, "i64 splitting"); return rc; }
-        if (!cfg->no_cfold) bir_cfold(bir);
+        if (!cfg->no_cfold) bir_cfold(bir, sign);
         if (!cfg->no_dce)   bir_dce(bir);
+    }
+    {
+        const be_desc_t *pb = be_active();
+        int pn = bir_prim(bir, (pb != NULL ? pb->prims : BIR_PC_ALL)
+                               & ~(uint32_t)cfg->plain, 0);
+        if (pn < 0) {
+            rc = bir_pchk(bir, "plain bodies");
+            return rc != BC_OK ? rc : BC_ERR_VERIFY;
+        }
+        if (pn > 0) {
+            if (!cfg->no_cfold) bir_cfold(bir, sign);
+            if (!cfg->no_dce)   bir_dce(bir);
+        }
     }
     if (!cfg->no_licm) {
         bir_licm(bir);
@@ -425,13 +450,13 @@ static int comp_tu(const char *file, const tuc_t *c)
     return rc;
 }
 
-#define NPASS 9
+#define NPASS 11
 
 static const char *const PASSN[NPASS] = {
     "sroa", "mem2reg", "cfold", "dce", "sched", "regalloc", "wide", "cse",
-    "licm"
+    "licm", "fast-math", "peephole"
 };
-static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2 };
+static const int8_t PASSLV[NPASS] = { 1, 1, 1, 1, 2, 1, 127, 1, 2, 127, 2 };
 
 static int popt(const char *a, int8_t *want)
 {
@@ -474,10 +499,16 @@ static void usage(const char *prog)
         "                only for now; soft-float runtime not yet linked.\n"
         "  -O0           No optimisation passes\n"
         "  -O1           sroa, mem2reg, cfold, cse, dce, regalloc\n"
-        "  -O2           -O1 and scheduling and licm (default)\n"
+        "  -O2           -O1 and scheduling, licm and peephole (default)\n"
         "  -f<pass>      Turn one pass on whatever the level: sroa,\n"
-        "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc. Or off.\n"
+        "  -fno-<pass>   mem2reg, cfold, cse, licm, dce, sched, regalloc,\n"
+        "                peephole. Or off.\n"
         "                --no-<pass> still works.\n"
+        "  -ffast-math   Let floating point be done in a different order, which\n"
+        "                changes the last digits. Only --cpu uses it so far\n"
+        "  --plain <p>   Use the plain body for a primitive the target has\n"
+        "                its own answer for: div, tanh, pow, expm1, log1p,\n"
+        "                mld, mst.\n"
         "  --sema        Run semantic analysis and dump types\n"
         "  --pp          Preprocess only and print result\n"
         "  --no-pp       Skip preprocessor\n"
@@ -522,6 +553,7 @@ static void usage(const char *prog)
         "  --triton      Triton frontend mode (parses Python source). Pair with a target\n"
         "                backend (--cpu, --amdgpu-bin, --nvidia-ptx). tl.dot matmul runs.\n"
         "  --cpu         x86-64 host backend; emits a normal object you can link and run\n"
+        "  --cpu-base    The same, for any x86-64 since about 2009. No AVX or FMA\n"
         "  --rv64        RV64IMFD backend; emits a Linux ELF object (run under qemu-riscv64)\n"
         "  --metal       Compile to Apple Metal Shading Language\n"
         "  --intel-spirv Compile to SPIR-V for Intel Arc Xe (stub)\n"
@@ -571,9 +603,13 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
     int wide = -1;
     int no_cse = 0;
     int no_licm = 0;
+    int fast = 0;
+    int no_peep = 0;
+    uint32_t plain = 0;
     int olvl = 2;
     int orc = 0;
-    int8_t want[NPASS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+    int8_t want[NPASS];
+    memset(want, -1, sizeof want);
     int no_pp = 0;
     const char *be_arg = NULL;  /* first flag a backend claimed */
     td_chip_t tt_chip = TD_CHIP_BH;
@@ -608,6 +644,14 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
             mode_pp = 1;
         else if (strcmp(argv[i], "--no-pp") == 0)
             no_pp = 1;
+        else if (strcmp(argv[i], "--plain") == 0 && i + 1 < argc) {
+            uint32_t pc = bir_pclm(argv[++i]);
+            if (pc == 0u) {
+                fprintf(stderr, "--plain takes div, tanh, pow, expm1, log1p, mld or mst, not %s\n", argv[i]);
+                return 1;
+            }
+            plain |= pc;
+        }
         else if (strcmp(argv[i], "--cuda-host") == 0)
             mode_chost = 1;
         else if (strcmp(argv[i], "--fatbin") == 0 && i + 1 < argc)
@@ -695,6 +739,8 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         wide = want[6];
         no_cse = !on[7];
         no_licm = !on[8];
+        fast = on[9];
+        no_peep = !on[10];
     }
 
     if (nfile == 0) {
@@ -766,10 +812,13 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.no_peep    = no_peep;
+        cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -878,10 +927,13 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
                         cfg.no_dce     = no_dce;
                         cfg.no_cse     = no_cse;
                         cfg.no_licm    = no_licm;
+                        cfg.no_peep    = no_peep;
+                        cfg.fast       = fast;
                         cfg.no_sched   = no_sched;
                         cfg.no_sroa    = no_sroa;
                         cfg.no_ra      = no_ra;
                         cfg.wide       = wide;
+                        cfg.plain      = plain;
                         cfg.mode_ir    = mode_ir;
                         cfg.mode_tdf   = mode_tdf;
                         cfg.mode_tdf_fission = mode_tdf_fission;
@@ -955,10 +1007,13 @@ int kath_compile(int argc, char *argv[], kath_out_t *out)
         cfg.no_dce     = no_dce;
         cfg.no_cse     = no_cse;
         cfg.no_licm    = no_licm;
+        cfg.no_peep    = no_peep;
+        cfg.fast       = fast;
         cfg.no_sched   = no_sched;
         cfg.no_sroa    = no_sroa;
         cfg.no_ra      = no_ra;
         cfg.wide       = wide;
+        cfg.plain      = plain;
         cfg.mode_ir    = mode_ir;
         cfg.mode_tdf   = mode_tdf;
         cfg.mode_tdf_fission = mode_tdf_fission;
