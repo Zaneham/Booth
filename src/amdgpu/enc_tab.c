@@ -235,6 +235,10 @@ const amd_enc_entry_t amd_enc_ovr_gfx12[AMD_OP_COUNT] = {
     [AMD_V_MIN_F32]          = { AMD_FMT_VOP2, 0x15, "v_min_num_f32"      },
     /* per RDNA4 t.87: VOP2 V_MAX_NUM_F32 = 22 */
     [AMD_V_MAX_F32]          = { AMD_FMT_VOP2, 0x16, "v_max_num_f32"      },
+    /* per RDNA4 16.3: SOP1 S_BARRIER_SIGNAL = 78 */
+    [AMD_S_BARRIER_SIGNAL]   = { AMD_FMT_SOP1, 0x4E, "s_barrier_signal"   },
+    /* per RDNA4 16.5: SOPP S_BARRIER_WAIT = 20 */
+    [AMD_S_BARRIER_WAIT]     = { AMD_FMT_SOPP, 0x14, "s_barrier_wait"     },
 };
 
 /* ---- GFX10 Encoding Table (gfx1030, RDNA 2) ---- */

@@ -4,7 +4,7 @@
 
 enum {
     ASY_NONE = 0,
-    ASY_S1, ASY_S1_64, ASY_S1_GET, ASY_S1_SET,
+    ASY_S1, ASY_S1_64, ASY_S1_GET, ASY_S1_SET, ASY_S1_BAR,
     ASY_S2, ASY_S2_64, ASY_SC,
     ASY_SPP0, ASY_SPPI, ASY_SPPB, ASY_SPPW,
     ASY_SM1, ASY_SM2, ASY_SM4,
@@ -32,6 +32,7 @@ static const uint8_t asy_sh[AMD_OP_COUNT] = {
     [AMD_S_MOV_B64] = ASY_S1_64, [AMD_S_NOT_B64] = ASY_S1_64,
     [AMD_S_AND_SAVEEXEC_B64] = ASY_S1_64, [AMD_S_SWAPPC_B64] = ASY_S1_64,
     [AMD_S_GETPC_B64] = ASY_S1_GET, [AMD_S_SETPC_B64] = ASY_S1_SET,
+    [AMD_S_BARRIER_SIGNAL] = ASY_S1_BAR, [AMD_S_BARRIER_WAIT] = ASY_SPPI,
     [AMD_S_CMP_EQ_U32] = ASY_SC, [AMD_S_CMP_NE_U32] = ASY_SC,
     [AMD_S_CMP_LT_U32] = ASY_SC, [AMD_S_CMP_LE_U32] = ASY_SC,
     [AMD_S_CMP_GT_U32] = ASY_SC, [AMD_S_CMP_GE_U32] = ASY_SC,
@@ -159,6 +160,10 @@ static int asy_bld(minst_t *mi, uint16_t op, uint8_t sh)
     case ASY_S1_SET:
         mi->num_defs = 0; mi->num_uses = 1;
         mi->operands[0] = asy_sg(6, 2);
+        return 1;
+    case ASY_S1_BAR:
+        mi->num_defs = 0; mi->num_uses = 1;
+        mi->operands[0] = asy_im(-1);
         return 1;
     case ASY_S2:
         mi->num_defs = 1; mi->num_uses = 2;
@@ -289,6 +294,7 @@ static int asy_txt(char *buf, int n, uint8_t sh, const char *mn, int w64)
     case ASY_S2_64:  return snprintf(buf, n, "%s s[4:5], s[6:7], s[8:9]", mn);
     case ASY_SC:     return snprintf(buf, n, "%s s6, s8", mn);
     case ASY_SPP0:   return snprintf(buf, n, "%s", mn);
+    case ASY_S1_BAR: return snprintf(buf, n, "%s -1", mn);
     case ASY_SPPI:   return snprintf(buf, n, "%s 0", mn);
     case ASY_SPPB:   return snprintf(buf, n, "%s 0", mn);
     case ASY_SPPW:   return snprintf(buf, n, "%s", mn);
@@ -1008,6 +1014,7 @@ static const asy_exp_t asy_exp[] = {
     { AMD_TARGET_GFX1200,    AMD_S_NOT_B32,             "061e84be" },
     { AMD_TARGET_GFX1200,    AMD_S_AND_SAVEEXEC_B32,    "062084be" },
     { AMD_TARGET_GFX1200,    AMD_S_SETPC_B64,           "064880be" },
+    { AMD_TARGET_GFX1200,    AMD_S_BARRIER_SIGNAL,      "c14e80be" },
     { AMD_TARGET_GFX1200,    AMD_S_SWAPPC_B64,          "064984be" },
     { AMD_TARGET_GFX1200,    AMD_S_GETPC_B64,           "004784be" },
     { AMD_TARGET_GFX1200,    AMD_S_CMP_EQ_U32,          "060806bf" },
@@ -1028,7 +1035,6 @@ static const asy_exp_t asy_exp[] = {
     { AMD_TARGET_GFX1200,    AMD_S_CBRANCH_EXECZ,       "0000a5bf" },
     { AMD_TARGET_GFX1200,    AMD_S_CBRANCH_EXECNZ,      "0000a6bf" },
     { AMD_TARGET_GFX1200,    AMD_S_ENDPGM,              "0000b0bf" },
-    { AMD_TARGET_GFX1200,    AMD_S_BARRIER,             "0000bdbf" },
     { AMD_TARGET_GFX1200,    AMD_S_TRAP,                "000090bf" },
     { AMD_TARGET_GFX1200,    AMD_S_WAITCNT,             "f7ff89bf" },
     { AMD_TARGET_GFX1200,    AMD_S_NOP,                 "000080bf" },
@@ -1036,6 +1042,7 @@ static const asy_exp_t asy_exp[] = {
     { AMD_TARGET_GFX1200,    AMD_S_WAIT_STORECNT,       "0000c1bf" },
     { AMD_TARGET_GFX1200,    AMD_S_WAIT_DSCNT,          "0000c6bf" },
     { AMD_TARGET_GFX1200,    AMD_S_WAIT_KMCNT,          "0000c7bf" },
+    { AMD_TARGET_GFX1200,    AMD_S_BARRIER_WAIT,        "000094bf" },
     { AMD_TARGET_GFX1200,    AMD_S_LOAD_DWORD,          "030100f4000000f8" },
     { AMD_TARGET_GFX1200,    AMD_S_LOAD_DWORDX2,        "032100f4000000f8" },
     { AMD_TARGET_GFX1200,    AMD_S_LOAD_DWORDX4,        "044100f4000000f8" },
@@ -1178,8 +1185,11 @@ static const amd_enc_entry_t *asy_tbl(amd_target_t t)
 
 static const amd_enc_entry_t *asy_look(amd_target_t t, uint16_t op)
 {
+    static const amd_enc_entry_t gone;
+
     if (t >= AMD_TARGET_GFX1200 && amd_enc_ovr_gfx12[op].mnemonic)
         return &amd_enc_ovr_gfx12[op];
+    if (t >= AMD_TARGET_GFX1200 && op == AMD_S_BARRIER) return &gone;
     return &asy_tbl(t)[op];
 }
 

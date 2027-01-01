@@ -4080,7 +4080,14 @@ static void isel_thread_model(uint32_t idx, const bir_inst_t *I)
 static void isel_barrier(const bir_inst_t *I)
 {
     emit_wait_all();
-    if (!I->subop) emit0_0(AMD_S_BARRIER, 0);
+    if (I->subop) return;
+    if (S.amd->target >= AMD_TARGET_GFX1200) {
+        /* per RDNA4 t.24: barrier -1 is the work-group's own */
+        emit0_1(AMD_S_BARRIER_SIGNAL, mop_imm(-1));
+        emit0_1(AMD_S_BARRIER_WAIT, mop_imm(0xFFFF));
+    } else {
+        emit0_0(AMD_S_BARRIER, 0);
+    }
 }
 
 static void isel_fence(void)
