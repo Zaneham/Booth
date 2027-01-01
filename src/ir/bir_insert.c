@@ -156,10 +156,79 @@ uint32_t bir_insert(bir_module_t *M, uint32_t block_idx, uint32_t pos,
 
     /* 5. Remap every value reference that pointed past `at`. We walk
      *    ALL instructions: one before the insertion point can still
-     *    reference an instruction after it. The freshly-inserted ones
-     *    carry no value operands, so walking them is a no-op. */
+     *    reference an instruction after it, and the freshly-inserted
+     *    ones carry pre-insert indices that slide like any other. */
     for (i = 0; i < M->num_insts; i++)
         remap_inst(M, &M->insts[i], at, n);
 
+    return at;
+}
+
+static uint32_t rb(uint32_t v, uint32_t after, uint32_t n)
+{
+    return v != BIR_VAL_NONE && v > after ? v + n : v;
+}
+
+static void remap_blk(bir_module_t *M, bir_inst_t *I, uint32_t after, uint32_t n)
+{
+    int      ovf   = (I->num_operands == BIR_OPERANDS_OVERFLOW);
+    uint32_t start = I->operands[0];
+    uint32_t count = I->operands[1];
+    uint32_t i;
+    uint8_t  k;
+
+    if (I->op == BIR_BR && !ovf) {
+        I->operands[0] = rb(I->operands[0], after, n);
+    } else if (I->op == BIR_BR_COND && !ovf) {
+        for (k = 1; k < I->num_operands && k < BIR_OPERANDS_INLINE; k++)
+            I->operands[k] = rb(I->operands[k], after, n);
+    } else if (I->op == BIR_SWITCH && ovf) {
+        for (i = 1; i < count; i += 2)
+            M->extra_operands[start + i] = rb(M->extra_operands[start + i], after, n);
+    } else if (I->op == BIR_SWITCH) {
+        I->operands[1] = rb(I->operands[1], after, n);
+    } else if (I->op == BIR_PHI && ovf) {
+        for (i = 0; i < count; i += 2)
+            M->extra_operands[start + i] = rb(M->extra_operands[start + i], after, n);
+    } else if (I->op == BIR_PHI) {
+        for (k = 0; k < I->num_operands && k < BIR_OPERANDS_INLINE; k += 2)
+            I->operands[k] = rb(I->operands[k], after, n);
+    }
+}
+
+uint32_t bir_bins(bir_module_t *M, uint32_t after, uint32_t n)
+{
+    uint32_t at, end, f, i, own = BIR_VAL_NONE;
+
+    if (!M || n == 0 || after >= M->num_blocks)   return BIR_VAL_NONE;
+    for (f = 0; f < M->num_funcs; f++) {
+        const bir_func_t *F = &M->funcs[f];
+        if (after >= F->first_block && after < F->first_block + F->num_blocks)
+            own = f;
+    }
+    if (own == BIR_VAL_NONE)                      return BIR_VAL_NONE;
+    if (M->num_blocks + n > BIR_MAX_BLOCKS
+        || M->funcs[own].num_blocks + n > 0xFFFFu) {
+        bir_pfull(M, BIR_P_BLOCKS);
+        return BIR_VAL_NONE;
+    }
+
+    at  = after + 1;
+    end = M->blocks[after].first_inst + M->blocks[after].num_insts;
+    if (M->num_blocks > at)
+        memmove(&M->blocks[at + n], &M->blocks[at],
+                (size_t)(M->num_blocks - at) * sizeof(bir_block_t));
+    for (i = 0; i < n; i++) {
+        M->blocks[at + i].name = M->blocks[after].name;
+        M->blocks[at + i].first_inst = end;
+        M->blocks[at + i].num_insts = 0;
+    }
+    M->num_blocks += n;
+    M->funcs[own].num_blocks = (uint16_t)(M->funcs[own].num_blocks + n);
+    for (f = 0; f < M->num_funcs; f++)
+        if (f != own && M->funcs[f].first_block >= at)
+            M->funcs[f].first_block += n;
+    for (i = 0; i < M->num_insts; i++)
+        remap_blk(M, &M->insts[i], after, n);
     return at;
 }

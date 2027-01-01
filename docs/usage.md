@@ -48,6 +48,9 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 # Compile to AMD GPU binary (RDNA 3, default)
 ./kath --amdgpu-bin kernel.cu -o kernel.hsaco
 
+# Compile for RDNA 1
+./kath --amdgpu-bin --gfx1010 kernel.cu -o kernel.hsaco
+
 # Compile for RDNA 2
 ./kath --amdgpu-bin --gfx1030 kernel.cu -o kernel.hsaco
 
@@ -56,6 +59,9 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 
 # Compile to NVIDIA PTX
 ./kath --nvidia-ptx kernel.cu -o kernel.ptx
+
+# Compile to a cubin for an older card (--sm75, --sm80, --sm86, default --sm89)
+./kath --nvidia-cubin --sm86 kernel.cu -o kernel.cubin
 
 # Compile to Tenstorrent Metalium C++
 ./kath --tensix kernel.cu -o kernel_compute.cpp
@@ -80,7 +86,7 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 # CPU backend: compile a kernel to a host-runnable x86-64 object, no GPU
 # needed. Link it with a host driver and run it like any other function.
 ./kath --cpu kernel.cu -o kernel.o
-./kath --triton --cpu tests/tri_vadd.py -o vadd.o
+./kath --triton --cpu tests/shared/kernels/tri_vadd.py -o vadd.o
 # Calling convention: pass the kernel's own params, then one extra arg on
 # the end, nthreads. The body runs once per thread_id up to nthreads, so a
 # 1-D launch just hands it the element count. See examples/cpu_launch_vadd.c.
@@ -89,12 +95,12 @@ The compiled binary is `kath` (after Kathleen Booth); the project is Booth. They
 ./kath --rv64 kernel.cu -o kernel_rv.o
 # These are System V ELF objects, so link and run them on Linux (or WSL),
 # not under MinGW (wrong ABI). The rv64 host has to be freestanding, see
-# tests/diff for a worked runner.
+# tests/cpu/diff for a worked runner.
 
 # Differential testing: run the same kernel on two backends and diff the
 # results. The CPU backend is the oracle, so a disagreement points at the
 # other backend's codegen. Genuine cross-backend (x86 vs RISC-V), no GPU.
-bash tests/diff/run_diff.sh
+bash tests/cpu/diff/run_diff.sh
 
 # Dump the IR (for debugging or curiosity)
 ./kath --ir kernel.cu
@@ -135,7 +141,7 @@ gcc -std=c99 -O2 -I src/runtime \
     -ldl -lm -o launch_saxpy
 
 # Compile a kernel and run it
-./kath --amdgpu-bin -o test.hsaco tests/canonical.cu
+./kath --amdgpu-bin -o test.hsaco tests/shared/kernels/canonical.cu
 ./launch_saxpy test.hsaco
 ```
 

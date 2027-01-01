@@ -112,7 +112,12 @@ static int ra_ref(const bir_inst_t *I, uint32_t j)
     }
 }
 
-/* In a kernel the thread index and the block size are the loop's own counter
+static int ra_lid(const bir_inst_t *I, uint16_t op)
+{
+    return I->op == op && I->subop == 0u;
+}
+
+/* In a kernel the x thread index and block size are the loop's own counter
  * and bound, so every thread_id and block_dim is one of those two under
  * another name and never gets a home of its own. */
 static uint32_t ra_vid(uint32_t v)
@@ -122,8 +127,8 @@ static uint32_t ra_vid(uint32_t v)
     i = BIR_VAL_INDEX(v);
     if (i < R.lo || i - R.lo >= R.nv - 2u || i >= R.M->num_insts) return RA_NOV;
     if (R.kern) {
-        if (R.M->insts[i].op == BIR_THREAD_ID) return R.tid;
-        if (R.M->insts[i].op == BIR_BLOCK_DIM) return R.ntid;
+        if (ra_lid(&R.M->insts[i], BIR_THREAD_ID)) return R.tid;
+        if (ra_lid(&R.M->insts[i], BIR_BLOCK_DIM)) return R.ntid;
     }
     id = i - R.lo;
     return R.fil[id] == RA_NOC ? RA_NOV : id;
@@ -335,7 +340,7 @@ static void ra_clas(void)
             const bir_inst_t *I = &R.M->insts[ix];
             R.fil[id] = ra_fil(I->type);
             R.dblk[id] = (uint16_t)b;
-            if (R.kern && (I->op == BIR_THREAD_ID || I->op == BIR_BLOCK_DIM))
+            if (R.kern && (ra_lid(I, BIR_THREAD_ID) || ra_lid(I, BIR_BLOCK_DIM)))
                 R.fil[id] = RA_NOC;
             if (I->op == BIR_PARAM) {
                 R.dblk[id] = (uint16_t)R.pre;
@@ -656,6 +661,7 @@ int cpu_ra(const bir_module_t *M, const bir_func_t *F, const ra_tgt_t *T,
         const bir_block_t *B = &M->blocks[F->first_block + b];
         if (B->num_insts == 0u) continue;
         if (B->first_inst + B->num_insts > M->num_insts) return 0;
+        if (M->insts[B->first_inst + B->num_insts - 1u].op == BIR_SWITCH) return 0;
         if (B->first_inst < lo) lo = B->first_inst;
         if (B->first_inst + B->num_insts > hi) hi = B->first_inst + B->num_insts;
     }
@@ -725,8 +731,8 @@ int cpu_ra(const bir_module_t *M, const bir_func_t *F, const ra_tgt_t *T,
         const bir_inst_t *I = &M->insts[ix];
         uint8_t h = ra_home(v);
         if (R.dblk[v] == RA_NOB) continue;
-        if (R.kern && I->op == BIR_THREAD_ID) h = ra_home(R.tid);
-        if (R.kern && I->op == BIR_BLOCK_DIM) h = ra_home(R.ntid);
+        if (R.kern && ra_lid(I, BIR_THREAD_ID)) h = ra_home(R.tid);
+        if (R.kern && ra_lid(I, BIR_BLOCK_DIM)) h = ra_home(R.ntid);
         if ((R.flg[v] & VF_PRE) && I->op != BIR_PARAM) h |= RA_HOIST;
         home[ix] = h;
         if (h & RA_HREG) res->nreg++; else if (R.fil[v] != RA_NOC && R.nuse[v]) res->nspl++;

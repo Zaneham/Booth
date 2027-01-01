@@ -3,7 +3,7 @@
  * Build:  gcc -std=c99 -O2 -I src/runtime
  *             examples/launch_saxpy.c src/runtime/bc_runtime.c
  *             -ldl -lm -o launch_saxpy
- * Run:    ./kath --amdgpu-bin -o test.hsaco tests/canonical.cu
+ * Run:    ./kath --amdgpu-bin -o test.hsaco tests/shared/kernels/canonical.cu
  *         ./launch_saxpy test.hsaco
  */
 
@@ -104,7 +104,7 @@ int main(int argc, char *argv[])
     args.hidden_group_size_z  = 1;
     printf("  dispatch: %u blocks x %d threads\n", num_blocks, BLOCK);
 
-    rc = bc_dispatch(&dev, &kern, num_blocks, 1, 1, BLOCK, 1, 1,
+    rc = bc_dispatch(&dev, &kern, num_blocks, 1, 1, BLOCK, 1, 1, 0,
                      &args, sizeof(args));
     if (rc != BC_RT_OK) {
         fprintf(stderr, "Dispatch failed (%d)\n", rc);

@@ -37,11 +37,18 @@
 #define XCC_AE 0x03
 #define XCC_BE 0x06
 #define XCC_A  0x07
+#define XCC_P  0x0A
+#define XCC_NP 0x0B
 
-#define CPU_CODE_MAX  (256 * 1024)
+#define CPU_CODE_MAX  (16 * 1024 * 1024)
 #define CPU_FIX_MAX   8192
 #define CPU_ALLOCA_MAX 4096
-#define CPU_RELOC_MAX  4096
+#define CPU_CFX_MAX    (1 << 18)
+#define CPU_RELOC_MAX  16384
+#define CPU_RO_MAX     BIR_MAX_STRINGS
+#define CPU_RO_SYM     0xFFFFFFFFu
+#define CPU_HLP        0xFFFFFF00u
+#define CPU_NHLP       5u
 #define CPU_EXTSYM_MAX 64
 #define CPU_EXTSYM_LEN 24
 #define CPU_HST_MAX    4096
@@ -112,7 +119,7 @@ typedef struct {
      * leaves a rel32 hole in .text and a note here saying which symbol
      * fills it; the ELF writer turns the notes into .rela.text entries and
      * undefined symbols so the linker can wire them up. */
-    struct { uint32_t off; uint32_t sym; } reloc[CPU_RELOC_MAX];
+    struct { uint32_t off; uint32_t sym; int32_t add; } reloc[CPU_RELOC_MAX];
     int       n_reloc;
     char      extsym[CPU_EXTSYM_MAX][CPU_EXTSYM_LEN];
     int       n_extsym;
@@ -123,21 +130,42 @@ typedef struct {
      * know its target's offset yet, so it leaves a hole noted here and a
      * final pass fills every hole once all the offsets are known. */
     uint32_t  func_off[BIR_MAX_FUNCS];
-    struct { uint32_t off; uint32_t func; } callfix[CPU_FIX_MAX];
+    struct { uint32_t off; uint32_t func; } callfix[CPU_CFX_MAX];
     int       n_callfix;
+    uint8_t   live[BIR_MAX_FUNCS];
+    uint32_t  work[BIR_MAX_FUNCS];
+    uint32_t  hlp[CPU_NHLP];
+    uint32_t  hlpu;
+
+    uint32_t  ro_off[BIR_MAX_GLOBALS];
+    uint32_t  rolen;
 
     uint8_t   home[BIR_MAX_INSTS];
     uint32_t  hst[CPU_HST_MAX];
     cpu_pmv_t pm[CPU_PMV_MAX];
     uint32_t  npm;
-    int       ra;
+    int       ra, fast, peep;
+    uint8_t   use[BIR_MAX_INSTS];   /* readers of a value, 2 is two or more */
+    uint32_t  feat;
 
     int       n_errs;
     int       capr;
 } cpu_mod_t;
 
+typedef struct { uint32_t base, off; } cx_ref_t;
+
+/* sum += a[i] * b[i] for i up to n */
+typedef struct {
+    cx_ref_t a, b;
+    uint32_t iv, sum, n;
+} cx_dl_t;
+
+int  cx_loop(const bir_module_t *M, const bir_func_t *F, uint32_t head,
+             cx_dl_t *out);
+
 void cpu_init(cpu_mod_t *X, const bir_module_t *M);
 int  cpu_emit(cpu_mod_t *X);
+int  cpu_expo(const bir_module_t *M, uint32_t fi);
 int  cpu_elf(const cpu_mod_t *X, const char *path);
 
 #endif /* BARRACUDA_CPU_H */

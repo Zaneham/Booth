@@ -62,9 +62,9 @@ What each still owes:
 
 The generated code is correct and is not winning benchmarks. Done so far:
 instruction scheduling, constant folding, dead code elimination, SROA, mem2reg,
-device-call inlining, and divergence-aware SSA register allocation on AMD.
+loop-invariant code motion, device-call inlining, and divergence-aware SSA
+register allocation on AMD.
 
-- Loop-invariant code motion
 - Occupancy tuning from register pressure
 - A register allocator for the RV64 backend, which is stack-everything today
 - Honestly if there's academics out there who wants to see their algorithms implemented send them my way I'll happily try them out. 
@@ -74,7 +74,7 @@ device-call inlining, and divergence-aware SSA register allocation on AMD.
 BIR is target-independent and the backends are cleanly separated, so a new
 target is an `isel` and an `emit`.
 
-- **AMD RDNA 2/3/4** — done, native binaries. `--amdgpu-bin`
+- **AMD RDNA 1/2/3/4** — done, native binaries. `--amdgpu-bin`
 - **NVIDIA PTX** — done, validated on an RTX 4060 Ti. `--nvidia-ptx`
 - **Tenstorrent Metalium** — done, C++ for Blackhole. `--tensix`
 - **Tenstorrent RV32IM** — done, native ELF for Wormhole baby cores, with the
