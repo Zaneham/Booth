@@ -7953,3 +7953,17 @@ static void rpi430(void)
     PASS();
 }
 TH_REG("rpi", 430, "mufu takes turns and PTX takes radians", rpi430)
+
+static void rpi431(void)
+{
+    const char *p = rpi_sass("__global__ void k(float *o, const float *a, const float *b){ int i = threadIdx.x;\n"
+                             "  o[i] = fminf(a[i], b[i]) + fmaxf(a[i + 64], b[i + 64]); }\n", "rpi431");
+
+    CHNE(p, NULL);
+    CHEQ(ecnt(p, "NV_MIN_F32"), 1);
+    CHEQ(ecnt(p, "NV_MAX_F32"), 1);
+    CHEQ(ecnt(p, "7209 "), 2);
+    CHEQ(ecnt(p, "7fc00000"), 0);
+    PASS();
+}
+TH_REG("rpi", 431, "min and max hand back the number, not the NaN", rpi431)
