@@ -195,6 +195,9 @@ Booth — Changelog
 
 ### Frontend
 
+- #371: Triton `range()` now allows a literal negative step (like
+  `range(3, 0, -1)`), and only refuses a literal step of zero
+  (Vishwajeet Bedse, 2027-01-01)
 - #372: A Triton loop with a constant step tests its bound with one
   compare (Torch4084, 2026-12-27)
 - #327: The front end skips host function bodies by matching braces and keeps

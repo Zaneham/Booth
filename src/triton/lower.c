@@ -1844,7 +1844,7 @@ static int l_cint(const tn_lower_t *L, uint32_t v, int64_t *out)
 }
 
 /* Is v a constant 0? */
-static int l_zero(const tn_lower_t *L, uint32_t v)
+static int l_is0(const tn_lower_t *L, uint32_t v)
 {
     int64_t k;
     return l_cint(L, v, &k) && k == 0;
@@ -1939,7 +1939,7 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
               "the Tensix SFPU path cannot express a for loop");
         return;
     }
-    if (l_zero(L, step)) {
+    if (l_is0(L, step)) {
         l_err(L, 99, l_tok(L, iter), "range() step must not be zero");
         return;
     }
