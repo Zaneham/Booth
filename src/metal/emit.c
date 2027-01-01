@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
+#include <float.h>
 
 /* Apple Metal backend: BIR to Metal Shading Language text.
  *
@@ -454,6 +455,13 @@ static int mt_val(metal_module_t *mm, uint32_t v)
         case BIR_CONST_INT:
             return mt_wfmt(mm, "%lld", (long long)C->d.ival);
         case BIR_CONST_FLOAT: {
+            double fv = C->d.fval;
+            if (fv != fv || fv > DBL_MAX || fv < -DBL_MAX) {
+                float val = (float)C->d.fval;
+                uint32_t bits;
+                memcpy(&bits, &val, sizeof bits);
+                return mt_wfmt(mm, "as_type<float>(0x%08xu)", (unsigned)bits);
+            }
             char tmp[64];
             int n = snprintf(tmp, sizeof(tmp), "%.9g", C->d.fval);
             if (n < 0) return mt_wstr(mm, "0.0f");
