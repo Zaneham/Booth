@@ -2145,16 +2145,21 @@ static uint32_t mathty(lower_t *L, int f32, uint32_t a, uint32_t b)
 }
 
 /* Where sema has no idea of an argument's type it says int. A constant still
- * holds its value though, and one past INT_MAX was unsigned. */
+ * holds its value though, and one past INT_MAX was unsigned. A floating
+ * constant narrowed to f32 is re-typed here so -O0 does not emit fptrunc. */
 static uint32_t marg(lower_t *L, uint32_t v, uint32_t ft, uint32_t node)
 {
     uint32_t st = L->sema && node < BC_MAX_NODES ? L->sema->node_types[node] : 0;
 
-    if (v != BIR_VAL_NONE && BIR_VAL_IS_CONST(v)
-        && ref_type(L, v) == bir_type_int(L->M, 32)
-        && (!st || (L->sema->types[st].qualifiers & SQUAL_UNK))) {
+    if (v != BIR_VAL_NONE && BIR_VAL_IS_CONST(v)) {
         const bir_const_t *c = &L->M->consts[BIR_VAL_INDEX(v)];
-        if (c->kind == BIR_CONST_INT && c->d.ival > INT32_MAX)
+        if (c->kind == BIR_CONST_FLOAT && c->type != ft
+            && ft == bir_type_float(L->M, 32))
+            return BIR_MAKE_CONST(bir_const_float(L->M, ft, (double)(float)c->d.fval));
+        if (c->kind == BIR_CONST_INT
+            && ref_type(L, v) == bir_type_int(L->M, 32)
+            && (!st || (L->sema->types[st].qualifiers & SQUAL_UNK))
+            && c->d.ival > INT32_MAX)
             return coerce_to(L, v, ft, 1);
     }
     return stfit(L, v, ft, node);

@@ -26,8 +26,8 @@ static void iss436(void)
     static const int32_t want[2][4][8] = { {
         { 332, 280, 63245, 50, 61035, 61035, 61035, -9 },
         { 5, 61035, 32, 20, 80, 2210, 960, 577 },
-        { 61035, 61035, 61035, -4500, 16, 280, 61035, 61035 },
-        { 44, 84, 88, 44, 88, 44, 84, 84 }
+        { 61035, 61035, 183105, -4500, 16, 280, 61035, 61035 },
+        { 44, 84, 88, 44, 88, 44484, 84, 84 }
     }, {
         { 1414213562, 2, 1, 500, 600, 70, 6, 90 },
         { 0, 0, 160, 63245, 275, 100, 61035, 30 },
@@ -44,6 +44,15 @@ static void iss436(void)
                 CHECK(is_obj(src[s], "k", flg[m], arg, o));
                 for (int i = 0; i < 8; i++) CHEQ(o[i], want[s][w][i]);
             }
+    {
+        FILE *f = fopen("build/iss436_f.cu", "wb");
+        CHECK(f != NULL);
+        fputs("__global__ void k(float *o, float f) { o[0] = fmaxf(f, 1.5); }\n", f);
+        fclose(f);
+        CHEQ(th_run(BC_BIN " --ir -O0 build/iss436_f.cu", obuf, TH_BUFSZ), 0);
+        CHECK(strstr(obuf, "fmax") != NULL);
+        CHECK(strstr(obuf, "fptrunc") == NULL);
+    }
     PASS();
 }
 TH_REG("iss", 436, "maths builtins convert an integer first", iss436)

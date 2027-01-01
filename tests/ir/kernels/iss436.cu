@@ -7,7 +7,15 @@ struct C {
 };
 
 template <typename T>
-__device__ int tsz(T x) { return (int)sizeof(sqrt(1 + x)); }
+__device__ int tsz(T x)
+{
+    return (int)sizeof(sqrt(1 + x)) * 100
+         + (int)sizeof(sqrt(1u + x)) * 10
+         + (int)sizeof(fmax(1.0f, 1LL + x));
+}
+
+template <typename T>
+__device__ int tll(T x) { return (int)sizeof(1LL + x); }
 
 /* 32 cases, 8 to a launch. Latimer sets w to 64 and runs 64 lanes, which
  * goes through all of them. */
@@ -21,6 +29,12 @@ __global__ void k(int *o, int w)
     float f = (float)n;
     double *dp = 0;
     auto au = 4000000000u;
+    auto al = 4000000000ULL;
+    auto aul = 4000000000UL;
+    unsigned char uc = 200;
+    auto ac = uc;
+    unsigned short us = 50000;
+    auto as = us;
     auto round = [=](int a, int b) -> int { return (a + b - 1) / b * b; };
 
     if (t == 0) o[i] = (int)(log2f(n + 8) * 100.0f);
@@ -43,7 +57,10 @@ __global__ void k(int *o, int w)
 
     if (t == 16) o[i] = (int)(roundf(C::u) / 65536.0f);
     if (t == 17) o[i] = (int)(roundf(lu) / 65536.0f);
-    if (t == 18) o[i] = (int)(roundf(au) / 65536.0f);
+    if (t == 18) o[i] = (int)(roundf(au) / 65536.0f)
+                      + (int)(roundf(al) / 65536.0f)
+                      + (int)(roundf(aul) / 65536.0f)
+                      + (ac < -1) + (as < -1) * 2;
     if (t == 19) o[i] = (int)(roundf((int)4000000000u) / 65536.0f);
     if (t == 20) o[i] = round(n + 3, 8);
     if (t == 21) o[i] = (int)(std::log2f(n) * 100.0f);
@@ -55,7 +72,7 @@ __global__ void k(int *o, int w)
     if (t == 26) o[i] = (int)sizeof(fmax(f, n)) * 10 + (int)sizeof(fmax(n, f));
     if (t == 27) o[i] = (int)sizeof(fmax(f, f)) * 10 + (int)sizeof(fmaxf(*dp, *dp));
     if (t == 28) o[i] = (int)sizeof(floor(n)) * 10 + (int)sizeof(std::sqrt(n));
-    if (t == 29) o[i] = tsz(f) * 10 + (int)sizeof(sqrt(C::f));
+    if (t == 29) o[i] = tsz(f) * 100 + tll(n) * 10 + (int)sizeof(sqrt(C::f));
     if (t == 30) o[i] = (int)sizeof(ceil(n)) * 10 + (int)sizeof(sqrt(lf));
     if (t == 31) o[i] = (int)sizeof(erf(*dp)) * 10 + (int)sizeof(erff(*dp));
 }

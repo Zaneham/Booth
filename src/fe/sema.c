@@ -122,6 +122,15 @@ static int is_unk(const sema_ctx_t *S, uint32_t t)
     return t < S->num_types && (S->types[t].qualifiers & SQUAL_UNK) != 0;
 }
 
+static uint32_t mkunk(sema_ctx_t *S, uint32_t t)
+{
+    if (t >= S->num_types) return st_unk(S);
+    return intern_type(S, S->types[t].kind,
+                       (uint8_t)(S->types[t].qualifiers | SQUAL_UNK),
+                       S->types[t].width, S->types[t].inner,
+                       S->types[t].extra);
+}
+
 static uint32_t st_ptr(sema_ctx_t *S, uint32_t pointee)
 {
     return intern_type(S, STYPE_PTR, 0, 0, pointee, 0);
@@ -293,23 +302,20 @@ static uint32_t usual_arith_conv(sema_ctx_t *S, uint32_t a, uint32_t b)
 
     int a_unsigned = is_unsigned_int(S, a);
     int b_unsigned = is_unsigned_int(S, b);
+    uint32_t r;
 
     /* Same signedness → larger rank wins */
     if (a_unsigned == b_unsigned) {
-        if (int_rank(S, a) == int_rank(S, b) && is_unk(S, b)) return b;
-        return int_rank(S, a) >= int_rank(S, b) ? a : b;
+        r = int_rank(S, a) >= int_rank(S, b) ? a : b;
+    } else {
+        /* Different signedness */
+        uint32_t u = a_unsigned ? a : b;
+        uint32_t s = a_unsigned ? b : a;
+        r = int_rank(S, u) >= int_rank(S, s) ? u : s;
     }
-
-    /* Different signedness */
-    uint32_t u = a_unsigned ? a : b;
-    uint32_t s = a_unsigned ? b : a;
-    int u_rank = int_rank(S, u);
-    int s_rank = int_rank(S, s);
-
-    if (u_rank >= s_rank) return u;
-
-    if (s_rank > u_rank) return s;
-    return u;
+    if (is_unk(S, a) || is_unk(S, b))
+        return mkunk(S, r);
+    return r;
 }
 
 /* ---- Symbol Table ---- */
@@ -1483,9 +1489,9 @@ static void check_var_decl(sema_ctx_t *S, uint32_t node)
     if (init_n && ND(S, init_n)->type != AST_NONE) {
         uint32_t it = check_expr(S, init_n);
         /* auto lowers to an i32, which cannot say that it is unsigned */
-        if (is_unk(S, var_type) && it == st_uint(S)
+        if (is_unk(S, var_type) && is_unsigned_int(S, integer_promote(S, it))
             && si < (uint32_t)S->num_syms)
-            S->syms[si].type = it;
+            S->syms[si].type = is_unk(S, it) ? mkunk(S, st_uint(S)) : st_uint(S);
     }
 }
 

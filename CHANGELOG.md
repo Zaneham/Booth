@@ -181,6 +181,9 @@ Booth — Changelog
   turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
 - #504: `__syncthreads` works on RDNA 4, which signals a barrier and then waits
   for it (Zane Hambly, 2027-01-01)
+- #523: AMD refuses scalar `double` operations with E541 instead of lowering
+  them as 32-bit floats
+  (Ditya Athallah, 2027-01-01)
 
 ### Tenstorrent
 
