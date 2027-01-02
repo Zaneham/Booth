@@ -2131,6 +2131,40 @@ static uint32_t stfit(lower_t *L, uint32_t val, uint32_t dt, uint32_t src_n)
     return coerce_to(L, val, dt, is_i1(L, vt) || node_is_unsigned(L, src_n));
 }
 
+/* f32 = 1 for float-only names; otherwise a C++ maths overload, where an
+ * integer counts as double and the widest float wins. */
+static uint32_t mathty(lower_t *L, int f32, uint32_t a, uint32_t b)
+{
+    uint32_t at = ref_type(L, a), bt = ref_type(L, b);
+
+    if (!scalr(L, at) || !scalr(L, bt)) return at;
+    if (f32) return bir_type_float(L->M, 32);
+    if (!is_float_type(L, at) || !is_float_type(L, bt))
+        return bir_type_float(L->M, 64);
+    return L->M->types[bt].width > L->M->types[at].width ? bt : at;
+}
+
+/* Where sema has no idea of an argument's type it says int. A constant still
+ * holds its value though, and one past INT_MAX was unsigned. A floating
+ * constant narrowed to f32 is re-typed here so -O0 does not emit fptrunc. */
+static uint32_t marg(lower_t *L, uint32_t v, uint32_t ft, uint32_t node)
+{
+    uint32_t st = L->sema && node < BC_MAX_NODES ? L->sema->node_types[node] : 0;
+
+    if (v != BIR_VAL_NONE && BIR_VAL_IS_CONST(v)) {
+        const bir_const_t *c = &L->M->consts[BIR_VAL_INDEX(v)];
+        if (c->kind == BIR_CONST_FLOAT && c->type != ft
+            && ft == bir_type_float(L->M, 32))
+            return BIR_MAKE_CONST(bir_const_float(L->M, ft, (double)(float)c->d.fval));
+        if (c->kind == BIR_CONST_INT
+            && ref_type(L, v) == bir_type_int(L->M, 32)
+            && (!st || (L->sema->types[st].qualifiers & SQUAL_UNK))
+            && c->d.ival > INT32_MAX)
+            return coerce_to(L, v, ft, 1);
+    }
+    return stfit(L, v, ft, node);
+}
+
 /* Width of an int-lit as typed by sema. Fallback 32 when sema was
    skipped, so --ast / --ir without --sema still lower sensibly. */
 static int ilit_w(const lower_t *L, uint32_t ast_node)
@@ -9629,7 +9663,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             uint32_t f32 = bir_type_float(L->M, 32);
             uint32_t i32 = bir_type_int(L->M, 32);
             uint32_t an = ND(L, callee_n)->next_sibling;
-            uint32_t x = lower_expr(L, an);
+            uint32_t x = marg(L, lower_expr(L, an), f32, an);
             uint32_t e, run;
             an = an ? ND(L, an)->next_sibling : 0;
             e = coerce_to(L, lower_expr(L, an), i32, 0);
@@ -9801,23 +9835,24 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
         /* ---- Math builtins: unary ---- */
         {
-            static const struct { const char *n; uint16_t op; } mt1[] = {
-                {"sqrtf",BIR_SQRT},{"sqrt",BIR_SQRT},{"__fsqrt_rn",BIR_SQRT},
-                {"rsqrtf",BIR_RSQ},{"__frsqrt_rn",BIR_RSQ},
-                {"__frcp_rn",BIR_RCP},
-                {"exp2f",BIR_EXP2},{"log2f",BIR_LOG2},{"__log2f",BIR_LOG2},
-                {"fabsf",BIR_FABS},{"fabs",BIR_FABS},
-                {"floorf",BIR_FLOOR},{"ceilf",BIR_CEIL},
-                {"truncf",BIR_FTRUNC},{"trunc",BIR_FTRUNC},
-                {"floor",BIR_FLOOR},{"ceil",BIR_CEIL},
-                {"rintf",BIR_RNDNE},{"rint",BIR_RNDNE},
-                {"nearbyintf",BIR_RNDNE},{"nearbyint",BIR_RNDNE},
+            static const struct { const char *n; uint16_t op; int f32; } mt1[] = {
+                {"sqrtf",BIR_SQRT,1},{"sqrt",BIR_SQRT,0},{"__fsqrt_rn",BIR_SQRT,1},
+                {"rsqrtf",BIR_RSQ,1},{"__frsqrt_rn",BIR_RSQ,1},
+                {"__frcp_rn",BIR_RCP,1},
+                {"exp2f",BIR_EXP2,1},{"log2f",BIR_LOG2,1},{"__log2f",BIR_LOG2,1},
+                {"fabsf",BIR_FABS,1},{"fabs",BIR_FABS,0},
+                {"floorf",BIR_FLOOR,1},{"ceilf",BIR_CEIL,1},
+                {"truncf",BIR_FTRUNC,1},{"trunc",BIR_FTRUNC,0},
+                {"floor",BIR_FLOOR,0},{"ceil",BIR_CEIL,0},
+                {"rintf",BIR_RNDNE,1},{"rint",BIR_RNDNE,0},
+                {"nearbyintf",BIR_RNDNE,1},{"nearbyint",BIR_RNDNE,0},
             };
             for (int mi = 0; mi < (int)(sizeof mt1 / sizeof mt1[0]); mi++) {
                 if (strcmp(cname, mt1[mi].n) != 0) continue;
                 uint32_t an = ND(L, callee_n)->next_sibling;
                 uint32_t v = lower_expr(L, an);
-                uint32_t rt = ref_type(L, v);
+                uint32_t rt = mathty(L, mt1[mi].f32, v, v);
+                v = marg(L, v, rt, an);
                 uint32_t r = emit(L, mt1[mi].op, rt, 1, 0);
                 set_op(L, r, 0, v);
                 return BIR_MAKE_VAL(r);
@@ -9826,17 +9861,19 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
         /* ---- Math builtins: binary ---- */
         {
-            static const struct { const char *n; uint16_t op; } mt2[] = {
-                {"fmaxf",BIR_FMAX},{"fminf",BIR_FMIN},{"fmodf",BIR_FREM},
-                {"fmax",BIR_FMAX},{"fmin",BIR_FMIN},{"fmod",BIR_FREM},
+            static const struct { const char *n; uint16_t op; int f32; } mt2[] = {
+                {"fmaxf",BIR_FMAX,1},{"fminf",BIR_FMIN,1},{"fmodf",BIR_FREM,1},
+                {"fmax",BIR_FMAX,0},{"fmin",BIR_FMIN,0},{"fmod",BIR_FREM,0},
             };
             for (int mi = 0; mi < (int)(sizeof mt2 / sizeof mt2[0]); mi++) {
                 if (strcmp(cname, mt2[mi].n) != 0) continue;
-                uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t a0 = lower_expr(L, an);
-                an = ND(L, an)->next_sibling;
-                uint32_t a1 = lower_expr(L, an);
-                uint32_t rt = ref_type(L, a0);
+                uint32_t n0 = ND(L, callee_n)->next_sibling;
+                uint32_t a0 = lower_expr(L, n0);
+                uint32_t n1 = ND(L, n0)->next_sibling;
+                uint32_t a1 = lower_expr(L, n1);
+                uint32_t rt = mathty(L, mt2[mi].f32, a0, a1);
+                a0 = marg(L, a0, rt, n0);
+                a1 = marg(L, a1, rt, n1);
                 uint32_t r = emit(L, mt2[mi].op, rt, 2, 0);
                 set_op(L, r, 0, a0);
                 set_op(L, r, 1, a1);
@@ -9850,7 +9887,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* expf(x) = exp2(x * log2(e)) */
             if (strcmp(cname, "expf") == 0 || strcmp(cname, "__expf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 1.4426950408889634));
                 uint32_t m = emit(L, BIR_FMUL, f32, 2, 0);
                 set_op(L, m, 0, v); set_op(L, m, 1, k);
@@ -9861,7 +9898,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* logf(x) = log2(x) * ln(2) */
             if (strcmp(cname, "logf") == 0 || strcmp(cname, "__logf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t lg = emit(L, BIR_LOG2, f32, 1, 0);
                 set_op(L, lg, 0, v);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.6931471805599453));
@@ -9872,7 +9909,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* log10f(x) = log2(x) * log10(2) */
             if (strcmp(cname, "log10f") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t lg = emit(L, BIR_LOG2, f32, 1, 0);
                 set_op(L, lg, 0, v);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.30102999566398114));
@@ -9883,7 +9920,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* sinf(x) = hw_sin(x / 2pi) */
             if (strcmp(cname, "sinf") == 0 || strcmp(cname, "__sinf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.15915494309189535));
                 uint32_t m = emit(L, BIR_FMUL, f32, 2, 0);
                 set_op(L, m, 0, v); set_op(L, m, 1, k);
@@ -9894,7 +9931,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* cosf(x) = hw_cos(x / 2pi) */
             if (strcmp(cname, "cosf") == 0 || strcmp(cname, "__cosf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.15915494309189535));
                 uint32_t m = emit(L, BIR_FMUL, f32, 2, 0);
                 set_op(L, m, 0, v); set_op(L, m, 1, k);
@@ -9905,7 +9942,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             /* tanf(x) = sin(t) / cos(t), t = x / 2pi */
             if (strcmp(cname, "tanf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t v = lower_expr(L, an);
+                uint32_t v = marg(L, lower_expr(L, an), f32, an);
                 uint32_t k = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.15915494309189535));
                 uint32_t t = emit(L, BIR_FMUL, f32, 2, 0);
                 set_op(L, t, 0, v); set_op(L, t, 1, k);
@@ -9926,11 +9963,11 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 for (int pi = 0; pi < (int)(sizeof pt / sizeof pt[0]); pi++) {
                     if (strcmp(cname, pt[pi].n) != 0) continue;
                     uint32_t an = ND(L, callee_n)->next_sibling;
-                    uint32_t a0 = lower_expr(L, an);
+                    uint32_t a0 = marg(L, lower_expr(L, an), f32, an);
                     uint32_t a1 = BIR_VAL_NONE;
                     if (pt[pi].na == 2) {
                         an = ND(L, an)->next_sibling;
-                        a1 = lower_expr(L, an);
+                        a1 = marg(L, lower_expr(L, an), f32, an);
                     }
                     uint32_t r = emit(L, BIR_PRIM, f32, pt[pi].na, pt[pi].num);
                     set_op(L, r, 0, a0);
@@ -9941,37 +9978,39 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             if (strcmp(cname, "roundf") == 0 || strcmp(cname, "round") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
                 uint32_t v = lower_expr(L, an);
+                uint32_t ft = mathty(L, strcmp(cname, "roundf") == 0, v, v);
+                v = marg(L, v, ft, an);
                 uint32_t i1 = bir_type_int(L->M, 1);
-                uint32_t zf = BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.0));
-                uint32_t t = emit(L, BIR_FTRUNC, f32, 1, 0);
+                uint32_t zf = BIR_MAKE_CONST(bir_const_float(L->M, ft, 0.0));
+                uint32_t t = emit(L, BIR_FTRUNC, ft, 1, 0);
                 set_op(L, t, 0, v);
-                uint32_t d = emit(L, BIR_FSUB, f32, 2, 0);
+                uint32_t d = emit(L, BIR_FSUB, ft, 2, 0);
                 set_op(L, d, 0, v); set_op(L, d, 1, BIR_MAKE_VAL(t));
-                uint32_t ad = emit(L, BIR_FABS, f32, 1, 0);
+                uint32_t ad = emit(L, BIR_FABS, ft, 1, 0);
                 set_op(L, ad, 0, BIR_MAKE_VAL(d));
                 uint32_t c = emit(L, BIR_FCMP, i1, 2, BIR_FCMP_OGE);
                 set_op(L, c, 0, BIR_MAKE_VAL(ad));
-                set_op(L, c, 1, BIR_MAKE_CONST(bir_const_float(L->M, f32, 0.5)));
+                set_op(L, c, 1, BIR_MAKE_CONST(bir_const_float(L->M, ft, 0.5)));
                 uint32_t ng = emit(L, BIR_FCMP, i1, 2, BIR_FCMP_OLT);
                 set_op(L, ng, 0, v); set_op(L, ng, 1, zf);
-                uint32_t sg = emit(L, BIR_SELECT, f32, 3, 0);
+                uint32_t sg = emit(L, BIR_SELECT, ft, 3, 0);
                 set_op(L, sg, 0, BIR_MAKE_VAL(ng));
-                set_op(L, sg, 1, BIR_MAKE_CONST(bir_const_float(L->M, f32, -1.0)));
-                set_op(L, sg, 2, BIR_MAKE_CONST(bir_const_float(L->M, f32, 1.0)));
-                uint32_t m = emit(L, BIR_SELECT, f32, 3, 0);
+                set_op(L, sg, 1, BIR_MAKE_CONST(bir_const_float(L->M, ft, -1.0)));
+                set_op(L, sg, 2, BIR_MAKE_CONST(bir_const_float(L->M, ft, 1.0)));
+                uint32_t m = emit(L, BIR_SELECT, ft, 3, 0);
                 set_op(L, m, 0, BIR_MAKE_VAL(c));
                 set_op(L, m, 1, BIR_MAKE_VAL(sg));
                 set_op(L, m, 2, zf);
-                uint32_t r = emit(L, BIR_FADD, f32, 2, 0);
+                uint32_t r = emit(L, BIR_FADD, ft, 2, 0);
                 set_op(L, r, 0, BIR_MAKE_VAL(t)); set_op(L, r, 1, BIR_MAKE_VAL(m));
                 return BIR_MAKE_VAL(r);
             }
             /* copysignf(x,y) = (x & 0x7FFFFFFF) | (y & 0x80000000) */
             if (strcmp(cname, "copysignf") == 0) {
                 uint32_t an = ND(L, callee_n)->next_sibling;
-                uint32_t xv = lower_expr(L, an);
+                uint32_t xv = marg(L, lower_expr(L, an), f32, an);
                 an = ND(L, an)->next_sibling;
-                uint32_t yv = lower_expr(L, an);
+                uint32_t yv = marg(L, lower_expr(L, an), f32, an);
                 uint32_t i32 = bir_type_int(L->M, 32);
                 uint32_t bx = emit(L, BIR_BITCAST, i32, 1, 0);
                 set_op(L, bx, 0, xv);

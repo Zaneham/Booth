@@ -5448,6 +5448,41 @@ static void isel_prt(uint32_t idx, const bir_inst_t *I)
         emit1(AMD_S_MOV_B32, mop_vreg_s(map_bir_val(idx, 0)), mop_imm(n));
 }
 
+/* ---- Doubles ---- */
+
+static int f64_ty(uint32_t ty)
+{
+    return bir_type_kind(ty) == BIR_TYPE_FLOAT && bir_type_width(ty) == 64;
+}
+
+/* Refuse doubles until the backend has 64-bit float registers. A parameter is
+ * caught where it is used, isel_prt checks its own, and the operand of a
+ * global_ref is a global's number, not a value. */
+static int amd_f64(const bir_func_t *F)
+{
+    char what[64];
+
+    for (uint32_t b = 0; b < F->num_blocks; b++) {
+        const bir_block_t *B = &S.bir->blocks[F->first_block + b];
+        for (uint32_t k = 0; k < B->num_insts; k++) {
+            uint32_t i = B->first_inst + k;
+            const bir_inst_t *I = &S.bir->insts[i];
+            int hit = f64_ty(I->type), nw;
+
+            if (I->op == BIR_PARAM || I->op == BIR_PRINTF || I->op == BIR_GLOBAL_REF) continue;
+            if (I->op == BIR_FPEXT && i < BIR_MAX_INSTS && s_gone[i] == 2) continue;
+            for (uint32_t j = 0, n = get_num_ops(I); !hit && j < n; j++)
+                if (op_isv(I, j) && f64_ty(prtty(get_op(I, j)))) hit = 1;
+            if (!hit) continue;
+            nw = snprintf(what, sizeof what, "%s on a double", bir_op_name(I->op));
+            if (nw < 0) what[0] = 0;
+            isel_refuse(what);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void isel_function(uint32_t fi)
 {
     const bir_module_t *M = S.bir;
@@ -5880,6 +5915,7 @@ static void isel_function(uint32_t fi)
         if (S.mk_on) mk_tail(i);
     }
     if (S.mk_on) mk_fin(n_exec);
+    if (!S.had_error) (void)amd_f64(F);
 
     MF->num_blocks = (uint16_t)(A->num_mblocks - MF->first_block);
     MF->scratch_bytes = S.scratch_offset;

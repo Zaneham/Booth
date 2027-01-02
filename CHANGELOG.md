@@ -187,6 +187,9 @@ Booth — Changelog
   turn them off, and a `peephole` pass at `-O2` (Zane Hambly, 2026-12-31)
 - #504: `__syncthreads` works on RDNA 4, which signals a barrier and then waits
   for it (Zane Hambly, 2027-01-01)
+- #523: AMD refuses scalar `double` operations with E541 instead of lowering
+  them as 32-bit floats
+  (Ditya Athallah, 2027-01-01)
 
 ### Tenstorrent
 
@@ -393,6 +396,9 @@ Booth — Changelog
   (Zane Hambly, 2026-12-27)
 - #478: Decimal literals above `2147483647` no longer wrap to negative `int`s
   (trxphxle, reported by KangW1201, 2027-01-01)
+- #436: Float maths builtins always take and return a float, and bare maths
+  builtins except `erf` widen integers to double
+  (Ditya Athallah, 2027-01-01)
 - #518: `tl.zeros` and `tl.full` in a Triton kernel take the dtype by
   position too, as in `tl.full((B,), 1.0, tl.float32)`
   (Ahmad Basharat Ali, 2027-01-02)
