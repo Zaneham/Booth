@@ -1,11 +1,11 @@
 /* ce_rv64.S -- call a kernel with any number of arguments.
  *
- * void ce_tramp(void *entry, const long long iv[8], const float fv[8],
+ * void ce_tramp(void *entry, const long long iv[8], const uint64_t fv[8],
  *               const long long *sv, long long ns);
  *
  * Per the RISC-V ELF psABI, "Integer Calling Convention" and "Hardware
  * Floating-point Calling Convention": eight integers in a0 to a7, eight
- * floats in fa0 to fa7, the rest on the stack with the first of them at
+ * floats or doubles in fa0 to fa7, the rest on the stack with the first of them at
  * 0(sp), and sp kept to 16 bytes. */
 
 #if defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double)
@@ -34,14 +34,14 @@ ce_tramp:
     addi    a4, a4, -1
     j       1b
 2:
-    flw     fa0, 0(a2)
-    flw     fa1, 4(a2)
-    flw     fa2, 8(a2)
-    flw     fa3, 12(a2)
-    flw     fa4, 16(a2)
-    flw     fa5, 20(a2)
-    flw     fa6, 24(a2)
-    flw     fa7, 28(a2)
+    fld     fa0, 0(a2)
+    fld     fa1, 8(a2)
+    fld     fa2, 16(a2)
+    fld     fa3, 24(a2)
+    fld     fa4, 32(a2)
+    fld     fa5, 40(a2)
+    fld     fa6, 48(a2)
+    fld     fa7, 56(a2)
     ld      a0, 0(t1)
     ld      a1, 8(t1)
     ld      a2, 16(t1)

@@ -105,6 +105,8 @@ cpu02 | src/cpu/cpu_elf.c | p16(f,64);p16(f,7);p16(f,3); | p16(f,64);p16(f,6);p1
 cpu03 | src/cpu/rv64_emit.c | sz=(sz+7)&~7; if(sz<8)sz=8; off-=sz; off&=-aln; | sz=(sz+7)&~7; if(sz<8)sz=8; off-=8; off&=-aln; | bkd12 | RV64 stack arrays sit on top of each other
 cpu04 | src/cpu/rv64_emit.c | e_addw(V,V_SP,V_SP,-frame); | e_addi(V,V_SP,V_SP,-frame); | bkd13 | a big RV64 stack frame wraps round
 exe01 | src/exec/cpu_exec.c | if (machine != CE_MACH) { free(b); return RT_EUNSUP; } | (void)machine; | bkd15 | an object for another machine is run anyway
+exe02 | src/exec/cpu_exec.c | int wide = (args[i].size >= 8); | int wide = (!flt && args[i].size >= 8); | iss536 | a double argument keeps only its low half
+exe03 | src/main.c | if (g_kout->want != NULL && strcmp(n, g_kout->want) != 0) continue; | if (g_kout->want == NULL && n[0] == '\0') continue; | iss536 | the first kernel's parameter widths are used for every kernel
 
 # ---- Host ----
 

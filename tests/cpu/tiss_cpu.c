@@ -65,3 +65,34 @@ static void iss318(void)
     PASS();
 }
 TH_REG("iss", 318, "a switch runs on the CPU", iss318)
+
+/* k mixes the widths, many spills doubles past the eight registers, and both
+ * sit behind a first kernel whose parameters are the other way round. */
+static void iss536(void)
+{
+    static const char *const arg[] = {
+        "f32:2.5 f32:0.5 f64:0.1", "f64:2.5 f64:0.5 f64:0.1"
+    };
+    double d[4];
+    int32_t o[8];
+
+    for (int i = 0; i < 2; i++) {
+        char a[64];
+        snprintf(a, sizeof a, "k %s", arg[i]);
+        CHECK(is_run("tests/cpu/kernels/iss536.cu", a, o));
+        memcpy(d, o, sizeof d);
+        CHECK(d[0] == 2.5);
+        CHECK(d[1] == 0.5);
+        CHECK(d[2] == 0.1);
+        CHECK(d[3] == 3.1);
+    }
+    CHECK(is_run("tests/cpu/kernels/iss536.cu",
+                 "many f64:1 f32:2 f64:3 f32:4 f64:5 f32:6 f64:7 f32:8 f64:9.5 f32:10 f64:11.25", o));
+    memcpy(d, o, sizeof d);
+    CHECK(d[0] == 1.0);
+    CHECK(d[1] == 9.5);
+    CHECK(d[2] == 10.0);
+    CHECK(d[3] == 11.25);
+    PASS();
+}
+TH_REG("iss", 536, "kath run passes a double", iss536)

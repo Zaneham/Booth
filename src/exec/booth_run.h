@@ -7,7 +7,8 @@
 
 int  brun_dims(const char *s, uint32_t out[3]);
 void brun_reset(void);
-int  brun_addarg(const char *spec);
+/* fw is the bytes the kernel takes for a float here, 0 when not known. */
+int  brun_addarg(const char *spec, uint32_t fw);
 int  brun_launch(const char *artefact, const char *kernel,
                  const char *target, const rt_dim_t *dim);
 
