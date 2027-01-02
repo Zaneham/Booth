@@ -43,6 +43,9 @@ Booth — Changelog
 - #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
   (Zane Hambly, 2026-12-24)
 
+- #258: Two `kath run`s at the same time no longer trip over each other's
+  files (jay23606, 2027-01-02)
+
 ### Backends
 
 - #524: The AMD assembler, `kath asm`, can write instructions for doubles now
@@ -388,6 +391,8 @@ Booth — Changelog
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
+- #478: Decimal literals above `2147483647` no longer wrap to negative `int`s
+  (trxphxle, reported by KangW1201, 2027-01-01)
 - #518: `tl.zeros` and `tl.full` in a Triton kernel take the dtype by
   position too, as in `tl.full((B,), 1.0, tl.float32)`
   (Ahmad Basharat Ali, 2027-01-02)

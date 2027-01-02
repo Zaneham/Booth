@@ -121,7 +121,7 @@ TSRC    = tests/harness/tmain.c tests/shared/tsmoke.c tests/shared/tcomp.c tests
           tests/shared/tbackend.c \
           tests/harness/tordr.c \
           tests/nvidia/trpi.c \
-          tests/shared/tiss.c \
+          tests/shared/tiss.c tests/fe/tiss_fe.c \
           tests/nvidia/tiss_ptx.c tests/nvidia/tiss_sass.c tests/amdgpu/tiss_amd.c tests/metal/tiss_metal.c \
           tests/tensix/tiss_tensix.c tests/cpu/tiss_cpu.c tests/ir/tiss_ir.c tests/triton/tiss_tri.c \
           tests/host/tiss_cuda.c tests/host/tiss_hip.c tests/ocaml/tiss_ocaml.c \

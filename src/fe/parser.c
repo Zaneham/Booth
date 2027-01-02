@@ -707,16 +707,41 @@ static int eat_gt(parser_t *P)
     return 1;
 }
 
-static int64_t parse_int_text(const char *s, int len)
+int_lit_t parse_int_text(const char *s, uint32_t len)
 {
-    char buf[64];
-    int n = len > 63 ? 63 : len;
-    memcpy(buf, s, (size_t)n);
-    buf[n] = '\0';
-    while (n > 0 && (buf[n-1]=='u'||buf[n-1]=='U'||
-                     buf[n-1]=='l'||buf[n-1]=='L'))
-        buf[--n] = '\0';
-    return (int64_t)strtoull(buf, NULL, 0);
+    int_lit_t lit = {0};
+    uint64_t v = 0;
+    uint32_t i = 0, base = 10;
+
+    if (len > 1 && s[0] == '0') {
+        if (s[1] == 'x' || s[1] == 'X') { base = 16; i = 2; }
+        else if (s[1] == 'b' || s[1] == 'B') { base = 2; i = 2; }
+        else base = 8;
+    }
+    lit.dec = base == 10;
+    for (; i < len; i++) {
+        unsigned d;
+        char c = s[i];
+
+        if (c == '\'') continue;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a') + 10u;
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A') + 10u;
+        else break;
+        if (d >= base) break;
+        /* No base here can overflow while another hex digit still fits. */
+        if (v > UINT64_MAX / 16 && v > (UINT64_MAX - d) / base) {
+            lit.ovf = 1;
+            break;
+        }
+        v = v * base + d;
+    }
+    lit.val = (int64_t)v;
+    for (; i < len; i++) {
+        if (s[i] == 'u' || s[i] == 'U') lit.uns = 1;
+        if ((s[i] == 'l' || s[i] == 'L') && lit.lng < 2) lit.lng++;
+    }
+    return lit;
 }
 
 /* Pratt, 1973. Top Down Operator Precedence. The prophecy fulfilled. */
@@ -1541,13 +1566,13 @@ static uint32_t parse_type_spec(parser_t *P, uint16_t *quals, uint16_t *cuda)
                 if (max_expr && P->nodes[max_expr].type == AST_INT_LIT)
                     P->lb_max_pending = (uint32_t)parse_int_text(
                         P->src + P->nodes[max_expr].d.text.offset,
-                        (int)P->nodes[max_expr].d.text.len);
+                        P->nodes[max_expr].d.text.len).val;
                 if (match(P, TOK_COMMA)) {
                     uint32_t min_expr = parse_expr(P, 21);
                     if (min_expr && P->nodes[min_expr].type == AST_INT_LIT)
                         P->lb_min_pending = (uint32_t)parse_int_text(
                             P->src + P->nodes[min_expr].d.text.offset,
-                            (int)P->nodes[min_expr].d.text.len);
+                            P->nodes[min_expr].d.text.len).val;
                 }
                 expect(P, TOK_RPAREN);
             }
@@ -2643,13 +2668,13 @@ static uint32_t parse_declaration(parser_t *P)
             if (max_expr && P->nodes[max_expr].type == AST_INT_LIT)
                 P->lb_max_pending = (uint32_t)parse_int_text(
                     P->src + P->nodes[max_expr].d.text.offset,
-                    (int)P->nodes[max_expr].d.text.len);
+                    P->nodes[max_expr].d.text.len).val;
             if (match(P, TOK_COMMA)) {
                 uint32_t min_expr = parse_expr(P, 21);
                 if (min_expr && P->nodes[min_expr].type == AST_INT_LIT)
                     P->lb_min_pending = (uint32_t)parse_int_text(
                         P->src + P->nodes[min_expr].d.text.offset,
-                        (int)P->nodes[min_expr].d.text.len);
+                        P->nodes[min_expr].d.text.len).val;
             }
             expect(P, TOK_RPAREN);
         }
