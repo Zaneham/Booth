@@ -5,6 +5,8 @@ Booth — Changelog
 
 ### CUDA
 
+- Predefine `NULL` as `0` in the preprocessor macro table (#515).
+
 ### HIP
 
 ### Triton
