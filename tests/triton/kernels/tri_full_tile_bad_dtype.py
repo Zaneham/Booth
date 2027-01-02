@@ -7,6 +7,6 @@ def k(c_ptr, stride_cm, stride_cn,
       BLOCK_N: tl.constexpr = 4):
     offs_m = tl.arange(0, BLOCK_M)
     offs_n = tl.arange(0, BLOCK_N)
-    acc = tl.full((BLOCK_M, BLOCK_N), 7, tl.float32)
+    acc = tl.full((BLOCK_M, BLOCK_N), 7, stride_cm)
     c_ptrs = c_ptr + offs_m[:, None] * stride_cm + offs_n[None, :] * stride_cn
     tl.store(c_ptrs, acc)

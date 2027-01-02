@@ -1006,9 +1006,10 @@ static int s_intrinsic_dtype(int id)
     }
 }
 
-/* dtype= kw arg (tl.float32 binds as TN_SYM_TYPE). */
+/* dtype= kw arg (tl.float32 binds as TN_SYM_TYPE), or positional arg
+ * number pos, counted from 0. A pos of -1 is for calls that have none. */
 
-static int s_call_dtype_arg(const tn_sema_t *S, uint32_t call_idx)
+static int s_call_dtype_arg(const tn_sema_t *S, uint32_t call_idx, int pos)
 {
     const tn_parse_t *P = S->parser;
     const tn_node_t *n = &P->nodes[call_idx];
@@ -1017,7 +1018,11 @@ static int s_call_dtype_arg(const tn_sema_t *S, uint32_t call_idx)
     for (uint32_t i = 1; i < nk; i++) {
         uint32_t kid = s_kid(S, call_idx, i);
         const tn_node_t *kn = &P->nodes[kid];
-        if (kn->kind != TN_NK_KEYWORD) continue;
+        if (kn->kind != TN_NK_KEYWORD) {
+            if (pos-- == 0 && S->node_sym_kind[kid] == TN_SYM_TYPE)
+                return s_intrinsic_dtype((int)S->node_sym_aux[kid]);
+            continue;
+        }
         const tn_tok_t *kt = NULL;
         uint32_t tk = kn->tok_off;
         while (tk < P->lex->num_tokens &&
@@ -1206,7 +1211,7 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
     case TN_TLI_FULL: {
         int dims[2] = {0, 0};
         int rank = s_call_shape_arg(S, call_idx, dims, NULL);
-        int dtype = s_call_dtype_arg(S, call_idx);
+        int dtype = s_call_dtype_arg(S, call_idx, id == TN_TLI_FULL ? 2 : 1);
         if (rank == 0) return s_scalar(dtype);
         if (rank == 1) return s_vec(dims[0], dtype);
         return s_mat(dims[0], dims[1], dtype);
@@ -1258,7 +1263,7 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
         if (nk < 3) return s_scalar(0);
         tn_shape_t a = s_infer_expr(S, s_kid(S, call_idx, 1));
         tn_shape_t b = s_infer_expr(S, s_kid(S, call_idx, 2));
-        int dtype = s_call_dtype_arg(S, call_idx);
+        int dtype = s_call_dtype_arg(S, call_idx, -1);
         if (dtype == 0) dtype = s_promote_dtype(a.dtype, b.dtype);
         if (a.rank == 2 && b.rank == 2) {
             return s_mat(a.dims[0], b.dims[1], dtype);

@@ -5,5 +5,5 @@ import triton.language as tl
 def k(x_ptr, n, BLOCK: tl.constexpr = 4):
     pid = tl.program_id(0)
     offs = pid * BLOCK + tl.arange(0, BLOCK)
-    acc = tl.full((BLOCK,), 7, tl.float32)
+    acc = tl.full((BLOCK,), 7, n)
     tl.store(x_ptr + offs, acc)

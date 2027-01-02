@@ -399,6 +399,9 @@ Booth — Changelog
 - #436: Float maths builtins always take and return a float, and bare maths
   builtins except `erf` widen integers to double
   (Ditya Athallah, 2027-01-01)
+- #518: `tl.zeros` and `tl.full` in a Triton kernel take the dtype by
+  position too, as in `tl.full((B,), 1.0, tl.float32)`
+  (Ahmad Basharat Ali, 2027-01-02)
 
 ### CI and tests
 

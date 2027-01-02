@@ -39,3 +39,16 @@ static void iss360(void)
     PASS();
 }
 TH_REG("iss", 360, "Triton float constants for infinity and NaN", iss360)
+
+static void iss518(void)
+{
+    static const float half[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+    int32_t out[8];
+
+    CHECK(is_run("tests/triton/kernels/iss518.py", "lanes", out));
+    CHEQ(memcmp(out, half, sizeof half), 0);
+    CHECK(is_run("tests/triton/kernels/iss518.py", "tiles", out));
+    CHEQ(memcmp(out, half, sizeof half), 0);
+    PASS();
+}
+TH_REG("iss", 518, "zeros and full take the dtype by position", iss518)
