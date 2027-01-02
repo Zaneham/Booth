@@ -260,7 +260,21 @@ static double l_parse_float(const char *s, uint32_t len)
 
 static uint32_t l_expr(tn_lower_t *L, uint32_t node_idx);
 
-static int l_tile_is_float(tn_lower_t *L, uint32_t node);
+enum { PK_NONE, PK_INT, PK_FLT, PK_PTR };
+
+static int l_isfp(int dt)
+{
+    return dt == TN_TLI_FLOAT16 || dt == TN_TLI_FLOAT32 ||
+           dt == TN_TLI_FLOAT64 || dt == TN_TLI_BFLOAT16;
+}
+
+static int l_tile_is_float(tn_lower_t *L, uint32_t node)
+{
+    /* A named dtype can depend on the inferred pointee type. */
+    if (L->pk[node] == PK_FLT || L->pk[node] == PK_INT)
+        return L->pk[node] == PK_FLT;
+    return l_isfp(L->sema->node_shape[node].dtype);
+}
 static uint32_t l_const_i32(tn_lower_t *L, int v);
 
 /* Refuse to lower expressions whose inferred shape is rank-2 or higher.
@@ -931,6 +945,59 @@ static uint32_t l_argn(tn_lower_t *L, uint32_t call, const char *name, int pos)
     return k != 0 ? k : l_pos_arg(L, call, pos);
 }
 
+/* Sema checked both spellings. A named dtype takes its type from the
+ * lowered value, not the integer offsets used to address a load. */
+static uint32_t l_cdst(tn_lower_t *L, uint32_t call, uint32_t *vn)
+{
+    const tn_sema_t *S = L->sema;
+    uint32_t d = S->node_sym_aux[call];
+    uint32_t ty, a;
+
+    if (!d) return BIR_VAL_NONE;
+    *vn = l_nkids(&L->parser->nodes[call]) == 3
+        ? l_kid(L, call, 1) : l_kid(L, l_kid(L, call, 0), 0);
+    if (S->node_sym_kind[d] == TN_SYM_TYPE)
+        return l_isfp((int)S->node_sym_aux[d]) ? L->t_f32 : L->t_i32;
+
+    a = S->node_sym_aux[d];
+    if (L->tile_mode && S->node_sym_kind[d] == TN_SYM_LOCAL && L->node_tile[a] >= 0) {
+        const tn_tile_t *t = &L->tile_pool[L->node_tile[a]];
+        ty = l_val_type(L, t->elem[0]);
+        if (t->mem) ty = L->bir->types[ty].inner;
+    } else {
+        uint32_t like = l_name(L, d);
+        if (like == BIR_VAL_NONE) return BIR_VAL_NONE;
+        ty = l_val_type(L, like);
+    }
+    if (ty == L->t_i32 || ty == L->t_f32) return ty;
+    l_err(L, 134, l_tok(L, call), "cast dtype must be a tl type or x.dtype");
+    return BIR_VAL_NONE;
+}
+
+/* An explicit float-to-int cast truncates. Implicit conversions in
+ * arithmetic still go through l_cast, which only promotes to float. */
+static uint32_t l_conv(tn_lower_t *L, uint32_t call, uint32_t vn,
+                       uint32_t v, uint32_t dst)
+{
+    uint32_t src = l_val_type(L, v);
+    int op, dt;
+
+    if (v == BIR_VAL_NONE || src == dst) return v;
+    if (src == L->t_i32 && dst == L->t_f32) {
+        dt = L->sema->node_shape[vn].dtype;
+        op = dt == TN_TLI_UINT32 || dt == TN_TLI_UINT64 ? BIR_UITOFP : BIR_SITOFP;
+    } else if (src == L->t_f32 && dst == L->t_i32) {
+        dt = L->sema->node_shape[call].dtype;
+        op = dt == TN_TLI_UINT32 || dt == TN_TLI_UINT64 ? BIR_FPTOUI : BIR_FPTOSI;
+    } else {
+        l_err(L, 134, l_tok(L, call), "cast of this value not yet lowered");
+        return BIR_VAL_NONE;
+    }
+    uint32_t r = l_emit(L, op, dst, 0);
+    l_op(L, r, v);
+    return r;
+}
+
 static uint32_t l_mcond(tn_lower_t *L, uint32_t call, uint32_t m)
 {
     if (m == BIR_VAL_NONE) return BIR_VAL_NONE;
@@ -1117,6 +1184,12 @@ static uint32_t l_intrinsic_call(tn_lower_t *L, uint32_t call_idx,
     case TN_TLI_LOAD:  return l_load(L, call_idx);
     case TN_TLI_STORE: return l_store(L, call_idx);
 
+    case TN_TLI_CAST: {
+        uint32_t vn, dst = l_cdst(L, call_idx, &vn);
+        if (dst == BIR_VAL_NONE) return BIR_VAL_NONE;
+        return l_conv(L, call_idx, vn, l_expr(L, vn), dst);
+    }
+
     case TN_TLI_CDIV: {
         /* cdiv(a, b) is ceiling division (a + b - 1) / b. Inlined
          * rather than given a dedicated BIR op; the existing
@@ -1265,11 +1338,6 @@ static int l_tmask(tn_lower_t *L, uint32_t call, uint32_t mn, int ti, int *out);
 
 static uint32_t l_const_i32(tn_lower_t *L, int v){
     return BIR_MAKE_CONST(bir_const_int(L->bir, L->t_i32, (int64_t)v));
-}
-static int l_tile_is_float(tn_lower_t *L, uint32_t node){
-    int dt = L->sema->node_shape[node].dtype;
-    return dt==TN_TLI_FLOAT16 || dt==TN_TLI_FLOAT32 ||
-           dt==TN_TLI_FLOAT64 || dt==TN_TLI_BFLOAT16;
 }
 static int l_tile_elems(const tn_tile_t *t){
     return (t->rank>=2) ? t->d0*t->d1 : t->d0;
@@ -1442,6 +1510,22 @@ static int l_tile(tn_lower_t *L, uint32_t node, int *out){
                 t->elem[i]=l_mld(L,cond,a,dty,alt);
             }
             *out=ti; return 0;
+        }
+        if (id==TN_TLI_CAST){
+            uint32_t vn, dst = l_cdst(L, node, &vn);
+            int si;
+            if (dst == BIR_VAL_NONE || l_tile_operand(L, vn, &si)) return -1;
+            int ti = l_tile_alloc(L);
+            if (ti < 0) return -1;
+            tn_tile_t *t = &L->tile_pool[ti], *a = &L->tile_pool[si];
+            int ne = l_tile_elems(a);
+            t->rank = a->rank; t->d0 = a->d0; t->d1 = a->d1;
+            for (int i = 0; i < ne && i < TN_TILE_MAX; i++) {
+                t->elem[i] = l_conv(L, node, vn, a->elem[i], dst);
+                if (t->elem[i] == BIR_VAL_NONE) return -1;
+            }
+            *out = ti;
+            return 0;
         }
         if (id==TN_TLI_DOT){
             int ai,bi;
@@ -2107,7 +2191,6 @@ static void l_stmt(tn_lower_t *L, uint32_t node_idx)
 
 /* Python never says what anything is. Fine. I'll work it out myself. */
 
-enum { PK_NONE, PK_INT, PK_FLT, PK_PTR };
 enum { PF_DEM = 1, PF_BD = 2, PF_FD = 4 };
 enum { PE_PTR = 1, PE_INT = 2, PE_FLT = 4, PE_IEL = 8 };
 
@@ -2170,8 +2253,15 @@ static int l_pkcal(tn_lower_t *L, uint32_t node)
     case TN_TLI_EXP: case TN_TLI_EXP2: case TN_TLI_LOG: case TN_TLI_LOG2:
     case TN_TLI_SQRT: case TN_TLI_RSQRT: case TN_TLI_SIN: case TN_TLI_COS:
     case TN_TLI_TAN: case TN_TLI_TANH: case TN_TLI_ERF: case TN_TLI_FDIV:
-    case TN_TLI_ZEROS: case TN_TLI_FULL: case TN_TLI_ZEROS_LIKE:
         return PK_FLT;
+    case TN_TLI_CAST:
+        a = L->sema->node_sym_aux[node];
+        if (!a) return PK_NONE;
+        if (L->sema->node_sym_kind[a] != TN_SYM_TYPE) return L->pk[a];
+        /* fall through */
+    case TN_TLI_ZEROS: case TN_TLI_FULL:
+        return l_isfp(L->sema->node_shape[node].dtype) ? PK_FLT : PK_INT;
+    case TN_TLI_ZEROS_LIKE:
     case TN_TLI_SUM: case TN_TLI_MAX: case TN_TLI_MIN: case TN_TLI_ABS:
         a = l_pos_arg(L, node, 0);
         return a ? L->pk[a] : PK_NONE;

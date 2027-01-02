@@ -367,6 +367,7 @@ typedef enum {
     TN_TLI_FLOOR, TN_TLI_CEIL, TN_TLI_ERF,
     TN_TLI_MAXIMUM, TN_TLI_MINIMUM,
     TN_TLI_FDIV, TN_TLI_CDIV,
+    TN_TLI_CAST,            /* tl.cast(x, dtype) and x.to(dtype) */
 
     /* Compile-time helpers */
     TN_TLI_STATIC_ASSERT,
@@ -418,9 +419,9 @@ typedef struct {
 
 /* ---- Sema: per-node annotation ----
  * Parallel arrays over the parser node pool. node_sym_kind +
- * node_sym_aux carry the resolved symbol for Name / Attr. node_shape
- * carries the inferred tile shape; non-expression nodes leave it
- * zero. */
+ * node_sym_aux carry the resolved symbol for Name / Attr. For a cast
+ * call, node_sym_aux holds the dtype node or the name in w.dtype.
+ * node_shape carries the inferred tile shape of each expression. */
 
 typedef struct {
     const tn_parse_t *parser;

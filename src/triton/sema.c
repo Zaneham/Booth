@@ -45,6 +45,7 @@ static const tn_intrinsic_entry_t tn_intrinsics[] = {
     {"reshape",         TN_TLI_RESHAPE,       0},
     {"trans",           TN_TLI_TRANS,         0},
     {"where",           TN_TLI_WHERE,         0},
+    {"cast",            TN_TLI_CAST,          0},
     {"sum",             TN_TLI_SUM,           0},
     {"max",             TN_TLI_MAX,           0},
     {"min",             TN_TLI_MIN,           0},
@@ -413,15 +414,18 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
 
     uint32_t base = (n->num_kids > 0) ? n->kids[0] : 0;
     if (base == 0 || base >= P->num_nodes) return;
-    if (S->node_sym_kind[base] != TN_SYM_MODULE) return;
-    int mod_id = (int)S->node_sym_aux[base];
-    if (mod_id != TN_MOD_TL && mod_id != TN_MOD_MATH &&
-        mod_id != TN_MOD_TLMATH) return;
-
     uint32_t attr_tok = n->tok_off + n->flags;
     if (attr_tok >= P->lex->num_tokens) return;
     const tn_tok_t *t = &P->lex->tokens[attr_tok];
     if (t->kind != TN_TOK_IDENT) return;
+    if (S->node_sym_kind[base] != TN_SYM_MODULE) {
+        if (t->len == 2 && memcmp(P->lex->src + t->off, "to", 2) == 0)
+            s_annotate(S, node_idx, TN_SYM_INTRINSIC, TN_TLI_CAST);
+        return;
+    }
+    int mod_id = (int)S->node_sym_aux[base];
+    if (mod_id != TN_MOD_TL && mod_id != TN_MOD_MATH &&
+        mod_id != TN_MOD_TLMATH) return;
 
     if (mod_id == TN_MOD_TL && t->len == 4 &&
         memcmp(P->lex->src + t->off, "math", 4) == 0) {
@@ -433,6 +437,7 @@ static void s_resolve_attr(tn_sema_t *S, uint32_t node_idx)
     int id = tn_intrinsic_lookup(P->lex->src + t->off,
                                  t->len, &is_type);
     if (mod_id == TN_MOD_TLMATH && !tn_tlmath_has(id)) id = TN_TLI_NONE;
+    if (id == TN_TLI_CAST && mod_id != TN_MOD_TL) id = TN_TLI_NONE;
     if (id == TN_TLI_NONE) {
         char nb[64];
         uint32_t nl = t->len < 60 ? t->len : 60;
@@ -492,6 +497,53 @@ static void s_bind_assign_target(tn_sema_t *S, uint32_t target_idx,
      * introduce new bindings; the base name should already be in
      * scope. Walk the base for resolution. */
     s_walk(S, target_idx);
+}
+
+/* Check even casts in arguments that never get lowered, like the operand
+ * of zeros_like. Both spellings put the dtype last, optionally as dtype=. */
+static void s_cast(tn_sema_t *S, uint32_t call, uint32_t fn)
+{
+    const tn_parse_t *P = S->parser;
+    uint32_t nk = s_nkids(&P->nodes[call]);
+    int mod = S->node_sym_kind[s_kid(S, fn, 0)] == TN_SYM_MODULE;
+    const tn_tok_t *at = s_name_tok(S, fn);
+    uint32_t d;
+
+    if (nk != (mod ? 3u : 2u) ||
+        (mod && P->nodes[s_kid(S, call, 1)].kind == TN_NK_KEYWORD)) {
+        s_err(S, 134, at, "a cast takes a value and a dtype");
+        return;
+    }
+    d = s_kid(S, call, nk - 1);
+    if (P->nodes[d].kind == TN_NK_KEYWORD) {
+        const tn_tok_t *kw = s_name_tok(S, d);
+        if (!kw || kw->len != 5 || memcmp(P->lex->src + kw->off, "dtype", 5)) {
+            s_err(S, 134, at, "a cast takes a value and a dtype");
+            return;
+        }
+        d = s_kid(S, d, 0);
+    }
+    if (S->node_sym_kind[d] == TN_SYM_TYPE && S->node_sym_aux[d] >= TN_TLI_FLOAT16) {
+        uint32_t dt = S->node_sym_aux[d];
+        if (dt == TN_TLI_INT1 || dt == TN_TLI_INT8 || dt == TN_TLI_INT16 ||
+            dt == TN_TLI_UINT8 || dt == TN_TLI_UINT16) {
+            s_err(S, 134, at, "cast to an int narrower than 32 bits not yet lowered");
+            return;
+        }
+        S->node_sym_aux[call] = d;
+        return;
+    }
+    if (P->nodes[d].kind == TN_NK_ATTR) {
+        uint32_t i = P->nodes[d].tok_off + P->nodes[d].flags;
+        uint32_t name = s_kid(S, d, 0);
+        if (i < P->lex->num_tokens && P->lex->tokens[i].len == 5 &&
+            memcmp(P->lex->src + P->lex->tokens[i].off, "dtype", 5) == 0 &&
+            P->nodes[name].kind == TN_NK_NAME) {
+            S->node_sym_aux[call] = name;
+            return;
+        }
+    }
+    s_err(S, 134, at, "cast dtype must be a tl type or x.dtype");
 }
 
 /* Check float() even in arguments that lowering can skip, such as other=
@@ -842,7 +894,13 @@ static void s_walk(tn_sema_t *S, uint32_t node_idx)
         for (uint32_t i = 0; i < nk; i++) {
             s_walk(S, s_kid(S, node_idx, i));
         }
-        if (n->kind == TN_NK_CALL && nk > 0) s_float(S, node_idx);
+        if (n->kind == TN_NK_CALL && nk > 0) {
+            uint32_t fn = s_kid(S, node_idx, 0);
+            if (S->node_sym_kind[fn] == TN_SYM_INTRINSIC && S->node_sym_aux[fn] == TN_TLI_CAST)
+                s_cast(S, node_idx, fn);
+            else
+                s_float(S, node_idx);
+        }
         return;
     }
 }
@@ -1217,6 +1275,16 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
         return s_infer_expr(S, s_kid(S, call_idx, 1));
     }
 
+    case TN_TLI_CAST: {
+        uint32_t d = S->node_sym_aux[call_idx];
+        if (!d) return s_scalar(0);
+        uint32_t v = nk == 3 ? s_kid(S, call_idx, 1) : s_kid(S, s_kid(S, call_idx, 0), 0);
+        tn_shape_t sh = s_infer_expr(S, v);
+        sh.dtype = S->node_sym_kind[d] == TN_SYM_TYPE
+                 ? (uint8_t)S->node_sym_aux[d] : s_infer_expr(S, d).dtype;
+        return sh;
+    }
+
     case TN_TLI_BROADCAST_TO: {
         int dims[2] = {0, 0};
         int rank = s_call_shape_arg(S, call_idx, dims, NULL);
@@ -1287,11 +1355,11 @@ static tn_shape_t s_call_shape(tn_sema_t *S, uint32_t call_idx, int id)
     }
 
     case TN_TLI_LOAD: {
-        /* Shape follows the pointer expr; pointee dtype defaults to
-         * f32 until a real pointer-type system exists. */
+        /* Offsets set the shape, not the pointee type. Lowering refines
+         * the default when it has evidence for an integer pointer. */
         if (nk < 2) return s_scalar(0);
         tn_shape_t base = s_infer_expr(S, s_kid(S, call_idx, 1));
-        if (base.dtype == 0) base.dtype = TN_TLI_FLOAT32;
+        base.dtype = TN_TLI_FLOAT32;
         return base;
     }
 

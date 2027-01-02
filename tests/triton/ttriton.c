@@ -23,6 +23,14 @@ static int tt_run(const char *args)
     return th_run(cmd, obuf, (int)sizeof obuf);
 }
 
+static int tt_cnt(const char *s, const char *pat)
+{
+    int n = 0;
+    for (const char *p = strstr(s, pat); p && n < 64; p = strstr(p + 1, pat))
+        n++;
+    return n;
+}
+
 /* ============================================================
  * Lexer
  * ============================================================ */
@@ -647,8 +655,9 @@ static void tri30(void)
 {
     int rc = tt_run("--triton --ir tests/triton/kernels/tri_fill_1d.py");
     CHEQ(rc, 0);
-    CHECK(strstr(obuf, "store f32 0") != NULL);
-    CHECK(strstr(obuf, "store i32 0") != NULL);
+    /* zeros_like follows the loaded float or its cast, not the address. */
+    CHEQ(tt_cnt(obuf, "store f32 0,"), 2);
+    CHEQ(tt_cnt(obuf, "store i32 0,"), 1);
     CHECK(strstr(obuf, "store f32 1.5") != NULL);
     CHECK(strstr(obuf, "store i32 7") != NULL);
     PASS();
@@ -787,14 +796,6 @@ TH_REG("tri", 36, "tl.math refuses a name it lacks", tri36)
  * 1.75, and ~ on a mask flipped all 32 bits, so a 0 and a 1 were both true
  * in tl.where. A float wants fsub, and a mask, even one built from & or
  * another ~, wants bit 0 flipped. ~ on a plain int still flips them all. */
-
-static int tt_cnt(const char *s, const char *pat)
-{
-    int n = 0;
-    for (const char *p = strstr(s, pat); p && n < 64; p = strstr(p + 1, pat))
-        n++;
-    return n;
-}
 
 static void tri37(void)
 {

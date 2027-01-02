@@ -41,6 +41,7 @@ tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICM
 tri03 | src/triton/lower.c | case TN_CMP_NE: pred = BIR_FCMP_UNE; break; | case TN_CMP_NE: pred = BIR_FCMP_ONE; break; | iss191 | NaN != NaN comes out false in Triton
 tri04 | src/triton/lower.c | z=l_fill_val(L,node,isf?L->t_f32:L->t_i32); | z=l_fill_val(L,node,L->t_i32); | tri29 | a float tile is filled with integers
 tri05 | src/triton/lower.c | sv > 0 ? BIR_ICMP_SLT : BIR_ICMP_SGT | sv > 0 ? BIR_ICMP_SLE : BIR_ICMP_SGT | tri54 | a constant loop bound becomes inclusive
+tri06 | src/triton/lower.c | if (L->sema->node_sym_kind[a] != TN_SYM_TYPE) return L->pk[a]; | if (L->sema->node_sym_kind[a] != TN_SYM_TYPE) return PK_NONE; | iss539 | a cast to x.dtype hides a floating-point parameter
 
 # ---- Passes ----
 
