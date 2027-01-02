@@ -391,6 +391,8 @@ Booth — Changelog
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
+- #478: Decimal literals above `2147483647` no longer wrap to negative `int`s
+  (trxphxle, reported by KangW1201, 2027-01-01)
 
 ### CI and tests
 

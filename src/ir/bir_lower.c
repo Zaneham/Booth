@@ -2414,18 +2414,6 @@ static int collect_params(const lower_t *L, uint32_t func_def,
 
 /* ---- Literal Parsing ---- */
 
-static int64_t parse_int_text(const char *s, int len)
-{
-    char buf[64];
-    int n = len > 63 ? 63 : len;
-    memcpy(buf, s, (size_t)n);
-    buf[n] = '\0';
-    while (n > 0 && (buf[n-1]=='u'||buf[n-1]=='U'||
-                     buf[n-1]=='l'||buf[n-1]=='L'))
-        buf[--n] = '\0';
-    return (int64_t)strtoull(buf, NULL, 0);
-}
-
 static double parse_float_text(const char *s, int len, int *is_f32)
 {
     char buf[64];
@@ -4190,7 +4178,7 @@ static int cleaf(lower_t *L, uint32_t node, cval_t *out)
     switch (p->type) {
     case AST_INT_LIT:
         out->ival = parse_int_text(lw_tptr(L, p->d.text.offset),
-                                   (int)p->d.text.len);
+                                   p->d.text.len).val;
         return 1;
 
     case AST_FLOAT_LIT: {
@@ -8048,7 +8036,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
 
     case AST_INT_LIT: {
         int64_t val = parse_int_text(L->src + n->d.text.offset,
-                                     (int)n->d.text.len);
+                                     n->d.text.len).val;
         uint32_t t = bir_type_int(L->M, ilit_w(L, node));
         return BIR_MAKE_CONST(bir_const_int(L->M, t, val));
     }
@@ -10125,7 +10113,7 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 if (an && ND(L, an)->type == AST_INT_LIT)
                     dim = (int)parse_int_text(
                         L->src + ND(L, an)->d.text.offset,
-                        (int)ND(L, an)->d.text.len);
+                        ND(L, an)->d.text.len).val;
                 uint32_t i32 = bir_type_int(L->M, 32);
                 uint32_t r = emit(L, ockl[oi].op, i32, 0, (uint8_t)dim);
                 return BIR_MAKE_VAL(r);
@@ -13525,7 +13513,7 @@ static uint32_t arg_type(lower_t *L, uint32_t arg)
         parse_float_text(L->src + a->d.text.offset, (int)a->d.text.len, &f32);
         return f32 ? bir_type_float(L->M, 32) : bir_type_float(L->M, 64);
     }
-    case AST_INT_LIT:  return bir_type_int(L->M, 32);
+    case AST_INT_LIT:  return bir_type_int(L->M, ilit_w(L, arg));
     case AST_BOOL_LIT: return bir_type_int(L->M, 1);
     case AST_CAST:     return resolve_type(L, a->first_child,
                                            a->d.oper.flags, 0);
@@ -13747,7 +13735,7 @@ static int texpl(lower_t *L, uint32_t cal, binding_t *nb, int ntp)
         case AST_INT_LIT:
             nb[i].is_type = 0;
             nb[i].ival = parse_int_text(L->src + an->d.text.offset,
-                                        (int)an->d.text.len);
+                                        an->d.text.len).val;
             break;
         case AST_BOOL_LIT:
             nb[i].is_type = 0;
@@ -14078,7 +14066,7 @@ static int carg1(lower_t *L, uint32_t a, binding_t *b)
         return b->type != 0;
     case AST_INT_LIT:
         b->ival = parse_int_text(L->src + an->d.text.offset,
-                                 (int)an->d.text.len);
+                                 an->d.text.len).val;
         return 1;
     case AST_BOOL_LIT:
         b->ival = an->d.ival ? 1 : 0;

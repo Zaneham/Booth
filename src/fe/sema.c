@@ -760,17 +760,24 @@ static const cuda_builtin_t cuda_builtins[] = {
 
 /* ---- Expression Type Checking ---- */
 
-static int64_t parse_int_value(const char *s, int len)
+static uint32_t int_type(sema_ctx_t *S, uint32_t node)
 {
-    char buf[64];
-    int n = len > 63 ? 63 : len;
-    memcpy(buf, s, (size_t)n);
-    buf[n] = '\0';
-    /* Strip suffixes */
-    while (n > 0 && (buf[n-1]=='u'||buf[n-1]=='U'||
-                     buf[n-1]=='l'||buf[n-1]=='L'))
-        buf[--n] = '\0';
-    return (int64_t)strtoull(buf, NULL, 0);
+    const ast_node_t *n = ND(S, node);
+    int_lit_t lit = parse_int_text(S->src + n->d.text.offset, n->d.text.len);
+    uint64_t v = (uint64_t)lit.val;
+
+    if (lit.ovf || (lit.dec && !lit.uns && v > INT64_MAX)) {
+        sema_error(S, node, BC_E030, "integer literal out of range");
+        return st_error(S);
+    }
+    if (!lit.lng) {
+        if (!lit.uns && v <= INT32_MAX) return st_int(S);
+        if ((lit.uns || !lit.dec) && v <= UINT32_MAX) return st_uint(S);
+    }
+    /* Both long and long long are 64 bits. */
+    if (lit.uns || v > INT64_MAX)
+        return lit.lng == 2 ? st_ullong(S) : st_ulong(S);
+    return lit.lng == 2 ? st_llong(S) : st_long(S);
 }
 
 static int parse_float_is_f32(const char *s, int len)
@@ -787,30 +794,8 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
     case AST_NONE:
         return annotate(S, node, st_void(S));
 
-    case AST_INT_LIT: {
-        const char *s = S->src + n->d.text.offset;
-        int len = (int)n->d.text.len;
-        int has_u = 0, has_l = 0, has_ll = 0;
-        int i = len;
-        while (i > 0 && (s[i-1]=='u'||s[i-1]=='U'||s[i-1]=='l'||s[i-1]=='L')) {
-            if (s[i-1]=='u'||s[i-1]=='U') has_u = 1;
-            if (s[i-1]=='l'||s[i-1]=='L') {
-                if (i-2>=0 && (s[i-2]=='l'||s[i-2]=='L')) { has_ll = 1; i--; }
-                else has_l = 1;
-            }
-            i--;
-        }
-
-        uint32_t t;
-        if (has_ll && has_u) t = st_ullong(S);
-        else if (has_ll)     t = st_llong(S);
-        else if (has_l && has_u) t = st_ulong(S);
-        else if (has_l)      t = st_long(S);
-        else if (has_u)      t = st_uint(S);
-        else                 t = st_int(S);
-
-        return annotate(S, node, t);
-    }
+    case AST_INT_LIT:
+        return annotate(S, node, int_type(S, node));
 
     case AST_FLOAT_LIT: {
         int is_f32 = parse_float_is_f32(S->src + n->d.text.offset,
@@ -1403,8 +1388,8 @@ static void check_var_decl(sema_ctx_t *S, uint32_t node)
     if (next && ND(S, next)->type == AST_STRUCT_DEF)
         next = ND(S, next)->next_sibling;
     if (pdims > 0 && next && ND(S, next)->type == AST_INT_LIT) {
-        int64_t count = parse_int_value(S->src + ND(S, next)->d.text.offset,
-                                        (int)ND(S, next)->d.text.len);
+        int64_t count = parse_int_text(S->src + ND(S, next)->d.text.offset,
+                                       ND(S, next)->d.text.len).val;
         uint32_t arr_t = st_array(S, var_type, (uint16_t)count);
         annotate(S, node, arr_t);
         add_sym(S, name, st_dims(S, var_type, pdims), node, SYM_VAR,
@@ -1609,8 +1594,8 @@ static uint32_t marr(sema_ctx_t *S, uint32_t base, uint32_t decl,
     while (c && nd < (uint32_t)pd && nd < SEMA_MAX_DIM) {
         const ast_node_t *dn = ND(S, c);
         if (dn->type == AST_INT_LIT) {
-            int64_t v = parse_int_value(S->src + dn->d.text.offset,
-                                        (int)dn->d.text.len);
+            int64_t v = parse_int_text(S->src + dn->d.text.offset,
+                                       dn->d.text.len).val;
             dims[nd++] = (v > 0 && v <= 0xFFFF) ? (uint32_t)v : 0;
         } else if (dn->type == AST_IDENT) {
             dims[nd++] = 0;

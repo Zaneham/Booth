@@ -63,6 +63,13 @@ void parser_init(parser_t *P, const token_t *tokens, uint32_t num_tokens,
 
 uint32_t parser_parse(parser_t *P);
 
+typedef struct {
+    int64_t val;
+    uint8_t dec, uns, lng, ovf;
+} int_lit_t;
+
+int_lit_t parse_int_text(const char *s, uint32_t len);
+
 void ast_dump(const parser_t *P, uint32_t node, int depth);
 
 #endif /* BARRACUDA_PARSER_H */
