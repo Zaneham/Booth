@@ -5,6 +5,8 @@ Booth — Changelog
 
 ### CUDA
 
+- Add `abs`, `labs`, and `llabs` builtins (#511).
+
 ### HIP
 
 ### Triton
