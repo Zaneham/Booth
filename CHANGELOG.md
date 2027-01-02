@@ -43,7 +43,13 @@ Booth — Changelog
 - #303: `kath run --cpu` works on an RV64 host, through an RV64 trampoline
   (Zane Hambly, 2026-12-24)
 
+- #258: Two `kath run`s at the same time no longer trip over each other's
+  files (jay23606, 2027-01-02)
+
 ### Backends
+
+- #524: The AMD assembler, `kath asm`, can write instructions for doubles now
+  (Zane Hambly, 2027-01-02)
 
 - #506: All 187 files of ggml's CUDA backend compile for NVIDIA, from its own
   source (Zane Hambly, 2027-01-01)
@@ -195,6 +201,8 @@ Booth — Changelog
 
 ### Frontend
 
+- #372: A Triton loop with a constant step tests its bound with one
+  compare (Torch4084, 2026-12-27)
 - #327: The front end skips host function bodies by matching braces and keeps
   their source text for `--cuda-host`. A C++ `main` with `try` or
   `std::cout` no longer stops the kernels beside it, and launches inside a
@@ -386,6 +394,8 @@ Booth — Changelog
   under `NDEBUG` (Zane Hambly, 2026-12-27)
 - #391: member function templates, so all 67 ggml-cuda files reach the IR
   (Zane Hambly, 2026-12-27)
+- #478: Decimal literals above `2147483647` no longer wrap to negative `int`s
+  (trxphxle, reported by KangW1201, 2027-01-01)
 - #436: Float maths builtins always take and return a float, and bare maths
   builtins except `erf` widen integers to double
   (Ditya Athallah, 2027-01-01)

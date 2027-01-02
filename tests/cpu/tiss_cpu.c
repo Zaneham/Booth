@@ -2,6 +2,30 @@
 
 #include "tiss.h"
 
+#ifdef _WIN32
+#define SQUAT "if not exist build\\iss258\\kath_run_1.o mkdir build\\iss258\\kath_run_1.o"
+#define INTMP "set \"TEMP=build\\iss258\"&& "
+#else
+#define SQUAT "mkdir -p build/iss258/kath_run_1.o"
+#define INTMP "TEMP=build/iss258 "
+#endif
+
+static void iss258(void)
+{
+    FILE *f = fopen("build/iss258.cu", "w");
+
+    CHNE(f, NULL);
+    (void)remove("build/iss258.bin");
+    fputs("__global__ void k(int *o){ o[0] = 258; }\n", f);
+    CHEQ(fclose(f), 0);
+    CHEQ(th_run(SQUAT, obuf, TH_BUFSZ), 0);
+    CHEQ(th_run(INTMP BC_BIN " run build/iss258.cu k --cpu out:build/iss258.bin:4", obuf, TH_BUFSZ), 0);
+    CHEQ(is_file("build/iss258.bin"), 4);
+    CHEQ(is_le(0, 4), 258);
+    PASS();
+}
+TH_REG("iss", 258, "two kath runs never share a temp file", iss258)
+
 static void iss318(void)
 {
     static const int32_t want[5][8] = {

@@ -155,6 +155,10 @@ iss444d turing sm75 on cpu: the front end refused k
 iss444d wormhole kath refuses wormhole
 iss459 blackhole kath refuses blackhole
 iss459 wormhole kath refuses wormhole
+iss478 blackhole kath refuses blackhole: E523 integer division
+iss478 cdna gfx90a on cpu: W060 norule, s_getpc_b64
+iss478 rdna gfx1010 on cpu: W060 norule, s_getpc_b64
+iss478 wormhole kath refuses wormhole: E523 integer division
 iss67 blackhole kath refuses blackhole
 iss67 cdna gfx90a on cpu: the front end refused lane
 iss67 rdna gfx1030 on cpu: the front end refused lane

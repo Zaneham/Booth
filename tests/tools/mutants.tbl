@@ -15,7 +15,8 @@ ppr02 | src/fe/preproc.c | if (pp->cond_depth > 0 && !pp->ovflw) { | if (pp->con
 sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (nargs == (int)vec_ctors[vi].lanes && !argvar) | cmp04 | make_float4 only takes the wrong number of arguments
 sem02 | src/fe/sema.c | while (arg && nargs < BC_MAX_ARGS) { | while (arg && nargs < 16) { | err05 | a call stops counting at sixteen arguments
 sem03 | src/fe/sema.c | S->warp_size = warp_size; | S->warp_size = warp_size > 32 ? 32 : warp_size; | wsz01 | a wave64 card is told its warps are 32 wide
-sem04 | src/fe/sema.c | if (is_integer(S, a) && !is_unk(S, a)) a = st_double(S); | if (is_integer(S, a)) a = st_double(S); | iss436 | an unknown type turns into double in math_type
+sem04 | src/fe/sema.c | if (!lit.uns && v <= INT32_MAX) return st_int(S); | if (!lit.uns && v <= UINT32_MAX) return st_int(S); | iss478 | a decimal past INT_MAX stays an int
+sem08 | src/fe/sema.c | if (is_integer(S, a) && !is_unk(S, a)) a = st_double(S); | if (is_integer(S, a)) a = st_double(S); | iss436 | an unknown type turns into double in math_type
 sem05 | src/fe/sema.c | {"log2f",1,0,RET_F32} | {"log2f",1,0,0} | iss436 | log2f keeps its argument type instead of float
 sem06 | src/fe/sema.c | if (is_unk(S, var_type) && is_unsigned_int(S, integer_promote(S, it)) | if (is_unk(S, var_type) && it == st_uint(S) | iss436 | auto from unsigned long long is treated as signed
 sem07 | src/fe/sema.c | return mkunk(S, r); | return r; | iss436 | usual_arith_conv drops SQUAL_UNK on mixed integer types
@@ -27,8 +28,8 @@ low01 | src/ir/bir_lower.c | case TOK_NE: return BIR_FCMP_UNE; | case TOK_NE: re
 low02 | src/ir/bir_lower.c | int opc = bin_op_code(op, fp, uns); | int opc = bin_op_code(op, fp, 0 * uns); | dif01 | compound assignment forgets it was unsigned
 low03 | src/ir/bir_lower.c | uint32_t cnd = cndv(L, cnd_n); | uint32_t cnd = lower_expr(L, cnd_n); | tyc24 | a condition is taken from one bit instead of compared with zero
 low04 | src/ir/bir_lower.c | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t); | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, bir_type_int(L->M, 8)); | tyc26 | case labels keep their own type instead of the switch's
-low05 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | dif04 | a constant above 2^63 is clamped
-low06 | src/ir/bir_lower.c | return (int64_t)strtoull(buf, NULL, 0); | return strtoll(buf, NULL, 0); | tyc25 | two big case labels collapse into one
+low05 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | dif04 | a constant above 2^63 is clamped
+low06 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | tyc25 | two big case labels collapse into one
 low07 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt1[mi].f32, v, v); | uint32_t rt = ref_type(L, v); | iss436 | unary maths takes the type of its argument
 low08 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt2[mi].f32, a0, a1); | uint32_t rt = ref_type(L, a0); | iss436 | binary maths takes the type of its first argument
 low09 | src/ir/bir_lower.c | return BIR_MAKE_CONST(bir_const_float(L->M, ft, (double)(float)c->d.fval)); | return stfit(L, v, ft, node); | iss436 | double constant to float builtin emits fptrunc at -O0
@@ -36,9 +37,10 @@ low09 | src/ir/bir_lower.c | return BIR_MAKE_CONST(bir_const_float(L->M, ft, (do
 # ---- Triton ----
 
 tri01 | src/triton/lower.c | M->blocks[idx].name = bir_add_string(M, name, (uint32_t)strlen(name)); | M->blocks[idx].name = 0; (void)name; | tri28 | blocks go back to being nameless
-tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri28 | loop bound becomes inclusive
+tri02 | src/triton/lower.c | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLT); | uint32_t lt = l_emit(L, BIR_ICMP, L->t_i32, BIR_ICMP_SLE); | tri52 | a run-time loop bound becomes inclusive
 tri03 | src/triton/lower.c | case TN_CMP_NE: pred = BIR_FCMP_UNE; break; | case TN_CMP_NE: pred = BIR_FCMP_ONE; break; | iss191 | NaN != NaN comes out false in Triton
 tri04 | src/triton/lower.c | z=l_fill_val(L,node,isf?L->t_f32:L->t_i32); | z=l_fill_val(L,node,L->t_i32); | tri29 | a float tile is filled with integers
+tri05 | src/triton/lower.c | sv > 0 ? BIR_ICMP_SLT : BIR_ICMP_SGT | sv > 0 ? BIR_ICMP_SLE : BIR_ICMP_SGT | tri54 | a constant loop bound becomes inclusive
 
 # ---- Passes ----
 
