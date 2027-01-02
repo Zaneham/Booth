@@ -246,8 +246,10 @@ If it's your first PR here, I'd love to know how you came across Booth. Was it a
 ## Changelog
 
 Any user-visible change should come with a `CHANGELOG.md` entry, added under
-`## Unreleased` in the section that fits (Frontend, Tensix, Backends, CI and
-tests, and so on). Follow the existing shape:
+`## Unreleased` in the section that fits: CUDA, HIP, Triton, IR, Driver, a
+backend family (NVIDIA, AMD, Apple, Tenstorrent, CPU), Tests/CI or
+Documentation. Documentation is only for significant changes, and minor
+adjustments do not need an entry. Follow the existing shape:
 
 ```
 - #123: what changed, in a sentence that makes sense to someone reading the
