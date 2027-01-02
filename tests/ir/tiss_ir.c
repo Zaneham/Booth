@@ -56,3 +56,18 @@ static void iss436(void)
     PASS();
 }
 TH_REG("iss", 436, "maths builtins convert an integer first", iss436)
+
+static void iss508(void)
+{
+    CHEQ(th_run(BC_BIN " --ir tests/ir/kernels/iss508.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "__launch_bounds__(1024)") != NULL);
+    CHECK(strstr(obuf, "[1024 x i32]") != NULL);
+    CHECK(strstr(obuf, "[20 x i32]") != NULL);
+    CHECK(strstr(obuf, "store i32 1000000,") != NULL);
+    CHECK(strstr(obuf, "store i32 65535,") != NULL);
+    CHECK(strstr(obuf, "store i32 97,") != NULL);
+    CHEQ(th_run(BC_BIN " --sema tests/ir/kernels/iss508.cu", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "int[1024]") != NULL);
+    PASS();
+}
+TH_REG("iss", 508, "#508 digit separators stay in the number", iss508)
