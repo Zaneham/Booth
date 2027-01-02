@@ -39,3 +39,41 @@ static void iss360(void)
     PASS();
 }
 TH_REG("iss", 360, "Triton float constants for infinity and NaN", iss360)
+
+/* The first four lanes truncate h twice, once with each spelling.
+ * In particular, -1.5 must become -1, not -2. */
+static void iss539(void)
+{
+    static const float want[8] = { -2.0f, -2.0f, 0.0f, 0.0f, 0.5f, 2.0f, 2.5f, 4.0f };
+    static const float load[8] = { 0.25f, 1.25f, 2.25f, 3.25f, 4.25f, 5.25f, 0.25f, 0.25f };
+    const char *src = "tests/triton/kernels/iss539.py";
+    int32_t o[8];
+    const char *p;
+    int errs = 0;
+
+    CHECK(is_run(src, "tocast", o));
+    CHEQ(memcmp(o, want, sizeof want), 0);
+    /* Only the cast back to x.dtype tells inference that bias is a float. */
+    CHECK(is_run(src, "tocast_load i32:6 f32:0.25", o));
+    CHEQ(memcmp(o, load, sizeof load), 0);
+    CHECK(is_run(src, "tocast_like", o));
+    for (int i = 0; i < 8; i++) CHEQ(o[i], 0x3f800000);
+
+    CHEQ(th_run(BC_BIN " --triton --ir tests/triton/kernels/iss539.py", sbuf, TI_SBUF), 0);
+    CHECK(strstr(sbuf, "sitofp i32 ") != NULL);
+    CHECK(strstr(sbuf, "fptosi f32 ") != NULL);
+    CHECK(strstr(sbuf, "fptoui f32 ") != NULL);
+    CHECK(strstr(sbuf, "store f32 0.5, ") != NULL);
+    CHECK(strstr(sbuf, "store f32 1.5, ") != NULL);
+
+    CHNE(th_run(BC_BIN " --triton --ir tests/triton/kernels/iss539_bad.py", obuf, TH_BUFSZ), 0);
+    CHECK(strstr(obuf, "iss539_bad.py:9:") != NULL);
+    CHECK(strstr(obuf, "cast to an int narrower than 32 bits") != NULL);
+    CHECK(strstr(obuf, "a cast takes a value and a dtype") != NULL);
+    CHECK(strstr(obuf, "cast dtype must be a tl type or x.dtype") != NULL);
+    p = obuf;
+    while (errs < 7 && (p = strstr(p, "E134")) != NULL) { errs++; p++; }
+    CHEQ(errs, 6);
+    PASS();
+}
+TH_REG("iss", 539, "Triton .to() and tl.cast convert a value", iss539)

@@ -9,6 +9,9 @@ Booth — Changelog
 
 ### Triton
 
+- #362: `x.to(dtype)` and `tl.cast(x, dtype)` convert between floats and
+  integers and accept another value's `w.dtype` (trxphxle, 2027-01-02)
+
 ### IR
 
 ### Driver
