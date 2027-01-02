@@ -7091,8 +7091,8 @@ TH_REG("rpi", 348, "gfx942 unpacks threadIdx.y from v0", rpi348)
 static void rpi349(void)
 {
     const char *src =
-        "__global__ void k(double x, double y, long long q, double *o, long long *p){ int i = threadIdx.x;\n"
-        "  o[i] = x * 2.0 + y; p[i] = q + i; }\n";
+        "__global__ void k(float x, float y, long long q, float *o, long long *p){ int i = threadIdx.x;\n"
+        "  o[i] = x * 2.0f + y; p[i] = q + i; }\n";
     const char *p = rpitg(src, "rpi349", "gfx942");
     const char *l, *n, *st, *w;
 
