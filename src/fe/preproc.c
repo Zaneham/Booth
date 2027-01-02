@@ -1713,7 +1713,8 @@ static const struct { const char *n; const char *v; } pdlim[] = {
     {"M_LN2",         "0.69314718055994530942"},
     {"M_LN10",        "2.30258509299404568402"},
     {"M_LOG2E",       "1.4426950408889634074"},
-    {"M_SQRT2",       "1.41421356237309504880"}
+    {"M_SQRT2",       "1.41421356237309504880"},
+    {"NULL",          "0"}
 };
 
 static const struct { const char *n; const char *v; } pdhnd[] = {
