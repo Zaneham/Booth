@@ -9700,6 +9700,34 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             return run;
         }
 
+        if (strcmp(cname, "abs") == 0 || strcmp(cname, "labs") == 0
+            || strcmp(cname, "llabs") == 0) {
+            uint32_t an = ND(L, callee_n)->next_sibling;
+            uint32_t a0 = lower_expr(L, an);
+            uint32_t t0 = ref_type(L, a0);
+            uint32_t r;
+            if (is_float_type(L, t0)) {
+                r = emit(L, BIR_FABS, t0, 1, 0);
+                set_op(L, r, 0, a0);
+                return BIR_MAKE_VAL(r);
+            }
+            {
+                uint32_t zero = BIR_MAKE_CONST(bir_const_int(L->M, t0, 0));
+                uint32_t cm = emit(L, BIR_ICMP, bir_type_int(L->M, 1), 2,
+                                   BIR_ICMP_SLT);
+                uint32_t neg = emit(L, BIR_SUB, t0, 2, 0);
+                set_op(L, cm, 0, a0);
+                set_op(L, cm, 1, zero);
+                set_op(L, neg, 0, zero);
+                set_op(L, neg, 1, a0);
+                r = emit(L, BIR_SELECT, t0, 3, 0);
+                set_op(L, r, 0, BIR_MAKE_VAL(cm));
+                set_op(L, r, 1, BIR_MAKE_VAL(neg));
+                set_op(L, r, 2, a0);
+                return BIR_MAKE_VAL(r);
+            }
+        }
+
         if (strcmp(cname, "max") == 0 || strcmp(cname, "min") == 0) {
             uint32_t an = ND(L, callee_n)->next_sibling;
             uint32_t a0 = lower_expr(L, an);

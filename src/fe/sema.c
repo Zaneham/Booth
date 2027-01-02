@@ -721,6 +721,9 @@ static const cuda_builtin_t cuda_builtins[] = {
     {"__shfl_down",     -1, 0,  0},
     {"__shfl_xor",      -1, 0,  0},
     {"__umul64hi",       2, 0,  0},  /* high 64 of a 64x64 product — ZK field arith */
+    {"abs",              1, 0,  0},
+    {"labs",             1, 0,  0},
+    {"llabs",            1, 0,  0},
     {"__popc",           1, 0, -1},  /* the half of ballot that reads the mask */
     {"__popcll",         1, 0, -1},
     {"__clz",            1, 0, -1},
