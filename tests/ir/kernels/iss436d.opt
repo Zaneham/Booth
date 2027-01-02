@@ -1,0 +1,2 @@
+# Options for iss436d.cu. See test_diag.opt for the format.
+xfail --amdgpu  scalar doubles are not implemented on the AMD backend

@@ -51,6 +51,7 @@ typedef enum {
 #define SQUAL_VOLATILE  0x02
 #define SQUAL_VARG      0x04
 #define SQUAL_PACK      0x08
+#define SQUAL_UNK       0x10   /* an int only because sema could not tell */
 
 /* 12 bytes, interned in pool. Deduplicated on insertion. */
 typedef struct {

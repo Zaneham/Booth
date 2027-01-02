@@ -16,6 +16,10 @@ sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (
 sem02 | src/fe/sema.c | while (arg && nargs < BC_MAX_ARGS) { | while (arg && nargs < 16) { | err05 | a call stops counting at sixteen arguments
 sem03 | src/fe/sema.c | S->warp_size = warp_size; | S->warp_size = warp_size > 32 ? 32 : warp_size; | wsz01 | a wave64 card is told its warps are 32 wide
 sem04 | src/fe/sema.c | if (!lit.uns && v <= INT32_MAX) return st_int(S); | if (!lit.uns && v <= UINT32_MAX) return st_int(S); | iss478 | a decimal past INT_MAX stays an int
+sem08 | src/fe/sema.c | if (is_integer(S, a) && !is_unk(S, a)) a = st_double(S); | if (is_integer(S, a)) a = st_double(S); | iss436 | an unknown type turns into double in math_type
+sem05 | src/fe/sema.c | {"log2f",1,0,RET_F32} | {"log2f",1,0,0} | iss436 | log2f keeps its argument type instead of float
+sem06 | src/fe/sema.c | if (is_unk(S, var_type) && is_unsigned_int(S, integer_promote(S, it)) | if (is_unk(S, var_type) && it == st_uint(S) | iss436 | auto from unsigned long long is treated as signed
+sem07 | src/fe/sema.c | return mkunk(S, r); | return r; | iss436 | usual_arith_conv drops SQUAL_UNK on mixed integer types
 err01 | src/fe/bc_err.c | while (i < 5 && isdigit((unsigned char)line[i])) { | while (i < 4 && isdigit((unsigned char)line[i])) { | err09 | a five digit message number is cut to four
 
 # ---- Lowering ----
@@ -26,6 +30,9 @@ low03 | src/ir/bir_lower.c | uint32_t cnd = cndv(L, cnd_n); | uint32_t cnd = low
 low04 | src/ir/bir_lower.c | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, cond_t); | ops[2 + 2 * i] = swlab(L, ND(L, a)->first_child, bir_type_int(L->M, 8)); | tyc26 | case labels keep their own type instead of the switch's
 low05 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | dif04 | a constant above 2^63 is clamped
 low06 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT64_MAX : (int64_t)v; | tyc25 | two big case labels collapse into one
+low07 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt1[mi].f32, v, v); | uint32_t rt = ref_type(L, v); | iss436 | unary maths takes the type of its argument
+low08 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt2[mi].f32, a0, a1); | uint32_t rt = ref_type(L, a0); | iss436 | binary maths takes the type of its first argument
+low09 | src/ir/bir_lower.c | return BIR_MAKE_CONST(bir_const_float(L->M, ft, (double)(float)c->d.fval)); | return stfit(L, v, ft, node); | iss436 | double constant to float builtin emits fptrunc at -O0
 
 # ---- Triton ----
 
@@ -62,6 +69,8 @@ gcn02 | src/amdgpu/isel.c | emit_minst(mw_gst[mw], 0, 3, ops, 0); | emit_minst(A
 gcn03 | src/amdgpu/isel.c | for (uint32_t k = 0; k + 1 < nops; k += 2) { | for (uint32_t k = 0; k + 1 < nops && k < 4; k += 2) { | iss322 | a phi only copies its first two values
 gcn04 | src/amdgpu/isel.c | emit0_0(AMD_S_BARRIER, 0); | (void)I; | bkd16 | __syncthreads waits for nobody
 gcn05 | src/amdgpu/isel.c | emit0_1(AMD_S_BARRIER_SIGNAL, mop_imm(-1)); | emit0_0(AMD_S_BARRIER, 0); | iss504 | RDNA 4 is given the barrier it dropped
+gcn06 | src/amdgpu/isel.c | return bir_type_kind(ty) == BIR_TYPE_FLOAT && bir_type_width(ty) == 64; | return bir_type_kind(ty) == BIR_TYPE_FLOAT && bir_type_width(ty) == 0; | iss523 | scalar doubles pass through AMD unchecked
+gcn07 | src/amdgpu/isel.c | if (I->op == BIR_FPEXT && i < BIR_MAX_INSTS && s_gone[i] == 2) continue; | (void)0; | iss523 | printf of a promoted float is refused as a double
 enc01 | src/amdgpu/enc_tab.c | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x22, "s_and_not1_b32"    }, | [AMD_S_ANDN2_B32]       = { AMD_FMT_SOP2, 0x14, "s_and_not1_b32"    }, | enc10 | GFX11 takes GFX10's opcode for the same mnemonic
 enc02 | src/amdgpu/encode.c | ((uint32_t)(hw_op & 0x7F) << 23) | ((uint32_t)(hw_op & 0x7F) << 22) | enc10,enc11 | SOP2 opcode field shifted one bit low
 enc03 | src/amdgpu/encode.c | (1u << 17) | (0u << 17) | enc12,asy01 | SMEM immediate-offset bit cleared, so the offset reads as a register
