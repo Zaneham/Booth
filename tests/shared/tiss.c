@@ -2276,7 +2276,7 @@ static void iss459(void)
         "as_type<float>(-1082130432)", "as_type<float>((-2147483647 - 1))",
         "= p1 < 4294967280;", "= p1 / 4026531840;", "= p1 % 4026531840;",
         "= 4026531840 >> v", "= p1 * 4026531841;", "= p1 / 4294967280;",
-        "= p1 < 2147483648;", " + (4294967295);", " + (255);", "= p1 < -3;",
+        "= (long)(p1);", " < 2147483648;", " + (4294967295);", " + (255);", "= p1 < -3;",
         "as_type<float>(255)"
     };
     FILE *f;
@@ -2288,7 +2288,7 @@ static void iss459(void)
     n = fread(obuf, 1, TH_BUFSZ - 1, f);
     fclose(f);
     obuf[n] = '\0';
-    for (int i = 0; i < 18; i++)
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++)
         CHECK(strstr(obuf, want[i]) != NULL);
     PASS();
 }
