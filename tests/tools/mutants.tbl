@@ -10,6 +10,7 @@
 # ---- Front end ----
 
 psr02 | src/fe/parser.c | if (inner) add_child(P, deep, inner); | if (inner) add_child(P, ns, inner); | cpp53 | a::b::c hangs its contents off a
+psr03 | src/fe/parser.c | if (c == '\'') continue; | if (c == '\0') continue; | iss508 | a digit separator stops a number where it stands
 ppr01 | src/fe/preproc.c | return pp->nhard > 0 ? BC_ERR_PREPROC : BC_OK; | return pp->num_errors > 0 ? BC_ERR_PREPROC : BC_OK; | pha01,err03 | a preprocessor warning stops the compile
 ppr02 | src/fe/preproc.c | if (pp->cond_depth > 0 && !pp->ovflw) { | if (pp->cond_depth > 99 && !pp->ovflw) { | cpp54 | an #if with no #endif goes unmentioned
 sem01 | src/fe/sema.c | if (nargs != (int)vec_ctors[vi].lanes && !argvar) | if (nargs == (int)vec_ctors[vi].lanes && !argvar) | cmp04 | make_float4 only takes the wrong number of arguments

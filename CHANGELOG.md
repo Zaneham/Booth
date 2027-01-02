@@ -25,6 +25,9 @@ Booth — Changelog
 
 ### Tests/CI
 
+- #532: tests for digit separators, like `1'000'000`, in array sizes and
+  `__launch_bounds__` (GengYunTien, 2027-01-02)
+
 ### Documentation
 
 ## Booth 0.6.2
