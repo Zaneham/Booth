@@ -198,6 +198,8 @@ Booth — Changelog
 
 ### Frontend
 
+- #510: Local unsized arrays like `int m[] = {11, 22, 33}` and `char s[] = "abc"`
+  infer their length from the initialiser (HamedBahrami, 2027-01-01)
 - #372: A Triton loop with a constant step tests its bound with one
   compare (Torch4084, 2026-12-27)
 - #327: The front end skips host function bodies by matching braces and keeps

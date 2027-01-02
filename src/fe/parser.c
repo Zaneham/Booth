@@ -2835,7 +2835,7 @@ static uint32_t parse_declaration(parser_t *P)
             if (cur_type(P) != TOK_RBRACKET) {
                 uint32_t sz = parse_expr(P, 0);
                 add_child(P, decl_node, sz);
-                ndims++;
+                if (ndims < 0) ndims--; else ndims++;
             } else if (ndims == 0) {
                 ndims = -1;
             }
@@ -2899,7 +2899,9 @@ static uint32_t parse_declaration(parser_t *P)
                 advance(P);
                 if (cur_type(P) != TOK_RBRACKET) {
                     add_child(P, extra, parse_expr(P, 0));
-                    edim++;
+                    if (edim < 0) edim--; else edim++;
+                } else if (edim == 0) {
+                    edim = -1;
                 }
                 expect(P, TOK_RBRACKET);
             }
