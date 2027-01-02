@@ -9701,12 +9701,12 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
         }
 
         if (strcmp(cname, "max") == 0 || strcmp(cname, "min") == 0) {
-            uint32_t an = ND(L, callee_n)->next_sibling;
-            uint32_t a0 = lower_expr(L, an);
-            uint32_t a1, t0, r;
-            an = an ? ND(L, an)->next_sibling : 0;
-            a1 = lower_expr(L, an);
-            t0 = ref_type(L, a0);
+            uint32_t an0 = ND(L, callee_n)->next_sibling;
+            uint32_t a0 = lower_expr(L, an0);
+            uint32_t an1 = an0 ? ND(L, an0)->next_sibling : 0;
+            uint32_t a1 = lower_expr(L, an1);
+            uint32_t t0 = ref_type(L, a0);
+            uint32_t r;
             if (is_float_type(L, t0)) {
                 r = emit(L, cname[1] == 'a' ? BIR_FMAX : BIR_FMIN, t0, 2, 0);
                 set_op(L, r, 0, a0);
@@ -9714,16 +9714,12 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
                 return BIR_MAKE_VAL(r);
             }
             {
-                uint32_t t1 = ref_type(L, a1);
-                uint32_t wt = t0;
-                uint32_t cm;
-                if (t0 < L->M->num_types && t1 < L->M->num_types
-                    && L->M->types[t1].width > L->M->types[t0].width)
-                    wt = t1;
-                a0 = coerce_to(L, a0, wt, 0);
-                a1 = coerce_to(L, a1, wt, 0);
-                cm = emit(L, BIR_ICMP, bir_type_int(L->M, 1), 2,
-                          cname[1] == 'a' ? BIR_ICMP_SGT : BIR_ICMP_SLT);
+                int uns = icmet(L, &a0, an0, &a1, an1);
+                uint32_t wt = ref_type(L, a0);
+                uint32_t pred = cname[1] == 'a'
+                    ? (uns ? BIR_ICMP_UGT : BIR_ICMP_SGT)
+                    : (uns ? BIR_ICMP_ULT : BIR_ICMP_SLT);
+                uint32_t cm = emit(L, BIR_ICMP, bir_type_int(L->M, 1), 2, pred);
                 set_op(L, cm, 0, a0);
                 set_op(L, cm, 1, a1);
                 r = emit(L, BIR_SELECT, wt, 3, 0);
