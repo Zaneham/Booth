@@ -201,6 +201,9 @@ Booth — Changelog
 - #463: a block barrier on Metal also orders device memory
   (Torch4084, 2026-12-30)
 
+- #470: Metal reports when kernels and device functions together exceed 64
+  in one file (trxphxle, reported by KangW1201, 2027-01-01)
+
 - #476: `fmodf` on NVIDIA gives the exact remainder instead of zero. `fmod`
   on doubles refuses for now (Zane Hambly, 2026-12-30)
 
