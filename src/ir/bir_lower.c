@@ -9716,9 +9716,9 @@ static uint32_t lower_expr(lower_t *L, uint32_t node)
             {
                 int uns = icmet(L, &a0, an0, &a1, an1);
                 uint32_t wt = ref_type(L, a0);
-                uint32_t pred = cname[1] == 'a'
+                uint8_t pred = (uint8_t)(cname[1] == 'a'
                     ? (uns ? BIR_ICMP_UGT : BIR_ICMP_SGT)
-                    : (uns ? BIR_ICMP_ULT : BIR_ICMP_SLT);
+                    : (uns ? BIR_ICMP_ULT : BIR_ICMP_SLT));
                 uint32_t cm = emit(L, BIR_ICMP, bir_type_int(L->M, 1), 2, pred);
                 set_op(L, cm, 0, a0);
                 set_op(L, cm, 1, a1);

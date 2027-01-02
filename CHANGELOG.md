@@ -5,6 +5,8 @@ Booth — Changelog
 
 ### CUDA
 
+- Use unsigned integer comparisons for unsigned `min` and `max` (#509).
+
 ### HIP
 
 ### Triton
