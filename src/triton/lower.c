@@ -1843,11 +1843,11 @@ static int l_cint(const tn_lower_t *L, uint32_t v, int64_t *out)
     return 1;
 }
 
-/* Is v a constant <= 0? -1 reaches here as 0 - 1, not as a literal. */
-static int l_npos(const tn_lower_t *L, uint32_t v)
+/* Is v a constant 0? */
+static int l_is0(const tn_lower_t *L, uint32_t v)
 {
     int64_t k;
-    return l_cint(L, v, &k) && k <= 0;
+    return l_cint(L, v, &k) && k == 0;
 }
 
 /* Read the bounds of a range-like call: `range(...)`, `tl.range(...)`
@@ -1939,8 +1939,8 @@ static void l_for(tn_lower_t *L, uint32_t node_idx)
               "the Tensix SFPU path cannot express a for loop");
         return;
     }
-    if (l_npos(L, step)) {
-        l_err(L, 99, l_tok(L, iter), "range() with a zero or negative step not yet lowered");
+    if (l_is0(L, step)) {
+        l_err(L, 99, l_tok(L, iter), "range() step must not be zero");
         return;
     }
 

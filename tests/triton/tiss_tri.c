@@ -39,3 +39,17 @@ static void iss360(void)
     PASS();
 }
 TH_REG("iss", 360, "Triton float constants for infinity and NaN", iss360)
+
+static void iss371(void)
+{
+    int32_t out[8];
+    float f[8];
+
+    CHECK(is_run("tests/triton/kernels/iss371.py", "countdown", out));
+    memcpy(f, out, sizeof f);
+    CHECK(f[0] == 0.0f);
+    for (int i = 1; i <= 3; i++) CHECK(f[i] == 1.0f);
+    for (int i = 4; i < 8; i++) CHECK(f[i] == 0.0f);
+    PASS();
+}
+TH_REG("iss", 371, "Triton range() allows a literal negative step", iss371)

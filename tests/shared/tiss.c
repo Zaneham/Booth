@@ -111,8 +111,8 @@ static void iss192(void)
 
     CHNE(rc, 0);
     for (int i = 0; i < 3; i++) CHECK(strstr(obuf, want[i]) != NULL);
-    for (const char *p = obuf; (p = strstr(p, "zero or negative step")) != NULL; p++) n++;
-    CHEQ(n, 2);
+    for (const char *p = obuf; (p = strstr(p, "range() step must not be zero")) != NULL; p++) n++;
+    CHEQ(n, 1);
     PASS();
 }
 TH_REG("iss", 192, "Triton refuses what it used to ignore", iss192)
