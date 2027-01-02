@@ -5,6 +5,8 @@ Booth — Changelog
 
 ### CUDA
 
+- Add `__float_as_uint` and `__uint_as_float` bit-cast builtins (#514).
+
 ### HIP
 
 ### Triton
