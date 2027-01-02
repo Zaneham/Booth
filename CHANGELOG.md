@@ -3,6 +3,32 @@ Booth — Changelog
 
 ## Unreleased
 
+### CUDA
+
+### HIP
+
+### Triton
+
+### IR
+
+### Driver
+
+### NVIDIA
+
+### AMD
+
+### Apple (Metal)
+
+### Tenstorrent
+
+### CPU
+
+### Tests/CI
+
+### Documentation
+
+## Booth 0.6.2
+
 ### Driver
 
 - #195: `-O0`, `-O1` and `-O2` pick the optimisation passes, and `kath bench`
