@@ -4,10 +4,13 @@
 #define BOOTH_FRONT_H
 
 #define KATH_KERN_MAX 128
+#define KATH_ARG_MAX  32
 
 typedef struct kath_out {
     char kernel[KATH_KERN_MAX];
     int  have;
+    const char *want;              /* kernel to look for, NULL takes the first */
+    unsigned char fw[KATH_ARG_MAX]; /* bytes in a float or double parameter, else 0 */
 } kath_out_t;
 
 /* The old main, writing the __global__ name into out when asked */

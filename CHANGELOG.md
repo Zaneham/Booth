@@ -13,6 +13,9 @@ Booth — Changelog
 
 ### Driver
 
+- #536: `kath run` gives a `double` parameter a double, and takes `f64:`
+  arguments (Yashvardhan0505, 2027-01-02)
+
 ### NVIDIA
 
 ### AMD

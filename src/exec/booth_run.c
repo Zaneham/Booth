@@ -28,7 +28,7 @@ typedef struct {
     rt_ptr   dptr;
     void    *host;
     uint8_t  klass;
-    union { uint32_t u; int32_t i; float f; } val;
+    union { uint32_t u; int32_t i; float f; double d; } val;
 } slot_t;
 
 static slot_t   slots[MAX_ARGS];
@@ -86,7 +86,7 @@ void brun_reset(void)
 }
 
 /* One argument spec into the next slot. Buffers are sized here, not staged. */
-int brun_addarg(const char *s)
+int brun_addarg(const char *s, uint32_t fw)
 {
     if (nslot >= MAX_ARGS) return 0;
     slot_t *sl = &slots[nslot];
@@ -96,18 +96,21 @@ int brun_addarg(const char *s)
     const char *rest = c + 1;
 
     if (klen == 3 && !strncmp(s, "u32", 3)) {
-        sl->kind = A_VAL; sl->klass = RT_K_INT;
+        sl->kind = A_VAL; sl->klass = RT_K_INT; sl->bytes = 4;
         sl->val.u = (uint32_t)strtoul(rest, NULL, 0);
         nslot++; return 1;
     }
     if (klen == 3 && !strncmp(s, "i32", 3)) {
-        sl->kind = A_VAL; sl->klass = RT_K_INT;
+        sl->kind = A_VAL; sl->klass = RT_K_INT; sl->bytes = 4;
         sl->val.i = (int32_t)strtol(rest, NULL, 0);
         nslot++; return 1;
     }
-    if (klen == 3 && !strncmp(s, "f32", 3)) {
-        sl->kind = A_VAL; sl->klass = RT_K_FLT;
-        sl->val.f = strtof(rest, NULL);
+    if (klen == 3 && (!strncmp(s, "f32", 3) || !strncmp(s, "f64", 3))) {
+        int f32 = s[1] == '3';
+        if (fw == 0) fw = f32 ? 4u : 8u;
+        sl->kind = A_VAL; sl->klass = RT_K_FLT; sl->bytes = fw;
+        if (fw == 4)  sl->val.f = f32 ? strtof(rest, NULL) : (float)strtod(rest, NULL);
+        else          sl->val.d = f32 ? (double)strtof(rest, NULL) : strtod(rest, NULL);
         nslot++; return 1;
     }
 
@@ -189,7 +192,7 @@ static void build_args(void)
         args[i].klass = slots[i].klass;
         if (slots[i].kind == A_VAL) {
             args[i].p = &slots[i].val;
-            args[i].size = (uint32_t)sizeof(uint32_t);
+            args[i].size = (uint32_t)slots[i].bytes;
         } else {
             args[i].p = &slots[i].dptr;
             args[i].size = (uint32_t)sizeof(rt_ptr);

@@ -47,14 +47,14 @@ static int rd64(const unsigned char *b, size_t n, size_t o, uint64_t *v)
 #define CE_NI   6
 #define CE_FTOI 0
 #define CE_SEXT 0
-void ce_tramp(void *entry, const long long *iv, const float *fv,
+void ce_tramp(void *entry, const long long *iv, const uint64_t *fv,
               const long long *sv, long long ns) __attribute__((sysv_abi));
 #elif defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double)
 #define CE_MACH 243
 #define CE_NI   8
 #define CE_FTOI 1
 #define CE_SEXT 1
-void ce_tramp(void *entry, const long long *iv, const float *fv,
+void ce_tramp(void *entry, const long long *iv, const uint64_t *fv,
               const long long *sv, long long ns);
 #else
 #define CE_MACH 62
@@ -300,19 +300,21 @@ static int ce_run(void *dev, const void *kern, const rt_dim_t *dim,
     (void)dev;
 #if defined(CE_NI)
     const ce_kern_t *K = (const ce_kern_t *)kern;
-    long long iv[CE_NI], sv[CE_MAXA + 1]; float fv[8];
+    long long iv[CE_NI], sv[CE_MAXA + 1]; uint64_t fv[8];
     for (int i = 0; i < CE_NI; i++) iv[i] = 0;
-    for (int i = 0; i < 8; i++) fv[i] = 0.0f;
+    for (int i = 0; i < 8; i++) fv[i] = 0;
     int ni = 0, nf = 0, ns = 0;
 
     if (nargs > CE_MAXA) return RT_EUNSUP;
     for (uint32_t i = 0; i < nargs; i++) {
         uint64_t v = 0;
         int flt = (args[i].klass == RT_K_FLT);
-        int wide = (!flt && args[i].size >= 8);
+        int wide = (args[i].size >= 8);
         memcpy(&v, args[i].p, wide ? 8 : 4);
         if (CE_SEXT && !flt && !wide) v = (uint64_t)(int64_t)(int32_t)(uint32_t)v;
-        if (flt && nf < 8) memcpy(&fv[nf++], &v, 4);
+        /* RISC-V wants a float in a 64-bit register to have its top half set */
+        if (flt && !wide) v |= 0xffffffff00000000ull;
+        if (flt && nf < 8) fv[nf++] = v;
         else if ((!flt || CE_FTOI) && ni < CE_NI) iv[ni++] = (long long)v;
         else sv[ns++] = (long long)v;
     }

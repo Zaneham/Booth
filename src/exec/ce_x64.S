@@ -1,10 +1,11 @@
 /* ce_x64.S -- call a kernel with any number of arguments.
  *
- * void ce_tramp(void *entry, const long long iv[6], const float fv[8],
+ * void ce_tramp(void *entry, const long long iv[6], const uint64_t fv[8],
  *               const long long *sv, long long ns);
  *
  * Per the System V AMD64 ABI, 3.2.3: six integers in registers, eight
- * floats in XMM, the rest on the stack with the first of them lowest. */
+ * floats or doubles in XMM, the rest on the stack with the first of them
+ * lowest. */
 
 #if defined(__x86_64__) || defined(__amd64__)
 
@@ -34,14 +35,14 @@ CE_TRAMP:
     decq    %r8
     jmp     1b
 2:
-    movss   0(%rdx), %xmm0
-    movss   4(%rdx), %xmm1
-    movss   8(%rdx), %xmm2
-    movss   12(%rdx), %xmm3
-    movss   16(%rdx), %xmm4
-    movss   20(%rdx), %xmm5
-    movss   24(%rdx), %xmm6
-    movss   28(%rdx), %xmm7
+    movsd   0(%rdx), %xmm0
+    movsd   8(%rdx), %xmm1
+    movsd   16(%rdx), %xmm2
+    movsd   24(%rdx), %xmm3
+    movsd   32(%rdx), %xmm4
+    movsd   40(%rdx), %xmm5
+    movsd   48(%rdx), %xmm6
+    movsd   56(%rdx), %xmm7
     movq    0(%r10), %rdi
     movq    8(%r10), %rsi
     movq    16(%r10), %rdx

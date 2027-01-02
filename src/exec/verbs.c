@@ -138,7 +138,8 @@ static int is_spec(const char *a)
 {
     return strncmp(a, "in:", 3) == 0 || strncmp(a, "out:", 4) == 0
         || strncmp(a, "io:", 3) == 0 || strncmp(a, "u32:", 4) == 0
-        || strncmp(a, "i32:", 4) == 0 || strncmp(a, "f32:", 4) == 0;
+        || strncmp(a, "i32:", 4) == 0 || strncmp(a, "f32:", 4) == 0
+        || strncmp(a, "f64:", 4) == 0;
 }
 
 static const char *pick_target(void)
@@ -341,6 +342,7 @@ static int verb_run(int argc, char **argv)
     }
 
     char art[PATHN]; char tmp[PATHN]; tmp[0] = '\0';
+    kath_out_t ko; memset(&ko, 0, sizeof ko);
     const char *use_target;
 
     if (is_source(file)) {
@@ -348,7 +350,7 @@ static int verb_run(int argc, char **argv)
         const char *bflag = t_flag(target);
         if (bflag == NULL) { fprintf(stderr, "kath run: no run target '%s'\n", target); return 2; }
         tmppath(tmp, sizeof tmp, "run", t_ext(target));
-        kath_out_t ko; memset(&ko, 0, sizeof ko);
+        ko.want = kernel;
         char rarg[512]; size_t rl = 0; int rfit;
         rfit = snprintf(rarg, sizeof rarg, "%s:", kernel ? kernel : "");
         rl = (rfit > 0 && (size_t)rfit < sizeof rarg) ? (size_t)rfit : 0;
@@ -381,7 +383,7 @@ static int verb_run(int argc, char **argv)
 
     brun_reset();
     for (int i = 0; i < nspec; i++) {
-        if (!brun_addarg(specs[i])) {
+        if (!brun_addarg(specs[i], i < KATH_ARG_MAX ? ko.fw[i] : 0u)) {
             fprintf(stderr, "kath run: bad argument '%s'\n", specs[i]);
             if (tmp[0]) remove(tmp);
             return 2;
@@ -474,6 +476,7 @@ static int verb_bench(int argc, char **argv)
     }
     if (o.target == NULL) o.target = pick_target();
 
+    ko.want = o.kernel;
     int n = bench_build(&o, art, arms, &ko);
     int made = n < 0 ? -1 - n : n;
     int rc = 1;
@@ -490,7 +493,7 @@ static int verb_bench(int argc, char **argv)
         brun_reset();
         rc = 0;
         for (int i = 0; rc == 0 && i < o.nspec; i++)
-            if (!brun_addarg(o.specs[i])) {
+            if (!brun_addarg(o.specs[i], i < KATH_ARG_MAX ? ko.fw[i] : 0u)) {
                 fprintf(stderr, "kath bench: bad argument '%s'\n", o.specs[i]);
                 rc = 2;
             }
@@ -639,7 +642,7 @@ static int selftest(const char *target, const char *bflag, const char *ext)
                 && fits(snprintf(inA, sizeof inA, "in:%s", ap), sizeof inA)
                 && fits(snprintf(inB, sizeof inB, "in:%s", bp), sizeof inB);
         brun_reset();
-        if (pfit && brun_addarg(outspec) && brun_addarg(inA) && brun_addarg(inB)
+        if (pfit && brun_addarg(outspec, 0) && brun_addarg(inA, 0) && brun_addarg(inB, 0)
             && brun_launch(art, ko.kernel, target, &dim) == 0
             && rd_i32(cp, c, N)) {
             int good = 1;

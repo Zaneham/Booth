@@ -42,8 +42,23 @@ static bir_module_t *bir_module; /* heap-allocated (~11 MB) */
 static uint32_t   g_ntok;
 static uint32_t   g_slen;
 
-/* kath run wants a kernel name, and only the built module knows one */
+/* kath run wants a kernel name and its float widths, and only the built
+ * module knows them */
 static kath_out_t *g_kout;
+
+static void kfws(const bir_module_t *M, const bir_func_t *F)
+{
+    if (F->type >= M->num_types) return;
+    const bir_type_t *t = &M->types[F->type];
+    if (t->kind != BIR_TYPE_FUNC) return;
+    for (uint32_t p = 0; p < t->num_fields && p < KATH_ARG_MAX; p++) {
+        if (t->count + p >= M->num_type_fields) return;
+        uint32_t pt = M->type_fields[t->count + p];
+        if (pt >= M->num_types || M->types[pt].kind != BIR_TYPE_FLOAT) continue;
+        if (M->types[pt].width == 32 || M->types[pt].width == 64)
+            g_kout->fw[p] = (unsigned char)(M->types[pt].width / 8u);
+    }
+}
 
 static void krec(const bir_module_t *M)
 {
@@ -52,11 +67,13 @@ static void krec(const bir_module_t *M)
         if ((M->funcs[i].cuda_flags & CUDA_GLOBAL) == 0) continue;
         if (M->funcs[i].name >= M->string_len) continue;
         const char *n = &M->strings[M->funcs[i].name];
+        if (g_kout->want != NULL && strcmp(n, g_kout->want) != 0) continue;
         size_t k = strlen(n);
         if (k >= KATH_KERN_MAX) k = KATH_KERN_MAX - 1;
         memcpy(g_kout->kernel, n, k);
         g_kout->kernel[k] = '\0';
         g_kout->have = 1;
+        kfws(M, &M->funcs[i]);
         return;
     }
 }
