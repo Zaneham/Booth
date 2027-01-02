@@ -25,6 +25,9 @@ Booth — Changelog
 
 ### Tests/CI
 
+- #477: A float compared with a whole number has a test
+  (Ditya Athallah, 2027-01-02)
+
 ### Documentation
 
 ## Booth 0.6.2

@@ -33,6 +33,8 @@ low06 | src/fe/parser.c | lit.val = (int64_t)v; | lit.val = v > INT64_MAX ? INT6
 low07 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt1[mi].f32, v, v); | uint32_t rt = ref_type(L, v); | iss436 | unary maths takes the type of its argument
 low08 | src/ir/bir_lower.c | uint32_t rt = mathty(L, mt2[mi].f32, a0, a1); | uint32_t rt = ref_type(L, a0); | iss436 | binary maths takes the type of its first argument
 low09 | src/ir/bir_lower.c | return BIR_MAKE_CONST(bir_const_float(L->M, ft, (double)(float)c->d.fval)); | return stfit(L, v, ft, node); | iss436 | double constant to float builtin emits fptrunc at -O0
+low10 | src/ir/bir_lower.c | if (lf) *r = coerce_to(L, *r, lt, node_is_unsigned(L, rn)); | if (lf) (void)rn; | iss477 | a whole number right of a float comparison is read as bits
+low11 | src/ir/bir_lower.c | else    *l = coerce_to(L, *l, rt, node_is_unsigned(L, ln)); | else    (void)ln; | iss477 | a whole number left of a float comparison is read as bits
 
 # ---- Triton ----
 

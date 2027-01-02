@@ -56,3 +56,32 @@ static void iss436(void)
     PASS();
 }
 TH_REG("iss", 436, "maths builtins convert an integer first", iss436)
+
+static void iss477(void)
+{
+    static const char *const flg[] = { "-O0", "-O2" };
+    /* From g++ */
+    static const int32_t want[8] = { 0xFAA, 0xFAA, 0xFAA, 0xFE3, 0x0C7, 0x0E7, 0x075, 0x065 };
+    int32_t o[8];
+    FILE *f;
+
+    for (int m = 0; m < 2; m++) {
+        CHECK(is_obj("tests/ir/kernels/iss477.cu", "k", flg[m], "", o));
+        for (int i = 0; i < 8; i++) CHEQX(o[i], want[i]);
+    }
+
+    /* The CPU backend can hide a missing conversion, so count them in the IR. */
+    CHEQ(th_run(BC_BIN " --ir -O0 tests/ir/kernels/iss477.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nentry:\n", "sitofp i32"), 11);
+    CHEQ(bcnt(obuf, "\nentry:\n", "uitofp i32"), 2);
+
+    f = fopen("build/iss477_f.cu", "wb");
+    CHECK(f != NULL);
+    fputs("__global__ void k(float *o, float x)\n"
+          "{ o[0] = fmaxf(x, 1) + fmaxf(1, x) + powf(x, 2) + powf(2, x); }\n", f);
+    fclose(f);
+    CHEQ(th_run(BC_BIN " --ir -O0 build/iss477_f.cu", obuf, TH_BUFSZ), 0);
+    CHEQ(bcnt(obuf, "\nentry:\n", "sitofp i32"), 4);
+    PASS();
+}
+TH_REG("iss", 477, "a float is compared with a whole number", iss477)
