@@ -159,6 +159,12 @@ iss478 blackhole kath refuses blackhole: E523 integer division
 iss478 cdna gfx90a on cpu: W060 norule, s_getpc_b64
 iss478 rdna gfx1010 on cpu: W060 norule, s_getpc_b64
 iss478 wormhole kath refuses wormhole: E523 integer division
+iss536 ampere kath refuses sm80
+iss536 cdna kath refuses gfx90a
+iss536 nvidia kath refuses cubin
+iss536 rdna kath refuses gfx1010
+iss536 turing kath refuses sm75
+iss536 wormhole wormhole on emu: the emulator: emulated, 3 problems
 iss67 blackhole kath refuses blackhole
 iss67 cdna gfx90a on cpu: the front end refused lane
 iss67 rdna gfx1030 on cpu: the front end refused lane
