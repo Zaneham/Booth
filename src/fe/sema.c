@@ -1221,15 +1221,21 @@ static uint32_t check_expr(sema_ctx_t *S, uint32_t node)
             return annotate(S, node, st_float(S));
         }
         /* ---- Bit-cast builtins ---- */
-        if (strcmp(cname, "__int_as_float") == 0) {
+        if (strcmp(cname, "__int_as_float") == 0
+            || strcmp(cname, "__uint_as_float") == 0) {
             if (nargs != 1)
-                sema_error(S, node, BC_E074, "__int_as_float", nargs);
+                sema_error(S, node, BC_E074, cname, nargs);
             return annotate(S, node, st_float(S));
         }
         if (strcmp(cname, "__float_as_int") == 0) {
             if (nargs != 1)
                 sema_error(S, node, BC_E074, "__float_as_int", nargs);
             return annotate(S, node, st_int(S));
+        }
+        if (strcmp(cname, "__float_as_uint") == 0) {
+            if (nargs != 1)
+                sema_error(S, node, BC_E074, "__float_as_uint", nargs);
+            return annotate(S, node, st_uint(S));
         }
 
         /* ---- Warp-collective 16x16x16 f16 matrix multiply ---- */
