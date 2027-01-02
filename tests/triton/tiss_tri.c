@@ -39,3 +39,13 @@ static void iss360(void)
     PASS();
 }
 TH_REG("iss", 360, "Triton float constants for infinity and NaN", iss360)
+
+static void iss520(void)
+{
+    int32_t out[8];
+
+    CHECK(is_run("tests/triton/kernels/iss520.py", "twice", out));
+    for (int i = 0; i < 8; i++) CHEQ(out[i], i * 2);
+    PASS();
+}
+TH_REG("iss", 520, "from triton import language is the tl module", iss520)

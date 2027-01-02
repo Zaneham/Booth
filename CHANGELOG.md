@@ -399,6 +399,10 @@ Booth — Changelog
 - #436: Float maths builtins always take and return a float, and bare maths
   builtins except `erf` widen integers to double
   (Ditya Athallah, 2027-01-01)
+- #520: `from triton import language as tl` in a Triton kernel names the
+  same module as `import triton.language as tl`, so what the kernel calls
+  through it is found
+  (Ahmad Basharat Ali, 2027-01-02)
 
 ### CI and tests
 

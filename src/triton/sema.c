@@ -315,7 +315,8 @@ static const tn_tok_t *s_name_tok(const tn_sema_t *S, uint32_t node_idx)
 /* Walk an Import statement, binding each module alias into the
  * current scope. For `import triton`, the alias is `triton`. For
  * `import triton.language as tl`, the alias is `tl` and the parser
- * stored it as the next IDENT after the `as` keyword. */
+ * stored it as the next IDENT after the `as` keyword. In a `from` import
+ * the first name is only a prefix for the rest, and Python doesn't bind it. */
 
 static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
 {
@@ -326,6 +327,9 @@ static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
      * the leading IDENT or the trailing alias after `as`. */
     uint32_t t = n->tok_off;
     uint32_t end = n->tok_off + n->tok_len;
+    int from = n->kind == TN_NK_IMPORT_FROM;
+    char modbuf[64];
+    uint32_t pfx = 0;
     while (t < end) {
         if (t >= P->lex->num_tokens) break;
         int k = P->lex->tokens[t].kind;
@@ -333,8 +337,7 @@ static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
 
         /* Scan the dotted name. */
         uint32_t first_ident = t;
-        char modbuf[64];
-        uint32_t mbp = 0;
+        uint32_t mbp = pfx;
         while (t < end && t < P->lex->num_tokens) {
             int kk = P->lex->tokens[t].kind;
             if (kk == TN_TOK_IDENT) {
@@ -350,6 +353,12 @@ static void s_handle_import(tn_sema_t *S, uint32_t node_idx)
                 continue;
             }
             break;
+        }
+        if (from) {
+            from = 0;
+            if (mbp + 1 < sizeof(modbuf)) modbuf[mbp++] = '.';
+            pfx = mbp;
+            continue;
         }
         modbuf[mbp] = '\0';
 
