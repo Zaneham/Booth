@@ -25,6 +25,9 @@ Booth — Changelog
 
 ### Tests/CI
 
+- #502: `make test` no longer leaves `mfrg.s` in the repo root
+  (Agustin Bustos Cazaux, 2027-01-02)
+
 ### Documentation
 
 ## Booth 0.6.2

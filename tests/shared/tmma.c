@@ -116,10 +116,12 @@ static void mma04(void)
 /* CDNA3 ISA s7.1 wants contiguous, size-aligned operands. */
 static void mma05(void)
 {
-    CHEQ(mm_txt("--amdgpu --gfx942 tests/shared/kernels/mfrg.cu -o mfrg.s", "mfrg.s",
-                ptx, sizeof ptx), 0);
+    int rc = mm_txt("--amdgpu --gfx942 tests/shared/kernels/mfrg.cu -o mfrg.s", "mfrg.s",
+                    ptx, sizeof ptx);
+    CHEQ(rc, 0);
     CHECK(strstr(ptx, "v_mfma_f32_16x16x16f16 v[208:211], v[240:241], "
                       "v[244:245], v[224:227]") != NULL);
+    remove("mfrg.s");
     PASS();
 }
 
